@@ -1,0 +1,1103 @@
+package com.trailmark.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.trailmark.app.data.ApiResult
+import com.trailmark.app.data.ConnectionCheckResult
+import com.trailmark.app.data.CreateLinkRequest
+import com.trailmark.app.data.CreateSpotRequest
+import com.trailmark.app.data.CreateVisitRequest
+import com.trailmark.app.data.GeocodeResult
+import com.trailmark.app.data.PatchField
+import com.trailmark.app.data.ServerConfig
+import com.trailmark.app.data.SettingsRepository
+import com.trailmark.app.data.SpotDetail
+import com.trailmark.app.data.SpotLink
+import com.trailmark.app.data.SpotStatus
+import com.trailmark.app.data.SpotSummary
+import com.trailmark.app.data.TrailList
+import com.trailmark.app.data.TrailmarkApi
+import com.trailmark.app.data.UpdateLinkRequest
+import com.trailmark.app.data.UpdateSpotRequest
+import com.trailmark.app.data.UpdateVisitRequest
+import com.trailmark.app.data.Visit
+import com.trailmark.app.domain.LinkHelpers
+import com.trailmark.app.domain.ShareIntentParser
+import com.trailmark.app.domain.SharedGeoPayload
+import com.trailmark.app.domain.SharedLinkPayload
+import com.trailmark.app.map.FlyToRequest
+import com.trailmark.app.map.LatLng
+import com.trailmark.app.map.LocationProvider
+import com.trailmark.app.map.MapPickEvent
+import com.trailmark.app.map.MapViewMode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DraftLinkSeed(
+    val url: String,
+    val title: String? = null,
+    val labels: List<String> = emptyList(),
+)
+
+data class DraftSpot(
+    val coords: LatLng,
+    val title: String = "",
+    val locationLabel: String? = null,
+    val status: SpotStatus = SpotStatus.WANT_TO_GO,
+    val summary: String = "",
+    val listIds: Set<String> = emptySet(),
+    val initialLink: DraftLinkSeed? = null,
+    val isResolvingPlace: Boolean = false,
+)
+
+data class PendingShareLink(
+    val url: String,
+    val suggestedTitle: String?,
+    val defaultLabels: List<String>,
+)
+
+data class SnackbarNotice(
+    val id: Long,
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
+sealed class ConnectionBanner {
+    data object Hidden : ConnectionBanner()
+    data object Unauthorized : ConnectionBanner()
+    data class Offline(val message: String) : ConnectionBanner()
+}
+
+sealed class DetailLoadState {
+    data object Loading : DetailLoadState()
+    data class Loaded(val detail: SpotDetail) : DetailLoadState()
+    data class Error(val message: String) : DetailLoadState()
+}
+
+sealed class SheetState {
+    data object SpotList : SheetState()
+    data class Detail(val spotId: String, val loadState: DetailLoadState) : SheetState()
+    data class Draft(val draft: DraftSpot) : SheetState()
+    data class MovePin(val detail: SpotDetail, val coords: LatLng) : SheetState()
+}
+
+data class TrailmarkUiState(
+    val serverConfig: ServerConfig = ServerConfig(),
+    val mapView: MapViewMode = MapViewMode.MAP,
+    val spots: List<SpotSummary> = emptyList(),
+    val serverFilteredSpots: List<SpotSummary>? = null,
+    val lists: List<TrailList> = emptyList(),
+    val isLoading: Boolean = true,
+    val connectionBanner: ConnectionBanner = ConnectionBanner.Hidden,
+    val statusFilter: SpotStatus? = null,
+    val listFilterId: String? = null,
+    val spotFilterQuery: String = "",
+    val sheetState: SheetState = SheetState.SpotList,
+    val pendingShareLink: PendingShareLink? = null,
+    val awaitingMapPickForShare: PendingShareLink? = null,
+    val userLocation: LatLng? = null,
+    val flyTo: FlyToRequest? = null,
+    val mapSearchQuery: String = "",
+    val mapSearchResults: List<GeocodeResult> = emptyList(),
+    val isMapSearching: Boolean = false,
+    val showSettings: Boolean = false,
+    val showListManager: Boolean = false,
+    val snackbar: SnackbarNotice? = null,
+) {
+    val visibleSpots: List<SpotSummary>
+        get() {
+            val base = serverFilteredSpots ?: spots
+            val localQuery = if (serverFilteredSpots != null) "" else spotFilterQuery
+            return filterSpots(base, statusFilter, listFilterId, localQuery)
+        }
+
+    val selectedSpotId: String?
+        get() = when (val s = sheetState) {
+            is SheetState.Detail -> s.spotId
+            is SheetState.MovePin -> s.detail.id
+            else -> null
+        }
+
+    val draftCoords: LatLng?
+        get() = (sheetState as? SheetState.Draft)?.draft?.coords
+
+    val movingPinCoords: LatLng?
+        get() = (sheetState as? SheetState.MovePin)?.coords
+
+    val tileReloadKey: String
+        get() = "${serverConfig.normalizedBaseUrl}|${serverConfig.apiToken.hashCode()}"
+}
+
+fun filterSpots(
+    spots: List<SpotSummary>,
+    statusFilter: SpotStatus?,
+    listFilterId: String?,
+    query: String,
+): List<SpotSummary> {
+    val q = query.trim().lowercase()
+    return spots.filter { spot ->
+        if (statusFilter != null && spot.status != statusFilter) return@filter false
+        if (listFilterId != null && listFilterId !in spot.listIds) return@filter false
+        if (q.isNotEmpty()) {
+            val hay = buildString {
+                append(spot.title.lowercase())
+                spot.locationLabel?.let { append(' ').append(it.lowercase()) }
+                spot.summary?.let { append(' ').append(it.lowercase()) }
+            }
+            if (q !in hay) return@filter false
+        }
+        true
+    }
+}
+
+class TrailmarkViewModel(
+    private val api: TrailmarkApi,
+    private val settingsStore: SettingsRepository,
+    private val locationTracker: LocationProvider,
+) : ViewModel() {
+    private val _state = MutableStateFlow(TrailmarkUiState(serverConfig = settingsStore.current.value))
+    val state: StateFlow<TrailmarkUiState> = _state.asStateFlow()
+
+    private var flySeq = 0
+    private var noticeSeq = 0L
+    private var refreshJob: Job? = null
+    private var geocodeJob: Job? = null
+    private var detailJob: Job? = null
+    private var noteSearchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            settingsStore.configFlow.collect { config ->
+                val changed = config != _state.value.serverConfig
+                _state.update { it.copy(serverConfig = config) }
+                if (changed || _state.value.isLoading) {
+                    refreshAll()
+                }
+            }
+        }
+    }
+
+    fun refreshAll(reloadActiveDetail: Boolean = true) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _state.update { it.copy(isLoading = true) }
+            val (spotsRes, listsRes) = coroutineScope {
+                val spotsDeferred = async { api.listSpots() }
+                val listsDeferred = async { api.listLists() }
+                spotsDeferred.await() to listsDeferred.await()
+            }
+            when {
+                spotsRes is ApiResult.Failure && spotsRes.isUnauthorized -> {
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            connectionBanner = ConnectionBanner.Unauthorized,
+                        )
+                    }
+                }
+                spotsRes is ApiResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            connectionBanner = ConnectionBanner.Offline(spotsRes.message),
+                        )
+                    }
+                }
+                spotsRes is ApiResult.Success -> {
+                    val lists = when (listsRes) {
+                        is ApiResult.Success -> listsRes.data
+                        is ApiResult.Failure -> {
+                            showNotice("Could not load lists: ${listsRes.message}")
+                            _state.value.lists
+                        }
+                    }
+                    _state.update {
+                        it.copy(
+                            spots = spotsRes.data,
+                            lists = lists,
+                            isLoading = false,
+                            connectionBanner = ConnectionBanner.Hidden,
+                        )
+                    }
+                    if (reloadActiveDetail) {
+                        val activeDetail = _state.value.sheetState as? SheetState.Detail
+                        if (activeDetail != null) {
+                            if (spotsRes.data.any { it.id == activeDetail.spotId }) {
+                                loadSpotDetail(activeDetail.spotId)
+                            } else {
+                                clearSelection()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setMapView(view: MapViewMode) {
+        _state.update { it.copy(mapView = view) }
+    }
+
+    fun setStatusFilter(status: SpotStatus?) {
+        _state.update { it.copy(statusFilter = status) }
+    }
+
+    fun setListFilter(listId: String?) {
+        _state.update { it.copy(listFilterId = listId) }
+    }
+
+    fun setSpotFilterQuery(query: String) {
+        _state.update { it.copy(spotFilterQuery = query) }
+        noteSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _state.update { it.copy(serverFilteredSpots = null) }
+            return
+        }
+        noteSearchJob = viewModelScope.launch {
+            delay(250)
+            when (val res = api.listSpots(query = trimmed)) {
+                is ApiResult.Success -> {
+                    if (_state.value.spotFilterQuery.trim() == trimmed) {
+                        _state.update { it.copy(serverFilteredSpots = res.data) }
+                    }
+                }
+                is ApiResult.Failure -> {
+                    if (_state.value.spotFilterQuery.trim() == trimmed) {
+                        _state.update { it.copy(serverFilteredSpots = null) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun openSettings() = _state.update { it.copy(showSettings = true) }
+    fun closeSettings() = _state.update { it.copy(showSettings = false) }
+    fun openListManager() = _state.update { it.copy(showListManager = true) }
+    fun closeListManager() = _state.update { it.copy(showListManager = false) }
+
+    fun dismissSnackbar(noticeId: Long) {
+        _state.update { current ->
+            if (current.snackbar?.id == noticeId) current.copy(snackbar = null) else current
+        }
+    }
+
+    fun notify(message: String) = showNotice(message)
+
+    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult =
+        api.testConnection(serverUrl, apiToken)
+
+    suspend fun saveServerSettings(serverUrl: String, apiToken: String) {
+        val normalizedUrl = serverUrl.trim().trimEnd('/').ifEmpty { ServerConfig.DEFAULT_SERVER_URL }
+        val normalizedToken = apiToken.trim()
+        val unchanged = _state.value.serverConfig == ServerConfig(normalizedUrl, normalizedToken)
+        settingsStore.update(normalizedUrl, normalizedToken)
+        if (unchanged) {
+            refreshAll()
+        }
+    }
+
+    fun selectSpot(spotId: String, flyToSpot: Boolean = true) {
+        val summary = _state.value.spots.firstOrNull { it.id == spotId }
+        val existingLoaded = (_state.value.sheetState as? SheetState.Detail)
+            ?.takeIf { it.spotId == spotId }
+            ?.loadState as? DetailLoadState.Loaded
+        _state.update {
+            it.copy(
+                sheetState = SheetState.Detail(
+                    spotId = spotId,
+                    loadState = existingLoaded ?: DetailLoadState.Loading,
+                ),
+                flyTo = if (flyToSpot && summary != null) {
+                    nextFlyTo(LatLng(summary.lat, summary.lng), zoom = 14.0)
+                } else {
+                    it.flyTo
+                },
+            )
+        }
+        loadSpotDetail(spotId)
+    }
+
+    fun retryActiveDetail() {
+        val detail = _state.value.sheetState as? SheetState.Detail ?: return
+        _state.update {
+            it.copy(sheetState = SheetState.Detail(detail.spotId, DetailLoadState.Loading))
+        }
+        loadSpotDetail(detail.spotId)
+    }
+
+    fun clearSelection() {
+        detailJob?.cancel()
+        _state.update { it.copy(sheetState = SheetState.SpotList) }
+    }
+
+    private fun loadSpotDetail(spotId: String) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            when (val res = api.getSpot(spotId)) {
+                is ApiResult.Success -> {
+                    _state.update { current ->
+                        val active = current.sheetState as? SheetState.Detail
+                        if (active != null && active.spotId == spotId) {
+                            current.copy(
+                                sheetState = SheetState.Detail(
+                                    spotId = spotId,
+                                    loadState = DetailLoadState.Loaded(res.data),
+                                ),
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+                is ApiResult.Failure -> {
+                    _state.update { current ->
+                        val active = current.sheetState as? SheetState.Detail
+                        if (active != null && active.spotId == spotId) {
+                            val nextLoad = if (active.loadState is DetailLoadState.Loaded) {
+                                active.loadState
+                            } else {
+                                DetailLoadState.Error(res.message)
+                            }
+                            current.copy(sheetState = SheetState.Detail(spotId, nextLoad))
+                        } else {
+                            current
+                        }
+                    }
+                    showNotice(res.message)
+                }
+            }
+        }
+    }
+
+    fun onMapPick(event: MapPickEvent) {
+        val shareSeed = _state.value.awaitingMapPickForShare
+        val coords = event.snappedPlace?.coords ?: event.rawCoords
+        val snappedTitle = event.snappedPlace?.title.orEmpty()
+        val initialTitle = shareSeed?.suggestedTitle?.takeIf { it.isNotBlank() } ?: snappedTitle
+
+        detailJob?.cancel()
+        _state.update {
+            it.copy(
+                awaitingMapPickForShare = null,
+                sheetState = SheetState.Draft(
+                    DraftSpot(
+                        coords = coords,
+                        title = initialTitle,
+                        initialLink = shareSeed?.let { link ->
+                            DraftLinkSeed(
+                                url = link.url,
+                                title = link.suggestedTitle,
+                                labels = link.defaultLabels,
+                            )
+                        },
+                        isResolvingPlace = true,
+                    ),
+                ),
+            )
+        }
+
+        viewModelScope.launch {
+            val rev = api.reverseGeocode(coords.lat, coords.lng)
+            _state.update { current ->
+                val draft = (current.sheetState as? SheetState.Draft)?.draft ?: return@update current
+                if (draft.coords != coords) return@update current
+                val data = (rev as? ApiResult.Success)?.data
+                current.copy(
+                    sheetState = SheetState.Draft(
+                        draft.copy(
+                            title = draft.title.ifBlank { data?.title.orEmpty() },
+                            locationLabel = data?.locationLabel ?: draft.locationLabel,
+                            isResolvingPlace = false,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissDraft() {
+        _state.update { it.copy(sheetState = SheetState.SpotList, awaitingMapPickForShare = null) }
+    }
+
+    suspend fun createSpotFromDraft(
+        title: String,
+        locationLabel: String?,
+        status: SpotStatus,
+        summary: String,
+        listIds: Set<String>,
+        initialLink: DraftLinkSeed?,
+    ): Boolean {
+        val draft = (_state.value.sheetState as? SheetState.Draft)?.draft ?: return false
+        val cleanedTitle = title.trim()
+        if (cleanedTitle.isEmpty()) return false
+
+        val created = api.createSpot(
+            CreateSpotRequest(
+                title = cleanedTitle,
+                locationLabel = locationLabel?.trim()?.takeIf { it.isNotEmpty() },
+                lat = draft.coords.lat,
+                lng = draft.coords.lng,
+                status = status,
+                summary = summary.trim().takeIf { it.isNotEmpty() },
+            ),
+        )
+        return when (created) {
+            is ApiResult.Failure -> {
+                showNotice(created.message)
+                false
+            }
+            is ApiResult.Success -> {
+                val spot = created.data
+                val warnings = mutableListOf<String>()
+                if (listIds.isNotEmpty()) {
+                    val listRes = api.setSpotLists(spot.id, listIds.toList())
+                    if (listRes is ApiResult.Failure) warnings += "lists (${listRes.message})"
+                }
+                if (initialLink != null) {
+                    val linkRes = api.createLink(
+                        spot.id,
+                        CreateLinkRequest(
+                            url = initialLink.url,
+                            title = initialLink.title?.trim()?.takeIf { it.isNotEmpty() },
+                            labels = initialLink.labels.takeIf { it.isNotEmpty() },
+                        ),
+                    )
+                    if (linkRes is ApiResult.Failure) warnings += "link (${linkRes.message})"
+                }
+                _state.update {
+                    it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loading))
+                }
+                refreshAll(reloadActiveDetail = false)
+                loadSpotDetail(spot.id)
+                if (warnings.isEmpty()) {
+                    showNotice("Saved \"${spot.title}\"")
+                } else {
+                    showNotice("Saved spot, but failed to attach ${warnings.joinToString(" and ")}")
+                }
+                true
+            }
+        }
+    }
+
+    suspend fun updateSpotMeta(
+        spotId: String,
+        title: String? = null,
+        locationLabel: PatchField<String> = PatchField.Missing,
+        status: SpotStatus? = null,
+        summary: PatchField<String> = PatchField.Missing,
+    ): Boolean {
+        val res = api.updateSpot(
+            spotId,
+            UpdateSpotRequest(
+                title = title,
+                locationLabel = locationLabel,
+                status = status,
+                summary = summary,
+            ),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                refreshAll(reloadActiveDetail = false)
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    fun startMovePin(detail: SpotDetail) {
+        _state.update {
+            it.copy(sheetState = SheetState.MovePin(detail = detail, coords = LatLng(detail.lat, detail.lng)))
+        }
+    }
+
+    fun onMovePinCoords(coords: LatLng) {
+        _state.update { current ->
+            val move = current.sheetState as? SheetState.MovePin ?: return@update current
+            current.copy(sheetState = move.copy(coords = coords))
+        }
+    }
+
+    fun cancelMovePin() {
+        _state.update { current ->
+            val move = current.sheetState as? SheetState.MovePin ?: return@update current
+            current.copy(
+                sheetState = SheetState.Detail(
+                    spotId = move.detail.id,
+                    loadState = DetailLoadState.Loaded(move.detail),
+                ),
+            )
+        }
+    }
+
+    fun confirmMovePin() {
+        val move = _state.value.sheetState as? SheetState.MovePin ?: return
+        viewModelScope.launch {
+            val revRes = api.reverseGeocode(move.coords.lat, move.coords.lng)
+            val labelPatch = when (revRes) {
+                is ApiResult.Success -> PatchField.ofNullable(
+                    revRes.data.locationLabel?.trim()?.takeIf { it.isNotEmpty() },
+                )
+                is ApiResult.Failure -> PatchField.Missing
+            }
+            val res = api.updateSpot(
+                move.detail.id,
+                UpdateSpotRequest(
+                    lat = move.coords.lat,
+                    lng = move.coords.lng,
+                    locationLabel = labelPatch,
+                ),
+            )
+            when (res) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    _state.update {
+                        it.copy(
+                            sheetState = SheetState.Detail(
+                                spotId = move.detail.id,
+                                loadState = DetailLoadState.Loading,
+                            ),
+                        )
+                    }
+                    refreshAll(reloadActiveDetail = false)
+                    loadSpotDetail(move.detail.id)
+                    showNotice("Pin moved")
+                }
+            }
+        }
+    }
+
+    fun deleteSpotWithUndo(detail: SpotDetail) {
+        viewModelScope.launch {
+            when (val res = api.deleteSpot(detail.id)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    clearSelection()
+                    refreshAll(reloadActiveDetail = false)
+                    showNotice(
+                        message = "Deleted \"${detail.title}\"",
+                        actionLabel = "Undo",
+                    ) {
+                        restoreDeletedSpot(detail)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun restoreDeletedSpot(detail: SpotDetail) {
+        viewModelScope.launch {
+            val recreated = api.createSpot(
+                CreateSpotRequest(
+                    title = detail.title,
+                    locationLabel = detail.locationLabel,
+                    lat = detail.lat,
+                    lng = detail.lng,
+                    status = detail.status,
+                    summary = detail.summary,
+                ),
+            )
+            when (recreated) {
+                is ApiResult.Failure -> showNotice(recreated.message)
+                is ApiResult.Success -> {
+                    val newId = recreated.data.id
+                    var failedItems = 0
+                    if (detail.listIds.isNotEmpty()) {
+                        if (api.setSpotLists(newId, detail.listIds) is ApiResult.Failure) failedItems++
+                    }
+                    for (link in detail.links) {
+                        val r = api.createLink(
+                            newId,
+                            CreateLinkRequest(
+                                url = link.url,
+                                title = link.title,
+                                labels = link.labels.takeIf { it.isNotEmpty() },
+                            ),
+                        )
+                        if (r is ApiResult.Failure) failedItems++
+                    }
+                    for (visit in detail.visits) {
+                        val r = api.createVisit(
+                            newId,
+                            CreateVisitRequest(
+                                visitedOn = visit.visitedOn,
+                                rating = visit.rating,
+                                notes = visit.notes,
+                            ),
+                        )
+                        if (r is ApiResult.Failure) failedItems++
+                    }
+                    _state.update {
+                        it.copy(sheetState = SheetState.Detail(newId, DetailLoadState.Loading))
+                    }
+                    refreshAll(reloadActiveDetail = false)
+                    loadSpotDetail(newId)
+                    if (failedItems > 0) {
+                        showNotice("Restored spot, but $failedItems related item(s) could not be restored")
+                    }
+                }
+            }
+        }
+    }
+
+    fun setSpotLists(spotId: String, listIds: List<String>) {
+        viewModelScope.launch {
+            when (val res = api.setSpotLists(spotId, listIds)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    refreshAll(reloadActiveDetail = false)
+                    loadSpotDetail(spotId)
+                }
+            }
+        }
+    }
+
+    suspend fun createList(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return false
+        return when (val res = api.createList(trimmed)) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                refreshAll(reloadActiveDetail = false)
+                true
+            }
+        }
+    }
+
+    suspend fun renameList(id: String, name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return false
+        return when (val res = api.updateList(id, trimmed)) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                refreshAll(reloadActiveDetail = false)
+                true
+            }
+        }
+    }
+
+    fun deleteList(id: String) {
+        viewModelScope.launch {
+            when (val res = api.deleteList(id)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    if (_state.value.listFilterId == id) {
+                        _state.update { it.copy(listFilterId = null) }
+                    }
+                    refreshAll(reloadActiveDetail = false)
+                }
+            }
+        }
+    }
+
+    suspend fun addLink(spotId: String, url: String, title: String?, labels: List<String>): Boolean {
+        val res = api.createLink(
+            spotId,
+            CreateLinkRequest(
+                url = url.trim(),
+                title = title?.trim()?.takeIf { it.isNotEmpty() },
+                labels = labels.map { it.trim() }.filter { it.isNotEmpty() },
+            ),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    suspend fun updateLink(
+        spotId: String,
+        linkId: String,
+        url: String,
+        title: String?,
+        labels: List<String>,
+    ): Boolean {
+        val cleanedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+        val res = api.updateLink(
+            linkId,
+            UpdateLinkRequest(
+                url = url.trim(),
+                title = PatchField.ofNullable(cleanedTitle),
+                labels = labels.map { it.trim() }.filter { it.isNotEmpty() },
+            ),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    fun deleteLinkWithUndo(spotId: String, link: SpotLink) {
+        viewModelScope.launch {
+            when (val res = api.deleteLink(link.id)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    loadSpotDetail(spotId)
+                    showNotice("Link removed", actionLabel = "Undo") {
+                        viewModelScope.launch {
+                            addLink(spotId, link.url, link.title, link.labels)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun addVisit(spotId: String, visitedOn: String, rating: Int?, notes: String): Boolean {
+        val res = api.createVisit(
+            spotId,
+            CreateVisitRequest(
+                visitedOn = visitedOn.trim(),
+                rating = rating,
+                notes = notes.trim(),
+            ),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                refreshAll(reloadActiveDetail = false)
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    suspend fun updateVisit(
+        spotId: String,
+        visitId: String,
+        visitedOn: String,
+        rating: Int?,
+        notes: String,
+    ): Boolean {
+        val res = api.updateVisit(
+            visitId,
+            UpdateVisitRequest(
+                visitedOn = visitedOn.trim(),
+                rating = PatchField.ofNullable(rating),
+                notes = notes.trim(),
+            ),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                refreshAll(reloadActiveDetail = false)
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    fun deleteVisitWithUndo(spotId: String, visit: Visit) {
+        viewModelScope.launch {
+            when (val res = api.deleteVisit(visit.id)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    refreshAll(reloadActiveDetail = false)
+                    loadSpotDetail(spotId)
+                    showNotice("Visit removed", actionLabel = "Undo") {
+                        viewModelScope.launch {
+                            addVisit(spotId, visit.visitedOn, visit.rating, visit.notes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun onMapSearchQueryChanged(query: String) {
+        _state.update { it.copy(mapSearchQuery = query) }
+        geocodeJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _state.update { it.copy(mapSearchResults = emptyList(), isMapSearching = false) }
+            return
+        }
+        if (ShareIntentParser.isGoogleMapsUrl(trimmed)) {
+            _state.update { it.copy(mapSearchResults = emptyList(), isMapSearching = false) }
+            return
+        }
+        geocodeJob = viewModelScope.launch {
+            delay(280)
+            _state.update { it.copy(isMapSearching = true) }
+            val loc = _state.value.userLocation
+            when (val res = api.geocode(trimmed, loc?.lat, loc?.lng)) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(mapSearchResults = res.data, isMapSearching = false) }
+                }
+                is ApiResult.Failure -> {
+                    _state.update { it.copy(mapSearchResults = emptyList(), isMapSearching = false) }
+                }
+            }
+        }
+    }
+
+    fun submitMapSearch() {
+        val raw = _state.value.mapSearchQuery.trim()
+        if (raw.isEmpty()) return
+        if (ShareIntentParser.isGoogleMapsUrl(raw)) {
+            val parsed = ShareIntentParser.parseSharedText(raw)
+            val url = parsed?.url ?: raw
+            resolveGoogleMapsLink(url, parsed?.suggestedTitle)
+            _state.update { it.copy(mapSearchQuery = "", mapSearchResults = emptyList()) }
+            return
+        }
+        val first = _state.value.mapSearchResults.firstOrNull()
+        if (first != null) {
+            pickGeocodeResult(first)
+        }
+    }
+
+    fun pickGeocodeResult(result: GeocodeResult) {
+        val shareSeed = _state.value.awaitingMapPickForShare
+        val coords = LatLng(result.lat, result.lng)
+        detailJob?.cancel()
+        _state.update {
+            it.copy(
+                mapSearchQuery = "",
+                mapSearchResults = emptyList(),
+                awaitingMapPickForShare = null,
+                flyTo = nextFlyTo(coords, zoom = 14.0),
+                sheetState = SheetState.Draft(
+                    DraftSpot(
+                        coords = coords,
+                        title = shareSeed?.suggestedTitle?.takeIf { s -> s.isNotBlank() } ?: result.title,
+                        locationLabel = result.subtitle,
+                        initialLink = shareSeed?.let { link ->
+                            DraftLinkSeed(
+                                url = link.url,
+                                title = link.suggestedTitle,
+                                labels = link.defaultLabels,
+                            )
+                        },
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun clearMapSearch() {
+        geocodeJob?.cancel()
+        _state.update { it.copy(mapSearchQuery = "", mapSearchResults = emptyList(), isMapSearching = false) }
+    }
+
+    fun locateUser() {
+        viewModelScope.launch {
+            val coords = locationTracker.fetchCurrentLocation()
+            if (coords == null) {
+                showNotice("Could not get GPS fix yet")
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    userLocation = coords,
+                    flyTo = nextFlyTo(coords, zoom = 14.0),
+                )
+            }
+        }
+    }
+
+    fun handleSharedLink(payload: SharedLinkPayload) {
+        if (payload.isGoogleMaps) {
+            resolveGoogleMapsLink(payload.url, payload.suggestedTitle)
+        } else {
+            _state.update {
+                it.copy(
+                    pendingShareLink = PendingShareLink(
+                        url = payload.url,
+                        suggestedTitle = payload.suggestedTitle,
+                        defaultLabels = LinkHelpers.defaultLabelsForUrl(payload.url),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun handleSharedGeo(payload: SharedGeoPayload) {
+        detailJob?.cancel()
+        _state.update {
+            it.copy(
+                flyTo = nextFlyTo(payload.coords, zoom = 14.0),
+                sheetState = SheetState.Draft(
+                    DraftSpot(
+                        coords = payload.coords,
+                        title = payload.suggestedTitle.orEmpty(),
+                        isResolvingPlace = true,
+                    ),
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val rev = (api.reverseGeocode(payload.coords.lat, payload.coords.lng) as? ApiResult.Success)?.data
+            _state.update { current ->
+                val draft = (current.sheetState as? SheetState.Draft)?.draft ?: return@update current
+                if (draft.coords != payload.coords) return@update current
+                current.copy(
+                    sheetState = SheetState.Draft(
+                        draft.copy(
+                            title = draft.title.ifBlank { rev?.title.orEmpty() },
+                            locationLabel = rev?.locationLabel,
+                            isResolvingPlace = false,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissPendingShare() {
+        _state.update { it.copy(pendingShareLink = null) }
+    }
+
+    fun attachPendingShareToSpot(spotId: String, title: String?, labels: List<String>) {
+        val pending = _state.value.pendingShareLink ?: return
+        viewModelScope.launch {
+            val res = api.createLink(
+                spotId,
+                CreateLinkRequest(
+                    url = pending.url,
+                    title = title?.trim()?.takeIf { it.isNotEmpty() },
+                    labels = labels.takeIf { it.isNotEmpty() },
+                ),
+            )
+            when (res) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    _state.update { it.copy(pendingShareLink = null) }
+                    selectSpot(spotId, flyToSpot = true)
+                    showNotice("Link attached")
+                }
+            }
+        }
+    }
+
+    fun startNewSpotForPendingShare(title: String?, labels: List<String>) {
+        val pending = _state.value.pendingShareLink ?: return
+        detailJob?.cancel()
+        _state.update {
+            it.copy(
+                pendingShareLink = null,
+                sheetState = SheetState.SpotList,
+                awaitingMapPickForShare = pending.copy(
+                    suggestedTitle = title?.trim()?.takeIf { s -> s.isNotEmpty() } ?: pending.suggestedTitle,
+                    defaultLabels = labels,
+                ),
+            )
+        }
+    }
+
+    fun cancelAwaitingMapPickForShare() {
+        _state.update { it.copy(awaitingMapPickForShare = null) }
+    }
+
+    private fun resolveGoogleMapsLink(url: String, fallbackTitle: String?) {
+        val normalizedUrl = ShareIntentParser.normalizeGoogleMapsUrl(url)
+        viewModelScope.launch {
+            showNotice("Resolving Google Maps link…")
+            when (val res = api.resolveUrl(normalizedUrl)) {
+                is ApiResult.Failure -> {
+                    showNotice(res.message)
+                    _state.update {
+                        it.copy(
+                            pendingShareLink = PendingShareLink(
+                                url = normalizedUrl,
+                                suggestedTitle = fallbackTitle,
+                                defaultLabels = emptyList(),
+                            ),
+                        )
+                    }
+                }
+                is ApiResult.Success -> {
+                    val data = res.data
+                    val coords = LatLng(data.lat, data.lng)
+                    detailJob?.cancel()
+                    _state.update {
+                        it.copy(
+                            snackbar = null,
+                            flyTo = nextFlyTo(coords, zoom = 14.5),
+                            sheetState = SheetState.Draft(
+                                DraftSpot(
+                                    coords = coords,
+                                    title = data.suggestedTitle?.takeIf { s -> s.isNotBlank() }
+                                        ?: fallbackTitle.orEmpty(),
+                                    locationLabel = data.locationLabel,
+                                    initialLink = DraftLinkSeed(
+                                        url = data.resolvedUrl.ifBlank { normalizedUrl },
+                                        title = data.suggestedTitle,
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun nextFlyTo(coords: LatLng, zoom: Double): FlyToRequest =
+        FlyToRequest(coords = coords, zoom = zoom, seq = ++flySeq)
+
+    private fun showNotice(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ) {
+        _state.update {
+            it.copy(
+                snackbar = SnackbarNotice(
+                    id = ++noticeSeq,
+                    message = message,
+                    actionLabel = actionLabel,
+                    onAction = onAction,
+                ),
+            )
+        }
+    }
+
+    class Factory(
+        private val api: TrailmarkApi,
+        private val settingsStore: SettingsRepository,
+        private val locationTracker: LocationProvider,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return TrailmarkViewModel(api, settingsStore, locationTracker) as T
+        }
+    }
+}

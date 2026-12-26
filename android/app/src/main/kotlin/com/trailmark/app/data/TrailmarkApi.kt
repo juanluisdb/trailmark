@@ -1,0 +1,411 @@
+package com.trailmark.app.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+sealed class ApiResult<out T> {
+    data class Success<T>(val data: T) : ApiResult<T>()
+    data class Failure(
+        val message: String,
+        val statusCode: Int? = null,
+        val isUnauthorized: Boolean = false,
+        val isNetworkError: Boolean = false,
+    ) : ApiResult<Nothing>()
+}
+
+sealed class ConnectionCheckResult {
+    data object ConnectedOpen : ConnectionCheckResult()
+    data object ConnectedAuthenticated : ConnectionCheckResult()
+    data object Unauthorized : ConnectionCheckResult()
+    data class Unreachable(val reason: String) : ConnectionCheckResult()
+}
+
+class TrailmarkApi(
+    private val httpClient: OkHttpClient,
+    private val configProvider: suspend () -> ServerConfig,
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult {
+        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
+            ?: return ConnectionCheckResult.Unreachable("Invalid server URL")
+        val url = base.newBuilder()
+            .addPathSegments("api/v1/auth/status")
+            .build()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .tag(SkipScopedAuth::class.java, SkipScopedAuth)
+            .get()
+        val cleanedToken = apiToken.trim()
+        if (cleanedToken.isNotEmpty()) {
+            reqBuilder.header("Authorization", "Bearer $cleanedToken")
+        }
+        return try {
+            awaitResponse(reqBuilder.build()).use { resp ->
+                if (resp.code == 429) {
+                    return ConnectionCheckResult.Unreachable(
+                        "Too many failed attempts; wait a minute and retry",
+                    )
+                }
+                if (!resp.isSuccessful) {
+                    return ConnectionCheckResult.Unreachable(
+                        "Server returned HTTP ${resp.code}",
+                    )
+                }
+                val body = resp.body?.string().orEmpty()
+                val status = json.decodeFromString<AuthStatusResponse>(body)
+                when {
+                    !status.authRequired -> ConnectionCheckResult.ConnectedOpen
+                    status.authenticated -> ConnectionCheckResult.ConnectedAuthenticated
+                    else -> ConnectionCheckResult.Unauthorized
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            ConnectionCheckResult.Unreachable(e.message ?: "Could not reach server")
+        } catch (e: Exception) {
+            ConnectionCheckResult.Unreachable(e.message ?: "Unexpected server response")
+        }
+    }
+
+    suspend fun listSpots(
+        status: SpotStatus? = null,
+        listId: String? = null,
+        query: String? = null,
+        limit: Int = 500,
+    ): ApiResult<List<SpotSummary>> {
+        val all = mutableListOf<SpotSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (pages < MAX_SPOT_PAGES) {
+            pages++
+            val currentCursor = cursor
+            val pageRes = executeRequest(
+                buildUrl = { base ->
+                    base.newBuilder().addPathSegments("api/v1/spots").apply {
+                        if (status != null) addQueryParameter("status", status.apiValue)
+                        if (!listId.isNullOrBlank()) addQueryParameter("list_id", listId)
+                        if (!query.isNullOrBlank()) addQueryParameter("q", query.trim())
+                        addQueryParameter("limit", limit.toString())
+                        if (currentCursor != null) addQueryParameter("cursor", currentCursor)
+                    }.build()
+                },
+                buildRequest = { it.get() },
+                parse = { body -> json.decodeFromString<PaginatedSpotSummaries>(body) },
+            )
+            when (pageRes) {
+                is ApiResult.Failure -> return pageRes
+                is ApiResult.Success -> {
+                    all += pageRes.data.items
+                    val next = pageRes.data.nextCursor
+                    if (next.isNullOrBlank() || next == currentCursor) {
+                        break
+                    }
+                    cursor = next
+                }
+            }
+        }
+        return ApiResult.Success(all)
+    }
+
+    suspend fun getSpot(id: String): ApiResult<SpotDetail> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/spots").addPathSegment(id).build() },
+        buildRequest = { it.get() },
+        parse = { json.decodeFromString<SpotDetail>(it) },
+    )
+
+    suspend fun createSpot(req: CreateSpotRequest): ApiResult<Spot> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/spots").build() },
+        buildRequest = { it.post(json.encodeToString(req).toRequestBody(jsonMediaType)) },
+        parse = { json.decodeFromString<Spot>(it) },
+    )
+
+    suspend fun updateSpot(id: String, req: UpdateSpotRequest): ApiResult<Spot> {
+        val payload = buildJsonObject {
+            req.title?.let { put("title", it) }
+            putStringPatch("location_label", req.locationLabel)
+            req.lat?.let { put("lat", it) }
+            req.lng?.let { put("lng", it) }
+            req.status?.let { put("status", it.apiValue) }
+            putStringPatch("summary", req.summary)
+        }.toString()
+        return executeRequest(
+            buildUrl = { it.newBuilder().addPathSegments("api/v1/spots").addPathSegment(id).build() },
+            buildRequest = { it.patch(payload.toRequestBody(jsonMediaType)) },
+            parse = { json.decodeFromString<Spot>(it) },
+        )
+    }
+
+    suspend fun deleteSpot(id: String): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/spots").addPathSegment(id).build() },
+        buildRequest = { it.delete() },
+    )
+
+    suspend fun createLink(spotId: String, req: CreateLinkRequest): ApiResult<SpotLink> =
+        executeRequest(
+            buildUrl = {
+                it.newBuilder()
+                    .addPathSegments("api/v1/spots")
+                    .addPathSegment(spotId)
+                    .addPathSegment("links")
+                    .build()
+            },
+            buildRequest = { it.post(json.encodeToString(req).toRequestBody(jsonMediaType)) },
+            parse = { json.decodeFromString<SpotLink>(it) },
+        )
+
+    suspend fun updateLink(linkId: String, req: UpdateLinkRequest): ApiResult<SpotLink> {
+        val payload = buildJsonObject {
+            req.url?.let { put("url", it) }
+            putStringPatch("title", req.title)
+            req.labels?.let { labels ->
+                put("labels", buildJsonArray { labels.forEach { add(JsonPrimitive(it)) } })
+            }
+        }.toString()
+        return executeRequest(
+            buildUrl = {
+                it.newBuilder().addPathSegments("api/v1/links").addPathSegment(linkId).build()
+            },
+            buildRequest = { it.patch(payload.toRequestBody(jsonMediaType)) },
+            parse = { json.decodeFromString<SpotLink>(it) },
+        )
+    }
+
+    suspend fun deleteLink(linkId: String): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = {
+            it.newBuilder().addPathSegments("api/v1/links").addPathSegment(linkId).build()
+        },
+        buildRequest = { it.delete() },
+    )
+
+    suspend fun listLists(): ApiResult<List<TrailList>> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/lists").build() },
+        buildRequest = { it.get() },
+        parse = { json.decodeFromString<ListListsResponse>(it).items },
+    )
+
+    suspend fun createList(name: String): ApiResult<TrailList> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/lists").build() },
+        buildRequest = {
+            it.post(json.encodeToString(CreateListRequest(name)).toRequestBody(jsonMediaType))
+        },
+        parse = { json.decodeFromString<TrailList>(it) },
+    )
+
+    suspend fun updateList(id: String, name: String): ApiResult<TrailList> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/lists").addPathSegment(id).build() },
+        buildRequest = {
+            it.patch(json.encodeToString(UpdateListRequest(name)).toRequestBody(jsonMediaType))
+        },
+        parse = { json.decodeFromString<TrailList>(it) },
+    )
+
+    suspend fun deleteList(id: String): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/lists").addPathSegment(id).build() },
+        buildRequest = { it.delete() },
+    )
+
+    suspend fun setSpotLists(spotId: String, listIds: List<String>): ApiResult<Unit> =
+        executeEmptyRequest(
+            buildUrl = {
+                it.newBuilder()
+                    .addPathSegments("api/v1/spots")
+                    .addPathSegment(spotId)
+                    .addPathSegment("lists")
+                    .build()
+            },
+            buildRequest = {
+                it.put(json.encodeToString(SetSpotListsPayload(listIds)).toRequestBody(jsonMediaType))
+            },
+        )
+
+    suspend fun createVisit(spotId: String, req: CreateVisitRequest): ApiResult<Visit> =
+        executeRequest(
+            buildUrl = {
+                it.newBuilder()
+                    .addPathSegments("api/v1/spots")
+                    .addPathSegment(spotId)
+                    .addPathSegment("visits")
+                    .build()
+            },
+            buildRequest = { it.post(json.encodeToString(req).toRequestBody(jsonMediaType)) },
+            parse = { json.decodeFromString<Visit>(it) },
+        )
+
+    suspend fun updateVisit(visitId: String, req: UpdateVisitRequest): ApiResult<Visit> {
+        val payload = buildJsonObject {
+            req.visitedOn?.let { put("visited_on", it) }
+            putIntPatch("rating", req.rating)
+            req.notes?.let { put("notes", it) }
+        }.toString()
+        return executeRequest(
+            buildUrl = {
+                it.newBuilder().addPathSegments("api/v1/visits").addPathSegment(visitId).build()
+            },
+            buildRequest = { it.patch(payload.toRequestBody(jsonMediaType)) },
+            parse = { json.decodeFromString<Visit>(it) },
+        )
+    }
+
+    suspend fun deleteVisit(visitId: String): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = {
+            it.newBuilder().addPathSegments("api/v1/visits").addPathSegment(visitId).build()
+        },
+        buildRequest = { it.delete() },
+    )
+
+    suspend fun geocode(
+        query: String,
+        lat: Double? = null,
+        lng: Double? = null,
+    ): ApiResult<List<GeocodeResult>> = executeRequest(
+        buildUrl = { base ->
+            base.newBuilder().addPathSegments("api/v1/geocode").apply {
+                addQueryParameter("q", query.trim())
+                if (lat != null && lng != null) {
+                    addQueryParameter("lat", lat.toString())
+                    addQueryParameter("lng", lng.toString())
+                }
+            }.build()
+        },
+        buildRequest = { it.get() },
+        parse = { json.decodeFromString<GeocodeResponse>(it).items },
+    )
+
+    suspend fun reverseGeocode(lat: Double, lng: Double): ApiResult<ReverseGeocodeResponse> =
+        executeRequest(
+            buildUrl = { base ->
+                base.newBuilder()
+                    .addPathSegments("api/v1/reverse-geocode")
+                    .addQueryParameter("lat", lat.toString())
+                    .addQueryParameter("lng", lng.toString())
+                    .build()
+            },
+            buildRequest = { it.get() },
+            parse = { json.decodeFromString<ReverseGeocodeResponse>(it) },
+        )
+
+    suspend fun resolveUrl(url: String): ApiResult<ResolvedUrlCoords> = executeRequest(
+        buildUrl = { it.newBuilder().addPathSegments("api/v1/resolve-url").build() },
+        buildRequest = {
+            it.post(json.encodeToString(ResolveUrlRequest(url)).toRequestBody(jsonMediaType))
+        },
+        parse = { json.decodeFromString<ResolvedUrlCoords>(it) },
+    )
+
+    private suspend fun <T> executeRequest(
+        buildUrl: (HttpUrl) -> HttpUrl,
+        buildRequest: (Request.Builder) -> Request.Builder,
+        parse: (String) -> T,
+    ): ApiResult<T> {
+        val base = configProvider().parsedBaseUrl
+            ?: return ApiResult.Failure("Server URL is not configured", isNetworkError = true)
+        val request = buildRequest(Request.Builder().url(buildUrl(base))).build()
+        return try {
+            awaitResponse(request).use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return parseFailure(resp.code, body)
+                }
+                ApiResult.Success(parse(body))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            ApiResult.Failure(
+                message = e.message ?: "Network error",
+                isNetworkError = true,
+            )
+        } catch (e: Exception) {
+            ApiResult.Failure(message = e.message ?: "Unexpected response")
+        }
+    }
+
+    private suspend fun executeEmptyRequest(
+        buildUrl: (HttpUrl) -> HttpUrl,
+        buildRequest: (Request.Builder) -> Request.Builder,
+    ): ApiResult<Unit> = executeRequest(
+        buildUrl = buildUrl,
+        buildRequest = buildRequest,
+        parse = { Unit },
+    )
+
+    private suspend fun awaitResponse(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) {
+                            cont.resume(response)
+                        } else {
+                            response.close()
+                        }
+                    }
+                },
+            )
+        }
+
+    private fun parseFailure(statusCode: Int, body: String): ApiResult.Failure {
+        val message = runCatching { json.decodeFromString<ApiErrorBody>(body).message }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "Request failed (HTTP $statusCode)"
+        return ApiResult.Failure(
+            message = message,
+            statusCode = statusCode,
+            isUnauthorized = statusCode == 401,
+        )
+    }
+
+    private fun JsonObjectBuilder.putStringPatch(key: String, field: PatchField<String>) {
+        when (field) {
+            PatchField.Missing -> Unit
+            PatchField.Null -> put(key, JsonNull)
+            is PatchField.Value -> put(key, field.value)
+        }
+    }
+
+    private fun JsonObjectBuilder.putIntPatch(key: String, field: PatchField<Int>) {
+        when (field) {
+            PatchField.Missing -> Unit
+            PatchField.Null -> put(key, JsonNull)
+            is PatchField.Value -> put(key, field.value)
+        }
+    }
+
+    companion object {
+        private const val MAX_SPOT_PAGES = 20
+    }
+}

@@ -7,3 +7,10 @@
 *.db-shm
 .DS_Store
 .env
+/android/.gradle
+/android/build
+/android/app/build
+/android/local.properties
+/android/.idea
+/android/*.iml
+/android/app/*.iml

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android network_security_config cannot match RFC1918/Tailscale CIDR blocks by pattern,
+     so cleartext is permitted here and public plain-HTTP URLs are flagged in Settings. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
