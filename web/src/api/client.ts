@@ -9,6 +9,7 @@ export type LinkKind = components['schemas']['LinkKind'];
 export type List = components['schemas']['List'];
 export type Visit = components['schemas']['Visit'];
 export type GeocodeResult = components['schemas']['GeocodeResult'];
+export type ReverseGeocodeResponse = components['schemas']['ReverseGeocodeResponse'];
 export type ResolvedUrlCoords = components['schemas']['ResolvedUrlCoords'];
 export type AuthStatusResponse = components['schemas']['AuthStatusResponse'];
 

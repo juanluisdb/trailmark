@@ -24,11 +24,13 @@ pub mod routes_links;
 pub mod routes_lists;
 pub mod routes_spots;
 pub mod routes_visits;
+pub mod tiles;
 
 use crate::auth::{AuthConfig, SESSION_COOKIE_NAME};
 use crate::error::ApiError;
 use crate::geocode::GeocodeClient;
 use crate::resolve_url::build_safe_http_client;
+use crate::tiles::TileRouter;
 
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 pub const DEFAULT_PHOTON_URL: &str = "https://photon.komoot.io/api";
@@ -39,6 +41,7 @@ pub struct AppState {
     pub auth: AuthConfig,
     pub http: reqwest::Client,
     pub geocode: GeocodeClient,
+    pub tiles: TileRouter,
 }
 
 impl AppState {
@@ -48,16 +51,22 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .expect("build geocode reqwest client");
+        let tile_http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .expect("build tile reqwest client");
         let resolved_photon = photon_url
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| DEFAULT_PHOTON_URL.into());
         let geocode = GeocodeClient::new(resolved_photon, geocode_http);
+        let tiles = TileRouter::new(tile_http);
         Self {
             storage,
             auth,
             http,
             geocode,
+            tiles,
         }
     }
 }
@@ -143,7 +152,9 @@ fn router_parts() -> (Router<AppState>, Router<AppState>, utoipa::openapi::OpenA
             routes_visits::delete_visit
         ))
         .routes(routes!(resolve_url::resolve_url))
-        .routes(routes!(geocode::geocode));
+        .routes(routes!(geocode::geocode))
+        .routes(routes!(geocode::reverse_geocode))
+        .routes(routes!(tiles::get_tile));
 
     let (public_router, mut openapi) = public_api.split_for_parts();
     let (protected_router, protected_doc) = protected_api.split_for_parts();
@@ -279,13 +290,14 @@ mod tests {
             .uri("/api/v1/spots")
             .header("content-type", "application/json")
             .body(Body::from(
-                r#"{"title":"Ordesa","lat":42.651,"lng":-0.055,"summary":"autumn hike"}"#,
+                r#"{"title":"Ordesa","location_label":"Aragón, Spain","lat":42.651,"lng":-0.055,"summary":"autumn hike"}"#,
             ))
             .unwrap();
         let resp = app.clone().oneshot(create_req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
         let body: serde_json::Value =
             serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["location_label"], "Aragón, Spain");
         let spot_id = body["id"].as_str().unwrap();
 
         // Explicit null on non-nullable PATCH field returns 400
@@ -305,7 +317,7 @@ mod tests {
             .uri(format!("/api/v1/spots/{spot_id}/links"))
             .header("content-type", "application/json")
             .body(Body::from(
-                r#"{"url":"https://www.wikiloc.com/hiking-trails/ordesa-1","labels":["loop"," Loop "]}"#,
+                r#"{"url":"https://www.wikiloc.com/hiking-trails/ordesa-1","title":"Main circular route","labels":["route"," Route "]}"#,
             ))
             .unwrap();
         let resp = app.clone().oneshot(link_req).await.unwrap();
@@ -313,7 +325,33 @@ mod tests {
         let link_body: serde_json::Value =
             serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(link_body["kind"], "wikiloc");
-        assert_eq!(link_body["labels"], serde_json::json!(["loop"]));
+        assert_eq!(link_body["title"], "Main circular route");
+        assert_eq!(link_body["labels"], serde_json::json!(["route"]));
+
+        // Tile router validates inputs & returns 204 for low-zoom / world fallback tiles
+        let bad_tile = Request::get("/api/v1/tiles/invalid/10/1/1")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(bad_tile).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let low_zoom_tile = Request::get("/api/v1/tiles/topo/4/8/5")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(low_zoom_tile).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+
+        // Reverse geocode rejects out-of-range coordinates with 400
+        let bad_rev = Request::get("/api/v1/reverse-geocode?lat=95&lng=0")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(bad_rev).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
 
         let list_req = Request::builder()
             .method(Method::POST)
@@ -615,6 +653,8 @@ mod tests {
             "/api/v1/visits/{visit_id}",
             "/api/v1/resolve-url",
             "/api/v1/geocode",
+            "/api/v1/reverse-geocode",
+            "/api/v1/tiles/{view}/{z}/{x}/{y}",
         ] {
             assert!(json["paths"][path].is_object(), "missing OpenAPI path {path}");
         }

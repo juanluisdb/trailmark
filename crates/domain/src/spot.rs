@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 use crate::{BBox, DomainError, ListId, PatchField, SpotId, SpotLink, Visit};
 
 pub const MAX_TITLE_LEN: usize = 200;
+pub const MAX_LOCATION_LABEL_LEN: usize = 200;
 pub const MAX_SUMMARY_LEN: usize = 4_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -50,6 +51,22 @@ impl SpotTitle {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+pub fn normalize_location_label(raw: Option<String>) -> Result<Option<String>, DomainError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_LOCATION_LABEL_LEN {
+        return Err(DomainError::Validation(format!(
+            "location_label must be at most {MAX_LOCATION_LABEL_LEN} characters"
+        )));
+    }
+    Ok(Some(trimmed))
 }
 
 pub fn normalize_summary(raw: Option<String>) -> Result<Option<String>, DomainError> {
@@ -102,6 +119,7 @@ impl SpotStatus {
 pub struct Spot {
     pub id: SpotId,
     pub title: String,
+    pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
     pub status: SpotStatus,
@@ -116,6 +134,7 @@ pub struct Spot {
 pub struct SpotSummary {
     pub id: SpotId,
     pub title: String,
+    pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
     pub status: SpotStatus,
@@ -142,6 +161,7 @@ pub struct SpotDetail {
 #[derive(Debug, Clone)]
 pub struct CreateSpotInput {
     pub title: SpotTitle,
+    pub location_label: Option<String>,
     pub coords: Coordinates,
     pub status: SpotStatus,
     pub summary: Option<String>,
@@ -150,6 +170,7 @@ pub struct CreateSpotInput {
 #[derive(Debug, Clone, Default)]
 pub struct UpdateSpotInput {
     pub title: Option<SpotTitle>,
+    pub location_label: PatchField<String>,
     pub coords: Option<Coordinates>,
     pub status: Option<SpotStatus>,
     pub summary: PatchField<String>,

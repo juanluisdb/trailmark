@@ -48,6 +48,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "002_links_lists_visits_fts",
         sql: include_str!("../migrations/002_links_lists_visits_fts.sql"),
     },
+    Migration {
+        version: 3,
+        name: "003_location_and_link_title",
+        sql: include_str!("../migrations/003_location_and_link_title.sql"),
+    },
 ];
 
 impl Storage {

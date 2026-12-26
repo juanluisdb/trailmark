@@ -10,7 +10,98 @@ pub struct ResolvedUrlCoords {
     pub lat: f64,
     pub lng: f64,
     pub suggested_title: Option<String>,
+    pub location_label: Option<String>,
     pub resolved_url: String,
+}
+
+pub fn strip_leading_title_from_location(title: &str, location: &str) -> Option<String> {
+    let clean_title = title.trim();
+    let parts: Vec<&str> = location
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let remaining: Vec<&str> = parts
+        .into_iter()
+        .skip_while(|p| !clean_title.is_empty() && p.to_lowercase() == clean_title.to_lowercase())
+        .collect();
+    if remaining.is_empty() {
+        None
+    } else {
+        Some(remaining.join(", "))
+    }
+}
+
+/// Refines a raw Google Maps `/maps/place/<slug>` string using structured OSM reverse-geocode
+/// data (zero regex heuristics). Only simplifies when structured data confirms the slug is a
+/// formatted locality address; otherwise preserves the Google Maps POI name untouched.
+pub fn refine_gmaps_title(
+    raw_title: &str,
+    reverse_name: Option<&str>,
+    reverse_city: Option<&str>,
+    reverse_postcode: Option<&str>,
+) -> String {
+    let trimmed = raw_title.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let candidates: Vec<&str> = [reverse_name, reverse_city]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if let Some(postcode) = reverse_postcode.map(str::trim).filter(|p| !p.is_empty())
+        && contains_token_ci(trimmed, postcode)
+    {
+        for candidate in &candidates {
+            if contains_phrase_ci(trimmed, candidate) {
+                return (*candidate).to_string();
+            }
+        }
+    }
+
+    if let Some((first, _rest)) = trimmed.split_once(',') {
+        let first_clean = first.trim();
+        for candidate in &candidates {
+            if first_clean.eq_ignore_ascii_case(candidate)
+                || first_clean.to_lowercase() == candidate.to_lowercase()
+            {
+                return (*candidate).to_string();
+            }
+        }
+    }
+
+    trimmed.to_string()
+}
+
+fn contains_token_ci(haystack: &str, needle: &str) -> bool {
+    let needle_lc = needle.to_lowercase();
+    haystack
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .any(|tok| tok.to_lowercase() == needle_lc)
+}
+
+fn contains_phrase_ci(haystack: &str, phrase: &str) -> bool {
+    let hay = haystack.to_lowercase();
+    let p = phrase.to_lowercase();
+    let Some(idx) = hay.find(&p) else {
+        return false;
+    };
+    let before_ok = idx == 0
+        || !hay[..idx]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+    let after_idx = idx + p.len();
+    let after_ok = after_idx == hay.len()
+        || !hay[after_idx..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric);
+    before_ok && after_ok
 }
 
 /// Strict allowlist for Google Maps redirect/link hosts (no wildcard TLD matching).
@@ -49,6 +140,7 @@ pub fn extract_gmaps_coords(url: &Url) -> Option<ResolvedUrlCoords> {
             lat: coords.lat,
             lng: coords.lng,
             suggested_title,
+            location_label: None,
             resolved_url: full.to_string(),
         });
     }
@@ -61,6 +153,7 @@ pub fn extract_gmaps_coords(url: &Url) -> Option<ResolvedUrlCoords> {
                 lat: coords.lat,
                 lng: coords.lng,
                 suggested_title,
+                location_label: None,
                 resolved_url: full.to_string(),
             });
         }
@@ -71,6 +164,7 @@ pub fn extract_gmaps_coords(url: &Url) -> Option<ResolvedUrlCoords> {
             lat: coords.lat,
             lng: coords.lng,
             suggested_title,
+            location_label: None,
             resolved_url: full.to_string(),
         });
     }
@@ -162,7 +256,41 @@ fn percent_decode(input: &str) -> String {
 mod tests {
     use url::Url;
 
-    use super::{extract_gmaps_coords, is_allowed_gmaps_host, unwrap_consent_url};
+    use super::{
+        extract_gmaps_coords, is_allowed_gmaps_host, refine_gmaps_title, unwrap_consent_url,
+    };
+
+    #[test]
+    fn refine_gmaps_title_uses_structured_reverse_data_without_mangling_pois() {
+        assert_eq!(
+            refine_gmaps_title("66500 Eus, Francia", Some("Eus"), None, Some("66500")),
+            "Eus"
+        );
+        assert_eq!(
+            refine_gmaps_title("Eus, Francia", Some("Eus"), None, None),
+            "Eus"
+        );
+        assert_eq!(
+            refine_gmaps_title("Lago di Sorapis", Some("Cortina d'Ampezzo"), None, Some("32043")),
+            "Lago di Sorapis"
+        );
+        assert_eq!(
+            refine_gmaps_title("Route 66 Diner", Some("Flagstaff"), None, Some("86001")),
+            "Route 66 Diner"
+        );
+        assert_eq!(
+            refine_gmaps_title("66500 Eus, Francia", None, None, None),
+            "66500 Eus, Francia"
+        );
+        assert_eq!(
+            super::strip_leading_title_from_location("Eus", "Eus, Occitanie, France").as_deref(),
+            Some("Occitanie, France")
+        );
+        assert_eq!(
+            super::strip_leading_title_from_location("Banyoles", "Catalunya, España").as_deref(),
+            Some("Catalunya, España")
+        );
+    }
 
     #[test]
     fn google_maps_parser_prefers_pin_over_viewport() {

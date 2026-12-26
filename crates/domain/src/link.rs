@@ -5,10 +5,11 @@ use time::OffsetDateTime;
 use url::Url;
 use utoipa::ToSchema;
 
-use crate::{DomainError, LinkId, SpotId};
+use crate::{DomainError, LinkId, PatchField, SpotId};
 
 pub const MAX_LABELS: usize = 20;
 pub const MAX_LABEL_LEN: usize = 40;
+pub const MAX_LINK_TITLE_LEN: usize = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -155,12 +156,29 @@ pub fn normalize_labels(raw: Vec<String>) -> Result<Vec<String>, DomainError> {
     Ok(out)
 }
 
+pub fn normalize_link_title(raw: Option<String>) -> Result<Option<String>, DomainError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_LINK_TITLE_LEN {
+        return Err(DomainError::Validation(format!(
+            "link title must be at most {MAX_LINK_TITLE_LEN} characters"
+        )));
+    }
+    Ok(Some(trimmed))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SpotLink {
     pub id: LinkId,
     pub spot_id: SpotId,
     pub url: String,
     pub kind: LinkKind,
+    pub title: Option<String>,
     pub labels: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -171,12 +189,14 @@ pub struct SpotLink {
 #[derive(Debug, Clone)]
 pub struct CreateLinkInput {
     pub url: SpotUrl,
+    pub title: Option<String>,
     pub labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateLinkInput {
     pub url: Option<SpotUrl>,
+    pub title: PatchField<String>,
     pub labels: Option<Vec<String>>,
 }
 

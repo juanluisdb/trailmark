@@ -22,11 +22,12 @@ impl Storage {
             let now = OffsetDateTime::now_utc();
             let now_str = format_rfc3339(now)?;
             tx.execute(
-                "INSERT INTO spots (id, title, lat, lng, status, summary, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO spots (id, title, location_label, lat, lng, status, summary, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 rusqlite::params![
                     id.to_string(),
                     input.title.as_str(),
+                    input.location_label.as_deref(),
                     input.coords.lat,
                     input.coords.lng,
                     input.status.as_str(),
@@ -36,10 +37,11 @@ impl Storage {
                 ],
             )?;
             tx.execute(
-                "INSERT INTO spots_fts (spot_id, title, summary) VALUES (?1, ?2, ?3)",
+                "INSERT INTO spots_fts (spot_id, title, location_label, summary) VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![
                     id.to_string(),
                     input.title.as_str(),
+                    input.location_label.as_deref().unwrap_or(""),
                     input.summary.as_deref().unwrap_or(""),
                 ],
             )?;
@@ -133,7 +135,7 @@ impl Storage {
             params.push(Value::Integer(i64::from(limit) + 1));
 
             let sql = format!(
-                "SELECT s.id, s.title, s.lat, s.lng, s.status, s.summary, s.created_at, s.updated_at
+                "SELECT s.id, s.title, s.location_label, s.lat, s.lng, s.status, s.summary, s.created_at, s.updated_at
                  FROM spots s
                  {where_sql}
                  ORDER BY s.id DESC
@@ -166,6 +168,7 @@ impl Storage {
                     SpotSummary {
                         id: spot.id,
                         title: spot.title,
+                        location_label: spot.location_label,
                         lat: spot.lat,
                         lng: spot.lng,
                         status: spot.status,
@@ -199,6 +202,11 @@ impl Storage {
                 .as_ref()
                 .map(|t| t.as_str())
                 .unwrap_or(current.title.as_str());
+            let location_label = match input.location_label {
+                PatchField::Missing => current.location_label.clone(),
+                PatchField::Null => None,
+                PatchField::Value(v) => Some(v),
+            };
             let lat = input.coords.map(|c| c.lat).unwrap_or(current.lat);
             let lng = input.coords.map(|c| c.lng).unwrap_or(current.lng);
             let status = input.status.unwrap_or(current.status);
@@ -211,10 +219,11 @@ impl Storage {
 
             tx.execute(
                 "UPDATE spots
-                 SET title = ?1, lat = ?2, lng = ?3, status = ?4, summary = ?5, updated_at = ?6
-                 WHERE id = ?7",
+                 SET title = ?1, location_label = ?2, lat = ?3, lng = ?4, status = ?5, summary = ?6, updated_at = ?7
+                 WHERE id = ?8",
                 rusqlite::params![
                     title,
+                    location_label.as_deref(),
                     lat,
                     lng,
                     status.as_str(),
@@ -228,8 +237,13 @@ impl Storage {
                 [id.to_string()],
             )?;
             tx.execute(
-                "INSERT INTO spots_fts (spot_id, title, summary) VALUES (?1, ?2, ?3)",
-                rusqlite::params![id.to_string(), title, summary.as_deref().unwrap_or("")],
+                "INSERT INTO spots_fts (spot_id, title, location_label, summary) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![
+                    id.to_string(),
+                    title,
+                    location_label.as_deref().unwrap_or(""),
+                    summary.as_deref().unwrap_or("")
+                ],
             )?;
 
             let detail = fetch_spot_detail(&tx, id)?
@@ -264,7 +278,7 @@ impl Storage {
 
 pub(crate) fn fetch_spot_by_id(conn: &Connection, id: SpotId) -> Result<Option<Spot>, StorageError> {
     conn.query_row(
-        "SELECT id, title, lat, lng, status, summary, created_at, updated_at
+        "SELECT id, title, location_label, lat, lng, status, summary, created_at, updated_at
          FROM spots WHERE id = ?1",
         [id.to_string()],
         row_to_spot,
@@ -290,30 +304,31 @@ fn fetch_spot_detail(conn: &Connection, id: SpotId) -> Result<Option<SpotDetail>
 
 fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
     let id_str: String = row.get(0)?;
-    let status_str: String = row.get(4)?;
-    let created_str: String = row.get(6)?;
-    let updated_str: String = row.get(7)?;
+    let status_str: String = row.get(5)?;
+    let created_str: String = row.get(7)?;
+    let updated_str: String = row.get(8)?;
 
     let id = SpotId::from_str(&id_str).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let status = SpotStatus::parse(&status_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let created_at = parse_rfc3339(&created_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let updated_at = parse_rfc3339(&updated_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
     })?;
 
     Ok(Spot {
         id,
         title: row.get(1)?,
-        lat: row.get(2)?,
-        lng: row.get(3)?,
+        location_label: row.get(2)?,
+        lat: row.get(3)?,
+        lng: row.get(4)?,
         status,
-        summary: row.get(5)?,
+        summary: row.get(6)?,
         created_at,
         updated_at,
     })
@@ -336,6 +351,7 @@ mod tests {
         let pyrenees = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Ordesa Valley").unwrap(),
+                location_label: Some("Aragón, Spain".into()),
                 coords: Coordinates::new(42.651, -0.055).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("autumn beech forest".into()),
@@ -346,6 +362,7 @@ mod tests {
         let _alps = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Lago di Sorapis").unwrap(),
+                location_label: Some("Veneto, Italy".into()),
                 coords: Coordinates::new(46.512, 12.222).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -390,6 +407,7 @@ mod tests {
         let created = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Pedraforca").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.239, 1.703).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("classic scramble".into()),
@@ -429,6 +447,7 @@ mod tests {
         let spot = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Peña Montañesa").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.49, 0.2).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -441,12 +460,14 @@ mod tests {
                 spot.spot.id,
                 CreateLinkInput {
                     url: SpotUrl::parse("https://WWW.WIKILOC.COM/hiking-trails/pena-42").unwrap(),
+                    title: Some("South ridge loop".into()),
                     labels: normalize_labels(vec![" loop ".into(), "LOOP".into()]).unwrap(),
                 },
             )
             .await
             .unwrap();
         assert_eq!(link.kind, LinkKind::Wikiloc);
+        assert_eq!(link.title.as_deref(), Some("South ridge loop"));
         assert_eq!(link.labels, vec!["loop"]);
 
         // Canonicalized duplicate URL on same spot -> Conflict
@@ -455,6 +476,7 @@ mod tests {
                 spot.spot.id,
                 CreateLinkInput {
                     url: SpotUrl::parse("https://www.wikiloc.com/hiking-trails/pena-42").unwrap(),
+                    title: None,
                     labels: vec![],
                 },
             )
@@ -491,6 +513,7 @@ mod tests {
         let spot = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Selva de Oza").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.835, -0.71).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -530,6 +553,7 @@ mod tests {
         let active = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
+                location_label: Some("Huesca, Spain".into()),
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("Aragón classic".into()),
@@ -540,6 +564,7 @@ mod tests {
         let archived = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Old Closed Trail").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.1, 0.1).unwrap(),
                 status: SpotStatus::Archived,
                 summary: None,
@@ -642,6 +667,7 @@ mod tests {
         let created = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Aneto").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.631, 0.656).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("glacier summit".into()),
@@ -675,6 +701,7 @@ mod tests {
         let s1 = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Fiji East").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(-18.0, 178.0).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("alpha summary".into()),
@@ -684,6 +711,7 @@ mod tests {
         let s2 = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Samoa West").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(-14.0, -172.0).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -693,6 +721,7 @@ mod tests {
         let s3 = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Pyrenees").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.6, 0.1).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -809,6 +838,7 @@ mod tests {
         let _ = live
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Live Spot").unwrap(),
+                location_label: None,
                 coords: Coordinates::new(42.0, 1.0).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: None,
@@ -829,5 +859,116 @@ mod tests {
         );
         let _ = std::fs::remove_file(&file_db);
         let _ = std::fs::remove_file(&dest);
+    }
+
+    #[tokio::test]
+    async fn fts_matches_location_label_and_link_title_patches_cleanly() {
+        let storage = Storage::open_in_memory().unwrap();
+        let eus = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Eus").unwrap(),
+                location_label: Some("Occitanie, France".into()),
+                coords: Coordinates::new(42.6436, 2.4568).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        let by_region = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("Occitanie".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(by_region.items.len(), 1);
+        assert_eq!(by_region.items[0].id, eus.spot.id);
+        assert_eq!(
+            by_region.items[0].location_label.as_deref(),
+            Some("Occitanie, France")
+        );
+
+        let link = storage
+            .create_link(
+                eus.spot.id,
+                CreateLinkInput {
+                    url: SpotUrl::parse("https://www.wikiloc.com/hiking-trails/eus-1").unwrap(),
+                    title: Some("Canigou viewpoint".into()),
+                    labels: vec!["route".into()],
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(link.title.as_deref(), Some("Canigou viewpoint"));
+
+        let cleared = storage
+            .update_link(
+                link.id,
+                domain::UpdateLinkInput {
+                    title: PatchField::Null,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared.title, None);
+    }
+
+    #[tokio::test]
+    async fn migration_003_upgrades_existing_v2_db_without_data_loss() {
+        let tmp = std::env::temp_dir().join(format!("migrate-v2-{}.db", uuid::Uuid::now_v7()));
+        {
+            let conn = rusqlite::Connection::open(&tmp).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                );",
+            )
+            .unwrap();
+            conn.execute_batch(include_str!("../migrations/001_spots.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!(
+                "../migrations/002_links_lists_visits_fts.sql"
+            ))
+            .unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, '001_spots', '2026-01-01T00:00:00Z'), (2, '002_links_lists_visits_fts', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            let id = domain::SpotId::new().to_string();
+            conn.execute(
+                "INSERT INTO spots (id, title, lat, lng, status, summary, created_at, updated_at)
+                 VALUES (?1, 'Banyoles', 42.116, 2.766, 'done', 'Lago bonito', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [&id],
+            )
+            .unwrap();
+            let lid = domain::LinkId::new().to_string();
+            conn.execute(
+                "INSERT INTO spot_links (id, spot_id, url, labels, created_at, updated_at)
+                 VALUES (?1, ?2, 'https://www.wikiloc.com/hiking-trails/banyoles-1', '[\"loop\"]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [&lid, &id],
+            )
+            .unwrap();
+        }
+
+        let upgraded = Storage::open_file(&tmp).unwrap();
+        let found = upgraded
+            .list_spots(ListSpotsFilter {
+                query: Some("Banyoles".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].location_label, None);
+        let detail = upgraded.get_spot(found.items[0].id).await.unwrap();
+        assert_eq!(detail.links.len(), 1);
+        assert_eq!(detail.links[0].title, None);
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

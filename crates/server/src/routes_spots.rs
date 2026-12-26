@@ -9,7 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use domain::spot::normalize_summary;
 use domain::{
     BBox, Coordinates, CreateSpotInput, ListId, ListSpotsFilter, Paginated, PatchField, SpotDetail,
-    SpotId, SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput,
+    SpotId, SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput, normalize_location_label,
 };
 
 use crate::AppState;
@@ -32,6 +32,7 @@ pub struct ListSpotsQuery {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateSpotRequest {
     pub title: String,
+    pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
     #[serde(default)]
@@ -44,6 +45,9 @@ pub struct UpdateSpotRequest {
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub title: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, nullable)]
+    pub location_label: PatchField<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub lat: Option<f64>,
@@ -109,6 +113,7 @@ pub async fn create_spot(
 ) -> Result<(StatusCode, Json<SpotDetail>), ApiError> {
     let input = CreateSpotInput {
         title: SpotTitle::parse(req.title)?,
+        location_label: normalize_location_label(req.location_label)?,
         coords: Coordinates::new(req.lat, req.lng)?,
         status: req.status,
         summary: normalize_summary(req.summary)?,
@@ -166,6 +171,14 @@ pub async fn update_spot(
         }
     };
     let title = req.title.map(SpotTitle::parse).transpose()?;
+    let location_label = match req.location_label {
+        PatchField::Missing => PatchField::Missing,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(v) => match normalize_location_label(Some(v))? {
+            Some(clean) => PatchField::Value(clean),
+            None => PatchField::Null,
+        },
+    };
     let summary = match req.summary {
         PatchField::Missing => PatchField::Missing,
         PatchField::Null => PatchField::Null,
@@ -180,6 +193,7 @@ pub async fn update_spot(
             id,
             UpdateSpotInput {
                 title,
+                location_label,
                 coords,
                 status: req.status,
                 summary,

@@ -732,6 +732,81 @@
         ]
       }
     },
+    "/api/v1/reverse-geocode": {
+      "get": {
+        "operationId": "reverse_geocode",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nearest place and region label for coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReverseGeocodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Geocoder unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/spots": {
       "get": {
         "operationId": "list_spots",
@@ -1289,6 +1364,129 @@
         ]
       }
     },
+    "/api/v1/tiles/{view}/{z}/{x}/{y}": {
+      "get": {
+        "operationId": "get_tile",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "path",
+            "description": "Semantic map view (`topo` or `satellite`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "view",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Regional raster map tile",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "204": {
+            "description": "No regional overlay for this tile; fall back to global client base"
+          },
+          "400": {
+            "description": "Invalid tile view or coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/visits/{visit_id}": {
       "delete": {
         "operationId": "delete_visit",
@@ -1474,6 +1672,12 @@
               "type": "string"
             }
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "url": {
             "type": "string"
           }
@@ -1516,6 +1720,12 @@
           "lng": {
             "type": "number",
             "format": "double"
+          },
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/SpotStatus"
@@ -1722,6 +1932,12 @@
                   "type": "number",
                   "format": "double"
                 },
+                "location_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "$ref": "#/components/schemas/SpotStatus"
                 },
@@ -1781,10 +1997,33 @@
             "type": "number",
             "format": "double"
           },
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "resolved_url": {
             "type": "string"
           },
           "suggested_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ReverseGeocodeResponse": {
+        "type": "object",
+        "properties": {
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
             "type": [
               "string",
               "null"
@@ -1832,6 +2071,12 @@
           "lng": {
             "type": "number",
             "format": "double"
+          },
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/SpotStatus"
@@ -1921,6 +2166,12 @@
           "spot_id": {
             "$ref": "#/components/schemas/SpotId"
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -1982,6 +2233,12 @@
             "type": "number",
             "format": "double"
           },
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/SpotStatus"
           },
@@ -2014,6 +2271,12 @@
               "type": "string"
             }
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "url": {
             "type": "string"
           }
@@ -2040,6 +2303,12 @@
           "lng": {
             "type": "number",
             "format": "double"
+          },
+          "location_label": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/SpotStatus"

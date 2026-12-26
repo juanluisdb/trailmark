@@ -4,7 +4,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavio
 use time::OffsetDateTime;
 
 use domain::{
-    CreateLinkInput, DomainError, LinkId, SpotId, SpotLink, SpotUrl, UpdateLinkInput,
+    CreateLinkInput, DomainError, LinkId, PatchField, SpotId, SpotLink, SpotUrl, UpdateLinkInput,
 };
 
 use crate::spot_repo::fetch_spot_by_id;
@@ -27,12 +27,13 @@ impl Storage {
                 .map_err(|e| StorageError::Internal(format!("serialize labels failed: {e}")))?;
 
             let res = tx.execute(
-                "INSERT INTO spot_links (id, spot_id, url, labels, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO spot_links (id, spot_id, url, title, labels, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 rusqlite::params![
                     id.to_string(),
                     spot_id.to_string(),
                     input.url.as_str(),
+                    input.title.as_deref(),
                     labels_json,
                     now,
                     now,
@@ -71,14 +72,19 @@ impl Storage {
                 .as_ref()
                 .map(|u| u.as_str())
                 .unwrap_or(current.url.as_str());
+            let title = match input.title {
+                PatchField::Missing => current.title.clone(),
+                PatchField::Null => None,
+                PatchField::Value(v) => Some(v),
+            };
             let labels = input.labels.unwrap_or(current.labels);
             let labels_json = serde_json::to_string(&labels)
                 .map_err(|e| StorageError::Internal(format!("serialize labels failed: {e}")))?;
             let now = format_rfc3339(OffsetDateTime::now_utc())?;
 
             let res = tx.execute(
-                "UPDATE spot_links SET url = ?1, labels = ?2, updated_at = ?3 WHERE id = ?4",
-                rusqlite::params![url, labels_json, now, id.to_string()],
+                "UPDATE spot_links SET url = ?1, title = ?2, labels = ?3, updated_at = ?4 WHERE id = ?5",
+                rusqlite::params![url, title.as_deref(), labels_json, now, id.to_string()],
             );
             if let Err(err) = res {
                 if is_unique_violation(&err) {
@@ -117,7 +123,7 @@ pub(crate) fn fetch_links_for_spot(
     spot_id: SpotId,
 ) -> Result<Vec<SpotLink>, StorageError> {
     let mut stmt = conn.prepare(
-        "SELECT id, spot_id, url, labels, created_at, updated_at
+        "SELECT id, spot_id, url, title, labels, created_at, updated_at
          FROM spot_links
          WHERE spot_id = ?1
          ORDER BY created_at ASC, id ASC",
@@ -128,7 +134,7 @@ pub(crate) fn fetch_links_for_spot(
 
 fn fetch_link_by_id(conn: &Connection, id: LinkId) -> Result<Option<SpotLink>, StorageError> {
     conn.query_row(
-        "SELECT id, spot_id, url, labels, created_at, updated_at
+        "SELECT id, spot_id, url, title, labels, created_at, updated_at
          FROM spot_links WHERE id = ?1",
         [id.to_string()],
         row_to_link,
@@ -141,9 +147,10 @@ fn row_to_link(row: &Row<'_>) -> Result<SpotLink, rusqlite::Error> {
     let id_str: String = row.get(0)?;
     let spot_id_str: String = row.get(1)?;
     let url_str: String = row.get(2)?;
-    let labels_json: String = row.get(3)?;
-    let created_str: String = row.get(4)?;
-    let updated_str: String = row.get(5)?;
+    let title: Option<String> = row.get(3)?;
+    let labels_json: String = row.get(4)?;
+    let created_str: String = row.get(5)?;
+    let updated_str: String = row.get(6)?;
 
     let id = LinkId::from_str(&id_str).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -155,13 +162,13 @@ fn row_to_link(row: &Row<'_>) -> Result<SpotLink, rusqlite::Error> {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let labels: Vec<String> = serde_json::from_str(&labels_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    let created_at = parse_rfc3339(&created_str).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
     })?;
-    let updated_at = parse_rfc3339(&updated_str).map_err(|e| {
+    let created_at = parse_rfc3339(&created_str).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let updated_at = parse_rfc3339(&updated_str).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
     })?;
 
     Ok(SpotLink {
@@ -169,6 +176,7 @@ fn row_to_link(row: &Row<'_>) -> Result<SpotLink, rusqlite::Error> {
         spot_id,
         kind: parsed_url.kind(),
         url: url_str,
+        title,
         labels,
         created_at,
         updated_at,

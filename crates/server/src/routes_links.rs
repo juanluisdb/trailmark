@@ -6,7 +6,10 @@ use axum::Json;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use domain::{CreateLinkInput, LinkId, SpotId, SpotLink, SpotUrl, UpdateLinkInput, normalize_labels};
+use domain::{
+    CreateLinkInput, LinkId, PatchField, SpotId, SpotLink, SpotUrl, UpdateLinkInput,
+    normalize_labels, normalize_link_title,
+};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
@@ -15,6 +18,7 @@ use crate::extract::{AppJson, deserialize_non_null_opt};
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateLinkRequest {
     pub url: String,
+    pub title: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
 }
@@ -24,6 +28,9 @@ pub struct UpdateLinkRequest {
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub url: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, nullable)]
+    pub title: PatchField<String>,
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub labels: Option<Vec<String>>,
@@ -50,10 +57,11 @@ pub async fn create_link(
 ) -> Result<(StatusCode, Json<SpotLink>), ApiError> {
     let spot_id = SpotId::from_str(&id)?;
     let url = SpotUrl::parse(&req.url)?;
+    let title = normalize_link_title(req.title)?;
     let labels = normalize_labels(req.labels)?;
     let created = state
         .storage
-        .create_link(spot_id, CreateLinkInput { url, labels })
+        .create_link(spot_id, CreateLinkInput { url, title, labels })
         .await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -79,10 +87,18 @@ pub async fn update_link(
 ) -> Result<Json<SpotLink>, ApiError> {
     let link_id = LinkId::from_str(&link_id)?;
     let url = req.url.as_deref().map(SpotUrl::parse).transpose()?;
+    let title = match req.title {
+        PatchField::Missing => PatchField::Missing,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(v) => match normalize_link_title(Some(v))? {
+            Some(clean) => PatchField::Value(clean),
+            None => PatchField::Null,
+        },
+    };
     let labels = req.labels.map(normalize_labels).transpose()?;
     let updated = state
         .storage
-        .update_link(link_id, UpdateLinkInput { url, labels })
+        .update_link(link_id, UpdateLinkInput { url, title, labels })
         .await?;
     Ok(Json(updated))
 }

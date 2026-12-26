@@ -11,7 +11,8 @@ use url::Url;
 use utoipa::ToSchema;
 
 use domain::{
-    ResolvedUrlCoords, extract_gmaps_coords, is_allowed_gmaps_host, unwrap_consent_url,
+    ResolvedUrlCoords, extract_gmaps_coords, is_allowed_gmaps_host, refine_gmaps_title,
+    strip_leading_title_from_location, unwrap_consent_url,
 };
 
 use crate::AppState;
@@ -190,7 +191,7 @@ pub async fn resolve_url(
     AppJson(req): AppJson<ResolveUrlRequest>,
 ) -> Result<Json<ResolvedUrlCoords>, ApiError> {
     let http = state.http.clone();
-    let resolved = resolve_redirect_chain(&req.url, validate_allowed_url, move |url| {
+    let mut resolved = resolve_redirect_chain(&req.url, validate_allowed_url, move |url| {
         let http = http.clone();
         async move {
             let resp = http
@@ -213,6 +214,28 @@ pub async fn resolve_url(
         }
     })
     .await?;
+
+    if let Ok(Ok(Some(rev))) = tokio::time::timeout(
+        Duration::from_millis(1500),
+        state.geocode.reverse_details(resolved.lat, resolved.lng),
+    )
+    .await
+    {
+        resolved.suggested_title = match resolved.suggested_title {
+            Some(raw) => Some(refine_gmaps_title(
+                &raw,
+                rev.name.as_deref(),
+                rev.city.as_deref(),
+                rev.postcode.as_deref(),
+            )),
+            None => rev.name.or(rev.city),
+        };
+        resolved.location_label = match (resolved.suggested_title.as_deref(), rev.location_label) {
+            (Some(title), Some(loc)) => strip_leading_title_from_location(title, &loc),
+            (_, loc) => loc,
+        };
+    }
+
     Ok(Json(resolved))
 }
 

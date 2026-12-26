@@ -148,6 +148,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reverse-geocode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["reverse_geocode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spots": {
         parameters: {
             query?: never;
@@ -228,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tiles/{view}/{z}/{x}/{y}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/visits/{visit_id}": {
         parameters: {
             query?: never;
@@ -274,6 +306,7 @@ export interface components {
         };
         CreateLinkRequest: {
             labels?: string[];
+            title?: string | null;
             url: string;
         };
         CreateListRequest: {
@@ -287,6 +320,7 @@ export interface components {
             lat: number;
             /** Format: double */
             lng: number;
+            location_label?: string | null;
             status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
@@ -343,6 +377,7 @@ export interface components {
                 list_ids: components["schemas"]["ListId"][];
                 /** Format: double */
                 lng: number;
+                location_label?: string | null;
                 status: components["schemas"]["SpotStatus"];
                 summary?: string | null;
                 title: string;
@@ -361,8 +396,13 @@ export interface components {
             lat: number;
             /** Format: double */
             lng: number;
+            location_label?: string | null;
             resolved_url: string;
             suggested_title?: string | null;
+        };
+        ReverseGeocodeResponse: {
+            location_label?: string | null;
+            title?: string | null;
         };
         SetSpotListsPayload: {
             list_ids: components["schemas"]["ListId"][];
@@ -375,6 +415,7 @@ export interface components {
             lat: number;
             /** Format: double */
             lng: number;
+            location_label?: string | null;
             status: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
@@ -395,6 +436,7 @@ export interface components {
             kind: components["schemas"]["LinkKind"];
             labels: string[];
             spot_id: components["schemas"]["SpotId"];
+            title?: string | null;
             /** Format: date-time */
             updated_at: string;
             url: string;
@@ -412,6 +454,7 @@ export interface components {
             list_ids: components["schemas"]["ListId"][];
             /** Format: double */
             lng: number;
+            location_label?: string | null;
             status: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
@@ -422,6 +465,7 @@ export interface components {
         };
         UpdateLinkRequest: {
             labels?: string[];
+            title?: string | null;
             url?: string;
         };
         UpdateListRequest: {
@@ -432,6 +476,7 @@ export interface components {
             lat?: number;
             /** Format: double */
             lng?: number;
+            location_label?: string | null;
             status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title?: string;
@@ -1031,6 +1076,56 @@ export interface operations {
             };
         };
     };
+    reverse_geocode: {
+        parameters: {
+            query: {
+                lat: number;
+                lng: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nearest place and region label for coordinates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReverseGeocodeResponse"];
+                };
+            };
+            /** @description Invalid coordinates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Geocoder unavailable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     list_spots: {
         parameters: {
             query?: {
@@ -1407,6 +1502,56 @@ export interface operations {
             };
             /** @description Spot not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    get_tile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                view: string;
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Regional raster map tile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            /** @description No regional overlay for this tile; fall back to global client base */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid tile view or coordinates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
