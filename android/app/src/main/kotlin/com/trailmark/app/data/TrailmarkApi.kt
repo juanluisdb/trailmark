@@ -1,7 +1,9 @@
 package com.trailmark.app.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -51,48 +53,49 @@ class TrailmarkApi(
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult {
-        val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
-            ?: return ConnectionCheckResult.Unreachable("Invalid server URL")
-        val url = base.newBuilder()
-            .addPathSegments("api/v1/auth/status")
-            .build()
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .tag(SkipScopedAuth::class.java, SkipScopedAuth)
-            .get()
-        val cleanedToken = apiToken.trim()
-        if (cleanedToken.isNotEmpty()) {
-            reqBuilder.header("Authorization", "Bearer $cleanedToken")
-        }
-        return try {
-            awaitResponse(reqBuilder.build()).use { resp ->
-                if (resp.code == 429) {
-                    return ConnectionCheckResult.Unreachable(
-                        "Too many failed attempts; wait a minute and retry",
-                    )
-                }
-                if (!resp.isSuccessful) {
-                    return ConnectionCheckResult.Unreachable(
-                        "Server returned HTTP ${resp.code}",
-                    )
-                }
-                val body = resp.body?.string().orEmpty()
-                val status = json.decodeFromString<AuthStatusResponse>(body)
-                when {
-                    !status.authRequired -> ConnectionCheckResult.ConnectedOpen
-                    status.authenticated -> ConnectionCheckResult.ConnectedAuthenticated
-                    else -> ConnectionCheckResult.Unauthorized
-                }
+    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult =
+        withContext(Dispatchers.IO) {
+            val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
+                ?: return@withContext ConnectionCheckResult.Unreachable("Invalid server URL")
+            val url = base.newBuilder()
+                .addPathSegments("api/v1/auth/status")
+                .build()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .tag(SkipScopedAuth::class.java, SkipScopedAuth)
+                .get()
+            val cleanedToken = apiToken.trim()
+            if (cleanedToken.isNotEmpty()) {
+                reqBuilder.header("Authorization", "Bearer $cleanedToken")
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            ConnectionCheckResult.Unreachable(e.message ?: "Could not reach server")
-        } catch (e: Exception) {
-            ConnectionCheckResult.Unreachable(e.message ?: "Unexpected server response")
+            try {
+                awaitResponse(reqBuilder.build()).use { resp ->
+                    if (resp.code == 429) {
+                        return@withContext ConnectionCheckResult.Unreachable(
+                            "Too many failed attempts; wait a minute and retry",
+                        )
+                    }
+                    if (!resp.isSuccessful) {
+                        return@withContext ConnectionCheckResult.Unreachable(
+                            "Server returned HTTP ${resp.code}",
+                        )
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    val status = json.decodeFromString<AuthStatusResponse>(body)
+                    when {
+                        !status.authRequired -> ConnectionCheckResult.ConnectedOpen
+                        status.authenticated -> ConnectionCheckResult.ConnectedAuthenticated
+                        else -> ConnectionCheckResult.Unauthorized
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                ConnectionCheckResult.Unreachable(e.message ?: "Could not reach server")
+            } catch (e: Exception) {
+                ConnectionCheckResult.Unreachable(e.message ?: "Unexpected server response")
+            }
         }
-    }
 
     suspend fun listSpots(
         status: SpotStatus? = null,
@@ -323,15 +326,15 @@ class TrailmarkApi(
         buildUrl: (HttpUrl) -> HttpUrl,
         buildRequest: (Request.Builder) -> Request.Builder,
         parse: (String) -> T,
-    ): ApiResult<T> {
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
         val base = configProvider().parsedBaseUrl
-            ?: return ApiResult.Failure("Server URL is not configured", isNetworkError = true)
+            ?: return@withContext ApiResult.Failure("Server URL is not configured", isNetworkError = true)
         val request = buildRequest(Request.Builder().url(buildUrl(base))).build()
-        return try {
+        try {
             awaitResponse(request).use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return parseFailure(resp.code, body)
+                    return@withContext parseFailure(resp.code, body)
                 }
                 ApiResult.Success(parse(body))
             }

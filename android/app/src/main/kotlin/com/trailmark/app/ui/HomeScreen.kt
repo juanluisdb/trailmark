@@ -115,7 +115,13 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(state.sheetState) {
+    val sheetTransitionKey = when (val s = state.sheetState) {
+        is SheetState.Detail -> "detail:${s.spotId}"
+        is SheetState.Draft -> "draft:${s.draft.coords}"
+        is SheetState.MovePin -> "move:${s.detail.id}"
+        SheetState.SpotList -> "list"
+    }
+    LaunchedEffect(sheetTransitionKey) {
         when (state.sheetState) {
             is SheetState.Detail, is SheetState.Draft -> bottomSheetState.expand()
             is SheetState.MovePin -> bottomSheetState.partialExpand()

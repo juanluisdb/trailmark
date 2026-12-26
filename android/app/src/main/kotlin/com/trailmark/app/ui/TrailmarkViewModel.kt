@@ -178,7 +178,13 @@ class TrailmarkViewModel(
         viewModelScope.launch {
             settingsStore.configFlow.collect { config ->
                 val changed = config != _state.value.serverConfig
-                _state.update { it.copy(serverConfig = config) }
+                _state.update {
+                    if (changed) {
+                        it.copy(serverConfig = config, serverFilteredSpots = null)
+                    } else {
+                        it.copy(serverConfig = config)
+                    }
+                }
                 if (changed || _state.value.isLoading) {
                     refreshAll()
                 }
@@ -190,10 +196,20 @@ class TrailmarkViewModel(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true) }
-            val (spotsRes, listsRes) = coroutineScope {
+            val activeQuery = _state.value.spotFilterQuery.trim()
+            val (spotsRes, listsRes, filteredRes) = coroutineScope {
                 val spotsDeferred = async { api.listSpots() }
                 val listsDeferred = async { api.listLists() }
-                spotsDeferred.await() to listsDeferred.await()
+                val filteredDeferred = if (activeQuery.isNotEmpty()) {
+                    async { api.listSpots(query = activeQuery) }
+                } else {
+                    null
+                }
+                Triple(
+                    spotsDeferred.await(),
+                    listsDeferred.await(),
+                    filteredDeferred?.await(),
+                )
             }
             when {
                 spotsRes is ApiResult.Failure && spotsRes.isUnauthorized -> {
@@ -220,9 +236,16 @@ class TrailmarkViewModel(
                             _state.value.lists
                         }
                     }
+                    val nextFiltered = when {
+                        activeQuery.isEmpty() -> null
+                        _state.value.spotFilterQuery.trim() != activeQuery -> _state.value.serverFilteredSpots
+                        filteredRes is ApiResult.Success -> filteredRes.data
+                        else -> null
+                    }
                     _state.update {
                         it.copy(
                             spots = spotsRes.data,
+                            serverFilteredSpots = nextFiltered,
                             lists = lists,
                             isLoading = false,
                             connectionBanner = ConnectionBanner.Hidden,
