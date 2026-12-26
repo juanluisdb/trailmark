@@ -15,10 +15,9 @@ import { SpotDetailDrawer } from './components/SpotDetailDrawer';
 import { BASEMAP_PRESETS, type BasemapId } from './map/basemaps';
 import { MapCanvas } from './map/MapCanvas';
 
-interface DraftSpot {
+interface DraftPoint {
   lat: number;
   lng: number;
-  attachedUrl?: string;
 }
 
 export function App() {
@@ -37,7 +36,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSpot, setSelectedSpot] = useState<SpotDetail | null>(null);
 
-  const [draft, setDraft] = useState<DraftSpot | null>(null);
+  const [draft, setDraft] = useState<DraftPoint | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftSummary, setDraftSummary] = useState('');
   const [draftLinkUrl, setDraftLinkUrl] = useState('');
@@ -202,7 +201,7 @@ export function App() {
       <MapCanvas
         spots={spots}
         selectedSpotId={selectedId}
-        draftPoint={draft ? { lat: draft.lat, lng: draft.lng } : null}
+        draftPoint={draft}
         basemap={basemap}
         flyTo={flyTo}
         onSelectSpot={(id) => {
@@ -218,13 +217,12 @@ export function App() {
         }}
       />
 
-      {/* Top center search + Google Maps paste bar */}
       <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex items-start justify-between gap-3 md:left-[22rem]">
         <div className="pointer-events-auto flex-1">
           <SearchBar
             onPickLocation={(picked) => {
               setSelectedId(null);
-              setDraft({ lat: picked.lat, lng: picked.lng, attachedUrl: picked.attachedUrl });
+              setDraft({ lat: picked.lat, lng: picked.lng });
               setDraftTitle(picked.suggestedTitle ?? '');
               setDraftSummary('');
               setDraftLinkUrl(picked.attachedUrl ?? '');
@@ -234,7 +232,6 @@ export function App() {
           />
         </div>
 
-        {/* Basemap switcher */}
         <div
           className="pointer-events-auto hidden items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur sm:flex"
           style={{ boxShadow: 'var(--shadow-border)' }}

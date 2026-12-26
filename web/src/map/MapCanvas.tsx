@@ -18,7 +18,6 @@ export interface MapCanvasProps {
   flyTo: { lat: number; lng: number; zoom?: number; seq: number } | null;
   onSelectSpot: (id: string) => void;
   onPickPoint: (coords: { lat: number; lng: number }) => void;
-  onBoundsChange?: (bbox: string) => void;
 }
 
 type PointFeatureCollection = {
@@ -219,7 +218,6 @@ export function MapCanvas({
   flyTo,
   onSelectSpot,
   onPickPoint,
-  onBoundsChange,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -228,13 +226,13 @@ export function MapCanvas({
   const draftRef = useRef(draftPoint);
   const basemapRef = useRef(basemap);
   const selectedRef = useRef(selectedSpotId);
-  const callbacksRef = useRef({ onSelectSpot, onPickPoint, onBoundsChange });
+  const callbacksRef = useRef({ onSelectSpot, onPickPoint });
 
   spotsRef.current = spots;
   draftRef.current = draftPoint;
   basemapRef.current = basemap;
   selectedRef.current = selectedSpotId;
-  callbacksRef.current = { onSelectSpot, onPickPoint, onBoundsChange };
+  callbacksRef.current = { onSelectSpot, onPickPoint };
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -308,12 +306,6 @@ export function MapCanvas({
         map.getCanvas().style.cursor = '';
       });
     }
-
-    map.on('moveend', () => {
-      const b = map.getBounds();
-      const bbox = `${b.getWest().toFixed(5)},${b.getSouth().toFixed(5)},${b.getEast().toFixed(5)},${b.getNorth().toFixed(5)}`;
-      callbacksRef.current.onBoundsChange?.(bbox);
-    });
 
     return () => {
       readyRef.current = false;
