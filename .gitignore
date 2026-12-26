@@ -1,6 +1,7 @@
 /target
 /web/node_modules
 /web/dist
+/.pnpm-store
 *.db
 *.db-wal
 *.db-shm

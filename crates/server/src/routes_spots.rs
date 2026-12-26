@@ -1,0 +1,186 @@
+use std::str::FromStr;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use serde::Deserialize;
+use utoipa::{IntoParams, ToSchema};
+
+use domain::spot::normalize_summary;
+use domain::{
+    BBox, Coordinates, CreateSpotInput, ListSpotsFilter, Paginated, PatchField, SpotDetail, SpotId,
+    SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput,
+};
+
+use crate::AppState;
+use crate::error::{ApiError, ApiErrorBody};
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ListSpotsQuery {
+    /// Bounding box `minLng,minLat,maxLng,maxLat`
+    pub bbox: Option<String>,
+    pub status: Option<SpotStatus>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateSpotRequest {
+    pub title: String,
+    pub lat: f64,
+    pub lng: f64,
+    #[serde(default)]
+    pub status: SpotStatus,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateSpotRequest {
+    pub title: Option<String>,
+    pub lat: Option<f64>,
+    pub lng: Option<f64>,
+    pub status: Option<SpotStatus>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, nullable)]
+    pub summary: PatchField<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/spots",
+    params(ListSpotsQuery),
+    responses(
+        (status = 200, description = "Paginated list of spots", body = Paginated<SpotSummary>),
+        (status = 400, description = "Invalid filter", body = ApiErrorBody)
+    )
+)]
+pub async fn list_spots(
+    State(state): State<AppState>,
+    Query(q): Query<ListSpotsQuery>,
+) -> Result<Json<Paginated<SpotSummary>>, ApiError> {
+    let bbox = q.bbox.as_deref().map(BBox::parse).transpose()?;
+    let cursor = q.cursor.as_deref().map(SpotId::from_str).transpose()?;
+    let limit = ListSpotsFilter::normalized_limit(q.limit);
+
+    let page = state
+        .storage
+        .list_spots(ListSpotsFilter {
+            bbox,
+            status: q.status,
+            list_id: None,
+            query: None,
+            limit,
+            cursor,
+        })
+        .await?;
+    Ok(Json(page))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/spots",
+    request_body = CreateSpotRequest,
+    responses(
+        (status = 201, description = "Spot created", body = SpotDetail),
+        (status = 400, description = "Validation error", body = ApiErrorBody)
+    )
+)]
+pub async fn create_spot(
+    State(state): State<AppState>,
+    Json(req): Json<CreateSpotRequest>,
+) -> Result<(StatusCode, Json<SpotDetail>), ApiError> {
+    let input = CreateSpotInput {
+        title: SpotTitle::parse(req.title)?,
+        coords: Coordinates::new(req.lat, req.lng)?,
+        status: req.status,
+        summary: normalize_summary(req.summary)?,
+    };
+    let created = state.storage.create_spot(input).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/spots/{id}",
+    params(("id" = SpotId, Path, description = "Spot ID")),
+    responses(
+        (status = 200, description = "Spot detail", body = SpotDetail),
+        (status = 404, description = "Spot not found", body = ApiErrorBody)
+    )
+)]
+pub async fn get_spot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<SpotDetail>, ApiError> {
+    let id = SpotId::from_str(&id)?;
+    let detail = state.storage.get_spot(id).await?;
+    Ok(Json(detail))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/spots/{id}",
+    params(("id" = SpotId, Path, description = "Spot ID")),
+    request_body = UpdateSpotRequest,
+    responses(
+        (status = 200, description = "Spot updated", body = SpotDetail),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 404, description = "Spot not found", body = ApiErrorBody)
+    )
+)]
+pub async fn update_spot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateSpotRequest>,
+) -> Result<Json<SpotDetail>, ApiError> {
+    let id = SpotId::from_str(&id)?;
+    let coords = match (req.lat, req.lng) {
+        (Some(lat), Some(lng)) => Some(Coordinates::new(lat, lng)?),
+        (None, None) => None,
+        _ => {
+            return Err(ApiError::bad_request(
+                "lat and lng must both be provided when updating coordinates",
+            ));
+        }
+    };
+    let title = req.title.map(SpotTitle::parse).transpose()?;
+    let summary = match req.summary {
+        PatchField::Missing => PatchField::Missing,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(v) => match normalize_summary(Some(v))? {
+            Some(clean) => PatchField::Value(clean),
+            None => PatchField::Null,
+        },
+    };
+    let updated = state
+        .storage
+        .update_spot(
+            id,
+            UpdateSpotInput {
+                title,
+                coords,
+                status: req.status,
+                summary,
+            },
+        )
+        .await?;
+    Ok(Json(updated))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/spots/{id}",
+    params(("id" = SpotId, Path, description = "Spot ID")),
+    responses(
+        (status = 204, description = "Spot deleted"),
+        (status = 404, description = "Spot not found", body = ApiErrorBody)
+    )
+)]
+pub async fn delete_spot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = SpotId::from_str(&id)?;
+    state.storage.delete_spot(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
