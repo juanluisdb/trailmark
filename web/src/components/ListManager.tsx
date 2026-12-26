@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
-import { Check, Folder, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Folder, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api, type List } from '../api/client';
@@ -26,12 +26,10 @@ export function ListManager({
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
-
   const [renameDialogList, setRenameDialogList] = useState<List | null>(null);
   const [renameDialogName, setRenameDialogName] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+
   const [confirmDelete, setConfirmDelete] = useState<List | null>(null);
   const [deletingListId, setDeletingListId] = useState<string | null>(null);
   const [hasLeftOverflow, setHasLeftOverflow] = useState(false);
@@ -81,26 +79,34 @@ export function ListManager({
     }
   };
 
-  const handleRename = async (id: string) => {
-    const clean = editingName.trim();
-    if (!clean || savingEdit) return;
-    setSavingEdit(true);
+  const openRenameDialog = (list: List) => {
+    setOpen(false);
+    setRenameDialogList(list);
+    setRenameDialogName(list.name);
+  };
+
+  const handleConfirmRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameDialogList) return;
+    const clean = renameDialogName.trim();
+    if (!clean || savingRename) return;
+    setSavingRename(true);
     try {
       const { error } = await api.PATCH('/api/v1/lists/{id}', {
-        params: { path: { id } },
+        params: { path: { id: renameDialogList.id } },
         body: { name: clean },
       });
       if (error) {
         onError(error.message ?? 'Could not rename list.');
         return;
       }
-      setEditingId(null);
-      setEditingName('');
+      setRenameDialogList(null);
+      setRenameDialogName('');
       await onChanged();
     } catch {
       onError('Network error while renaming list.');
     } finally {
-      setSavingEdit(false);
+      setSavingRename(false);
     }
   };
 
@@ -154,40 +160,11 @@ export function ListManager({
   };
 
   const requestDelete = (list: List) => {
+    setOpen(false);
     if (list.spot_count > 0) {
       setConfirmDelete(list);
     } else {
       void performDelete(list);
-    }
-  };
-
-  const startRename = (list: List) => {
-    setRenameDialogList(list);
-    setRenameDialogName(list.name);
-  };
-
-  const handleConfirmDialogRename = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!renameDialogList) return;
-    const clean = renameDialogName.trim();
-    if (!clean || savingEdit) return;
-    setSavingEdit(true);
-    try {
-      const { error } = await api.PATCH('/api/v1/lists/{id}', {
-        params: { path: { id: renameDialogList.id } },
-        body: { name: clean },
-      });
-      if (error) {
-        onError(error.message ?? 'Could not rename list.');
-        return;
-      }
-      setRenameDialogList(null);
-      setRenameDialogName('');
-      await onChanged();
-    } catch {
-      onError('Network error while renaming list.');
-    } finally {
-      setSavingEdit(false);
     }
   };
 
@@ -224,20 +201,19 @@ export function ListManager({
         {lists.map((list) => {
           const isSelected = selectedListId === list.id;
           return (
-            <div key={list.id} className="flex shrink-0 items-center">
-              <button
-                type="button"
-                onClick={() => onSelectList(isSelected ? null : list.id)}
-                className={`flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                  isSelected
-                    ? 'bg-[#1F5E3B] text-white'
-                    : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
-                }`}
-              >
-                <span className="max-w-[140px] truncate">{list.name}</span>
-                <span className="opacity-75 tabular-nums">{list.spot_count}</span>
-              </button>
-            </div>
+            <button
+              key={list.id}
+              type="button"
+              onClick={() => onSelectList(isSelected ? null : list.id)}
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                isSelected
+                  ? 'bg-[#1F5E3B] text-white'
+                  : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <span className="max-w-[140px] truncate">{list.name}</span>
+              <span className="opacity-75 tabular-nums">{list.spot_count}</span>
+            </button>
           );
         })}
       </div>
@@ -262,7 +238,7 @@ export function ListManager({
               style={{ boxShadow: 'var(--shadow-panel)' }}
             >
               <DropdownMenu.Item
-                onSelect={() => startRename(activeList)}
+                onSelect={() => openRenameDialog(activeList)}
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#18181B] outline-none hover:bg-[#F7F7F5] focus:bg-[#F7F7F5]"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#52525B]" /> Rename list
@@ -278,16 +254,7 @@ export function ListManager({
         </DropdownMenu.Root>
       )}
 
-      <Popover.Root
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) {
-            setEditingId(null);
-            setEditingName('');
-          }
-        }}
-      >
+      <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button
             type="button"
@@ -340,77 +307,35 @@ export function ListManager({
               <ul className="max-h-52 space-y-1 overflow-y-auto overscroll-contain border-t border-[#E5E5E0] pt-2">
                 {lists.map((l) => (
                   <li key={l.id} className="flex items-center justify-between gap-1.5 text-xs">
-                    {editingId === l.id ? (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void handleRename(l.id);
-                        }}
-                        className="flex flex-1 items-center gap-1"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectList(selectedListId === l.id ? null : l.id);
+                        setOpen(false);
+                      }}
+                      className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-[#18181B] hover:bg-[#F7F7F5]"
+                    >
+                      {l.name}{' '}
+                      <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openRenameDialog(l)}
+                        aria-label={`Rename list ${l.name}`}
+                        className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-[#F7F7F5] hover:text-[#18181B]"
                       >
-                        <input
-                          autoFocus
-                          value={editingName}
-                          onChange={(e) => setEditingName(e.target.value)}
-                          aria-label={`Rename list ${l.name}`}
-                          className="min-w-0 flex-1 rounded-md border border-[#1F5E3B] px-2 py-1 text-xs text-[#18181B] focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={savingEdit}
-                          aria-label="Save list name"
-                          className="rounded p-1 text-[#1F5E3B] hover:bg-[#F2F6F3]"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(null);
-                            setEditingName('');
-                          }}
-                          aria-label="Cancel rename"
-                          className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </form>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectList(selectedListId === l.id ? null : l.id);
-                            setOpen(false);
-                          }}
-                          className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-[#18181B] hover:bg-[#F7F7F5]"
-                        >
-                          {l.name}{' '}
-                          <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingId(l.id);
-                              setEditingName(l.name);
-                            }}
-                            aria-label={`Rename list ${l.name}`}
-                            className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-[#F7F7F5] hover:text-[#18181B]"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => requestDelete(l)}
-                            aria-label={`Delete list ${l.name}`}
-                            className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-red-50 hover:text-[#B91C1C]"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </>
-                    )}
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestDelete(l)}
+                        aria-label={`Delete list ${l.name}`}
+                        className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-red-50 hover:text-[#B91C1C]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -437,7 +362,7 @@ export function ListManager({
             <Dialog.Title className="text-sm font-semibold text-[#18181B]">
               Rename list
             </Dialog.Title>
-            <form onSubmit={(e) => void handleConfirmDialogRename(e)} className="mt-3 space-y-3">
+            <form onSubmit={(e) => void handleConfirmRename(e)} className="mt-3 space-y-3">
               <label htmlFor="rename-list-dialog-input" className="sr-only">
                 List name
               </label>
@@ -460,10 +385,10 @@ export function ListManager({
                 </Dialog.Close>
                 <button
                   type="submit"
-                  disabled={savingEdit}
+                  disabled={savingRename}
                   className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
                 >
-                  {savingEdit ? 'Saving…' : 'Save name'}
+                  {savingRename ? 'Saving…' : 'Save name'}
                 </button>
               </div>
             </form>

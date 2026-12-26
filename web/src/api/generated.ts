@@ -1516,10 +1516,11 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Semantic map view (`topo` or `satellite`) */
                 view: string;
-                z: string;
-                x: string;
-                y: string;
+                z: number;
+                x: number;
+                y: number;
             };
             cookie?: never;
         };

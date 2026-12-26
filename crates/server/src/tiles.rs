@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -12,6 +12,7 @@ use utoipa::IntoParams;
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
+use crate::extract::AppPath;
 
 const TILE_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_TILE_CACHE_ENTRIES: usize = 512;
@@ -462,17 +463,8 @@ fn tile_response(result: TileFetchResult, auth_enabled: bool) -> Response {
 )]
 pub async fn get_tile(
     State(state): State<AppState>,
-    Path((view, z_raw, x_raw, y_raw)): Path<(String, String, String, String)>,
+    AppPath((view, z, x, y)): AppPath<(String, u8, u32, u32)>,
 ) -> Result<Response, ApiError> {
-    let z: u8 = z_raw
-        .parse()
-        .map_err(|_| ApiError::bad_request(format!("invalid tile zoom '{z_raw}'")))?;
-    let x: u32 = x_raw
-        .parse()
-        .map_err(|_| ApiError::bad_request(format!("invalid tile x coordinate '{x_raw}'")))?;
-    let y: u32 = y_raw
-        .parse()
-        .map_err(|_| ApiError::bad_request(format!("invalid tile y coordinate '{y_raw}'")))?;
     let parsed_view = validate_tile_coords(&view, z, x, y)?;
 
     let result = state.tiles.fetch_tile(parsed_view, z, x, y).await;

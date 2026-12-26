@@ -1,5 +1,5 @@
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts, Json, Query, Request};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Json, Path, Query, Request};
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -45,6 +45,27 @@ where
         match Query::<T>::from_request_parts(parts, state).await {
             Ok(Query(val)) => Ok(Self(val)),
             Err(QueryRejection::FailedToDeserializeQueryString(err)) => {
+                Err(ApiError::bad_request(err.body_text()))
+            }
+            Err(err) => Err(ApiError::bad_request(err.body_text())),
+        }
+    }
+}
+
+/// Path extractor that always returns `ApiErrorBody` JSON on invalid path segments.
+pub struct AppPath<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for AppPath<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned + Send,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Path::<T>::from_request_parts(parts, state).await {
+            Ok(Path(val)) => Ok(Self(val)),
+            Err(PathRejection::FailedToDeserializePathParams(err)) => {
                 Err(ApiError::bad_request(err.body_text()))
             }
             Err(err) => Err(ApiError::bad_request(err.body_text())),

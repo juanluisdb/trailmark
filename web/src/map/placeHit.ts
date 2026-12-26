@@ -12,14 +12,6 @@ export interface SnappedPlaceHit {
   category: 'peak' | 'poi' | 'water' | 'park' | 'place';
 }
 
-export const PLACE_SOURCE_LAYERS = new Set([
-  'mountain_peak',
-  'poi',
-  'water_name',
-  'park',
-  'place',
-]);
-
 const SOURCE_LAYER_PRIORITY: Record<string, { rank: number; category: SnappedPlaceHit['category'] }> = {
   mountain_peak: { rank: 0, category: 'peak' },
   poi: { rank: 1, category: 'poi' },
