@@ -120,24 +120,29 @@ export function SpotDetailDrawer({
     e.preventDefault();
     if (!linkUrl.trim() || submittingLink) return;
     setSubmittingLink(true);
-    const labels = linkLabelsRaw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    try {
+      const labels = linkLabelsRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
 
-    const { error } = await api.POST('/api/v1/spots/{id}/links', {
-      params: { path: { id: spot.id } },
-      body: { url: linkUrl.trim(), labels },
-    });
-    setSubmittingLink(false);
-    if (error) {
-      onError(error.message ?? 'Could not attach link (must be a valid http/https URL).');
-      return;
+      const { error } = await api.POST('/api/v1/spots/{id}/links', {
+        params: { path: { id: spot.id } },
+        body: { url: linkUrl.trim(), labels },
+      });
+      if (error) {
+        onError(error.message ?? 'Could not attach link (must be a valid http/https URL).');
+        return;
+      }
+      setLinkUrl('');
+      setLinkLabelsRaw('');
+      setAddingLink(false);
+      await onChanged();
+    } catch {
+      onError('Network error while attaching link. Check that the server is reachable.');
+    } finally {
+      setSubmittingLink(false);
     }
-    setLinkUrl('');
-    setLinkLabelsRaw('');
-    setAddingLink(false);
-    await onChanged();
   };
 
   const handleDeleteLink = async (linkId: string) => {
@@ -155,24 +160,29 @@ export function SpotDetailDrawer({
     e.preventDefault();
     if (submittingVisit) return;
     setSubmittingVisit(true);
-    const { error } = await api.POST('/api/v1/spots/{id}/visits', {
-      params: { path: { id: spot.id } },
-      body: {
-        visited_on: visitedOn,
-        rating: visitRating,
-        notes: visitNotes.trim(),
-      },
-    });
-    setSubmittingVisit(false);
-    if (error) {
-      onError(error.message ?? 'Could not log visit.');
-      return;
+    try {
+      const { error } = await api.POST('/api/v1/spots/{id}/visits', {
+        params: { path: { id: spot.id } },
+        body: {
+          visited_on: visitedOn,
+          rating: visitRating,
+          notes: visitNotes.trim(),
+        },
+      });
+      if (error) {
+        onError(error.message ?? 'Could not log visit.');
+        return;
+      }
+      setVisitNotes('');
+      setVisitRating(null);
+      setVisitedOn(todayIso());
+      setAddingVisit(false);
+      await onChanged();
+    } catch {
+      onError('Network error while logging visit. Check that the server is reachable.');
+    } finally {
+      setSubmittingVisit(false);
     }
-    setVisitNotes('');
-    setVisitRating(null);
-    setVisitedOn(todayIso());
-    setAddingVisit(false);
-    await onChanged();
   };
 
   const handleDeleteVisit = async (visitId: string) => {

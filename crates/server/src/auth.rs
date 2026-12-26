@@ -200,10 +200,28 @@ pub async fn require_auth(
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    if !state.auth.is_request_authenticated(req.headers()) {
+    if !state.auth.is_enabled() {
+        return Ok(next.run(req).await);
+    }
+
+    if let Some(cookie_token) = extract_session_cookie(req.headers())
+        && state.auth.verify_session_cookie(cookie_token)
+    {
+        return Ok(next.run(req).await);
+    }
+
+    if let Some(bearer) = extract_bearer(req.headers()) {
+        if state.auth.is_rate_limited().await {
+            return Err(ApiError::too_many_requests());
+        }
+        if state.auth.verify_bearer(bearer) {
+            return Ok(next.run(req).await);
+        }
+        state.auth.record_failure().await;
         return Err(ApiError::unauthorized());
     }
-    Ok(next.run(req).await)
+
+    Err(ApiError::unauthorized())
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -220,16 +238,48 @@ pub struct CreateSessionRequest {
 #[utoipa::path(
     get,
     path = "/api/v1/auth/status",
-    responses((status = 200, description = "Auth status", body = AuthStatusResponse))
+    responses(
+        (status = 200, description = "Auth status", body = AuthStatusResponse),
+        (status = 429, description = "Too many failed attempts", body = ApiErrorBody)
+    )
 )]
 pub async fn auth_status(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Json<AuthStatusResponse> {
-    Json(AuthStatusResponse {
-        auth_required: state.auth.is_enabled(),
-        authenticated: state.auth.is_request_authenticated(&headers),
-    })
+) -> Result<Json<AuthStatusResponse>, ApiError> {
+    if !state.auth.is_enabled() {
+        return Ok(Json(AuthStatusResponse {
+            auth_required: false,
+            authenticated: true,
+        }));
+    }
+
+    if let Some(cookie_token) = extract_session_cookie(&headers)
+        && state.auth.verify_session_cookie(cookie_token)
+    {
+        return Ok(Json(AuthStatusResponse {
+            auth_required: true,
+            authenticated: true,
+        }));
+    }
+
+    if let Some(bearer) = extract_bearer(&headers) {
+        if state.auth.is_rate_limited().await {
+            return Err(ApiError::too_many_requests());
+        }
+        if state.auth.verify_bearer(bearer) {
+            return Ok(Json(AuthStatusResponse {
+                auth_required: true,
+                authenticated: true,
+            }));
+        }
+        state.auth.record_failure().await;
+    }
+
+    Ok(Json(AuthStatusResponse {
+        auth_required: true,
+        authenticated: false,
+    }))
 }
 
 #[utoipa::path(

@@ -191,49 +191,52 @@ export function App() {
     e.preventDefault();
     if (!draft || !draftTitle.trim() || creatingSpot) return;
     setCreatingSpot(true);
+    try {
+      const { data, error: err } = await api.POST('/api/v1/spots', {
+        body: {
+          title: draftTitle.trim(),
+          lat: draft.lat,
+          lng: draft.lng,
+          status: 'want_to_go',
+          summary: draftSummary.trim() || null,
+        },
+      });
+      if (err || !data) {
+        setError('Could not save spot. Check title and coordinates.');
+        return;
+      }
 
-    const { data, error: err } = await api.POST('/api/v1/spots', {
-      body: {
-        title: draftTitle.trim(),
-        lat: draft.lat,
-        lng: draft.lng,
-        status: 'want_to_go',
-        summary: draftSummary.trim() || null,
-      },
-    });
-    if (err || !data) {
+      const linkToAttach = draftLinkUrl.trim();
+      if (linkToAttach) {
+        const { error: linkErr } = await api.POST('/api/v1/spots/{id}/links', {
+          params: { path: { id: data.id } },
+          body: { url: linkToAttach, labels: [] },
+        });
+        if (linkErr) {
+          setError('Spot saved, but the initial link could not be attached.');
+        }
+      }
+
+      if (listFilter) {
+        const { error: listErr } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
+          params: { path: { list_id: listFilter, spot_id: data.id } },
+        });
+        if (listErr) {
+          setError('Spot saved, but could not be added to the active list.');
+        }
+      }
+
+      setDraft(null);
+      setDraftTitle('');
+      setDraftSummary('');
+      setDraftLinkUrl('');
+      setSelectedId(data.id);
+      await Promise.all([loadSpots(), loadLists()]);
+    } catch {
+      setError('Network error while saving spot. Check that the server is reachable.');
+    } finally {
       setCreatingSpot(false);
-      setError('Could not save spot. Check title and coordinates.');
-      return;
     }
-
-    const linkToAttach = draftLinkUrl.trim();
-    if (linkToAttach) {
-      const { error: linkErr } = await api.POST('/api/v1/spots/{id}/links', {
-        params: { path: { id: data.id } },
-        body: { url: linkToAttach, labels: [] },
-      });
-      if (linkErr) {
-        setError('Spot saved, but the initial link could not be attached.');
-      }
-    }
-
-    if (listFilter) {
-      const { error: listErr } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
-        params: { path: { list_id: listFilter, spot_id: data.id } },
-      });
-      if (listErr) {
-        setError('Spot saved, but could not be added to the active list.');
-      }
-    }
-
-    setCreatingSpot(false);
-    setDraft(null);
-    setDraftTitle('');
-    setDraftSummary('');
-    setDraftLinkUrl('');
-    setSelectedId(data.id);
-    await Promise.all([loadSpots(), loadLists()]);
   };
 
   const handleLogout = async () => {

@@ -83,22 +83,27 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     const url = normalizeGoogleMapsUrl(input);
     if (!url || loading) return;
     setLoading(true);
-    const { data, error } = await api.POST('/api/v1/resolve-url', {
-      body: { url },
-    });
-    setLoading(false);
-    if (error || !data) {
-      onError('Could not extract coordinates from that link. Click the map to drop a pin instead.');
-      return;
+    try {
+      const { data, error } = await api.POST('/api/v1/resolve-url', {
+        body: { url },
+      });
+      if (error || !data) {
+        onError('Could not extract coordinates from that link. Click the map to drop a pin instead.');
+        return;
+      }
+      setInput('');
+      setOpen(false);
+      onPickLocation({
+        lat: data.lat,
+        lng: data.lng,
+        suggestedTitle: data.suggested_title ?? undefined,
+        attachedUrl: data.resolved_url,
+      });
+    } catch {
+      onError('Network error while resolving link. Check that the server is reachable.');
+    } finally {
+      setLoading(false);
     }
-    setInput('');
-    setOpen(false);
-    onPickLocation({
-      lat: data.lat,
-      lng: data.lng,
-      suggestedTitle: data.suggested_title ?? undefined,
-      attachedUrl: data.resolved_url,
-    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {

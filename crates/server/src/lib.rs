@@ -531,6 +531,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Wrong Bearer header also hits 429 once rate-limited (no brute-force bypass on /spots or /auth/status)
+        let limited_bearer = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("authorization", "Bearer wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited_bearer.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        let limited_status = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/auth/status")
+                    .header("authorization", "Bearer wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited_status.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Missing header still returns clean 401 without tripping the rate limit
+        let unauthed = app
+            .clone()
+            .oneshot(Request::get("/api/v1/spots").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unauthed.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
