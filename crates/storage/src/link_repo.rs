@@ -178,6 +178,8 @@ fn row_to_link(row: &Row<'_>) -> Result<SpotLink, rusqlite::Error> {
 pub(crate) fn is_unique_violation(err: &rusqlite::Error) -> bool {
     matches!(
         err,
-        rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation
+        rusqlite::Error::SqliteFailure(e, _)
+            if e.code == ErrorCode::ConstraintViolation
+                && e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
     )
 }

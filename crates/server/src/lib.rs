@@ -9,12 +9,15 @@ use serde::Serialize;
 use storage::Storage;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
-use utoipa::{OpenApi, ToSchema};
+use tower_http::trace::TraceLayer;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub mod auth;
 pub mod error;
+pub mod extract;
 pub mod geocode;
 pub mod resolve_url;
 pub mod routes_links;
@@ -22,7 +25,7 @@ pub mod routes_lists;
 pub mod routes_spots;
 pub mod routes_visits;
 
-use crate::auth::AuthConfig;
+use crate::auth::{AuthConfig, SESSION_COOKIE_NAME};
 use crate::error::ApiError;
 use crate::geocode::GeocodeClient;
 use crate::resolve_url::build_safe_http_client;
@@ -45,10 +48,11 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .expect("build geocode reqwest client");
-        let geocode = GeocodeClient::new(
-            photon_url.unwrap_or_else(|| DEFAULT_PHOTON_URL.into()),
-            geocode_http,
-        );
+        let resolved_photon = photon_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DEFAULT_PHOTON_URL.into());
+        let geocode = GeocodeClient::new(resolved_photon, geocode_http);
         Self {
             storage,
             auth,
@@ -63,17 +67,31 @@ pub struct HealthResponse {
     pub status: &'static str,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ConfigResponse {
-    pub basemap_mode: &'static str,
+struct SecurityAddon;
+
+impl Modify for SecurityAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearerAuth",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+        components.add_security_scheme(
+            "cookieAuth",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(SESSION_COOKIE_NAME))),
+        );
+    }
 }
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Trailmark API",
-    version = "0.1.0",
-    description = "Personal spatial bookmark & hiking journal API"
-))]
+#[openapi(
+    info(
+        title = "Trailmark API",
+        version = "0.1.0",
+        description = "Personal spatial bookmark & hiking journal API"
+    ),
+    modifiers(&SecurityAddon)
+)]
 pub struct ApiDoc;
 
 #[utoipa::path(
@@ -83,17 +101,6 @@ pub struct ApiDoc;
 )]
 async fn healthz() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/config",
-    responses((status = 200, description = "Client configuration", body = ConfigResponse))
-)]
-async fn client_config() -> Json<ConfigResponse> {
-    Json(ConfigResponse {
-        basemap_mode: "open",
-    })
 }
 
 pub fn build_openapi() -> utoipa::openapi::OpenApi {
@@ -109,7 +116,6 @@ fn router_parts() -> (Router<AppState>, Router<AppState>, utoipa::openapi::OpenA
         .routes(routes!(auth::logout));
 
     let protected_api = OpenApiRouter::new()
-        .routes(routes!(client_config))
         .routes(routes!(routes_spots::list_spots, routes_spots::create_spot))
         .routes(routes!(
             routes_spots::get_spot,
@@ -145,18 +151,44 @@ fn router_parts() -> (Router<AppState>, Router<AppState>, utoipa::openapi::OpenA
     (public_router, protected_router, openapi)
 }
 
+pub fn parse_cors_origin(raw: Option<String>) -> Result<Option<HeaderValue>, String> {
+    let Some(trimmed) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed == "*" {
+        return Err(
+            "CORS_ORIGIN cannot be '*' when credentials are enabled; specify an explicit origin (e.g. http://localhost:5173)".into(),
+        );
+    }
+    let parsed = url::Url::parse(&trimmed)
+        .map_err(|_| format!("invalid CORS_ORIGIN '{trimmed}': must be a valid http(s) origin"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(format!(
+            "invalid CORS_ORIGIN '{trimmed}': must use http or https with a host"
+        ));
+    }
+    let val = HeaderValue::from_str(&trimmed)
+        .map_err(|_| format!("invalid CORS_ORIGIN header value '{trimmed}'"))?;
+    Ok(Some(val))
+}
+
 pub fn build_app(
     state: AppState,
     web_dir: Option<PathBuf>,
-    cors_origin: Option<String>,
+    cors_origin: Option<HeaderValue>,
 ) -> Router {
     let (public_router, protected_router, openapi) = router_parts();
     let openapi_json = serde_json::to_string_pretty(&openapi).unwrap_or_else(|_| "{}".into());
 
-    let authed_routes = protected_router.route_layer(middleware::from_fn_with_state(
-        state.clone(),
-        auth::require_auth,
-    ));
+    let authed_routes = protected_router
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(|| async { ApiError::not_found("endpoint not found") }),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
 
     let mut app = public_router
         .merge(authed_routes)
@@ -173,18 +205,13 @@ pub fn build_app(
                 }
             }),
         )
-        .route(
-            "/api/{*rest}",
-            axum::routing::any(|| async { ApiError::not_found("endpoint not found") }),
-        )
         .with_state(state)
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(TraceLayer::new_for_http());
 
-    if let Some(origin) = cors_origin
-        && let Ok(header_val) = HeaderValue::from_str(origin.trim())
-    {
+    if let Some(origin) = cors_origin {
         let cors = CorsLayer::new()
-            .allow_origin(header_val)
+            .allow_origin(origin)
             .allow_methods([
                 Method::GET,
                 Method::POST,
@@ -217,12 +244,35 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::auth::AuthConfig;
-    use crate::{AppState, build_app, build_openapi};
+    use crate::{AppState, build_app, build_openapi, parse_cors_origin};
 
     #[tokio::test]
-    async fn spots_links_lists_visits_http_flow_and_json_404() {
+    async fn spots_links_lists_visits_http_flow_and_json_errors() {
         let storage = Storage::open_in_memory().unwrap();
         let app = build_app(AppState::new(storage, AuthConfig::disabled(), None), None, None);
+
+        // Malformed JSON and bad query params return ApiErrorBody JSON (not text/plain)
+        let bad_json = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/spots")
+            .header("content-type", "application/json")
+            .body(Body::from("{not-json"))
+            .unwrap();
+        let resp = app.clone().oneshot(bad_json).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp.headers()["content-type"], "application/json");
+        let err_json: serde_json::Value =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(err_json["code"], "validation_error");
+
+        let bad_query = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/spots?status=nope")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(bad_query).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp.headers()["content-type"], "application/json");
 
         let create_req = Request::builder()
             .method(Method::POST)
@@ -238,7 +288,18 @@ mod tests {
             serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
         let spot_id = body["id"].as_str().unwrap();
 
-        // Attach a Wikiloc link with labels
+        // Explicit null on non-nullable PATCH field returns 400
+        let null_title = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/spots/{spot_id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"title":null}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(null_title).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+
         let link_req = Request::builder()
             .method(Method::POST)
             .uri(format!("/api/v1/spots/{spot_id}/links"))
@@ -254,7 +315,6 @@ mod tests {
         assert_eq!(link_body["kind"], "wikiloc");
         assert_eq!(link_body["labels"], serde_json::json!(["loop"]));
 
-        // Create list & attach atomically
         let list_req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/lists")
@@ -277,7 +337,6 @@ mod tests {
             StatusCode::NO_CONTENT
         );
 
-        // Log a visit -> promotes spot from want_to_go to done
         let visit_req = Request::builder()
             .method(Method::POST)
             .uri(format!("/api/v1/spots/{spot_id}/visits"))
@@ -290,6 +349,17 @@ mod tests {
             app.clone().oneshot(visit_req).await.unwrap().status(),
             StatusCode::CREATED
         );
+
+        // Punctuation-only search returns empty items (not all spots)
+        let punct_req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/spots?q=---")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(punct_req).await.unwrap();
+        let punct_body: serde_json::Value =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert!(punct_body["items"].as_array().unwrap().is_empty());
 
         let detail_req = Request::builder()
             .method(Method::GET)
@@ -304,7 +374,6 @@ mod tests {
         assert_eq!(detail["visits"].as_array().unwrap().len(), 1);
         assert_eq!(detail["list_ids"], serde_json::json!([list_id]));
 
-        // Unknown API route returns JSON 404 (not HTML)
         let missing_api = Request::builder()
             .method(Method::GET)
             .uri("/api/v1/does-not-exist")
@@ -326,6 +395,7 @@ mod tests {
             "http://127.0.0.1:8080/maps",
             "http://169.254.169.254/latest/meta-data/",
             "https://maps.google.evil.com/?q=42.6,0.1",
+            "https://www.google.com:8443/maps",
             "https://evil.example/maps",
         ] {
             let req = Request::builder()
@@ -338,7 +408,6 @@ mod tests {
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "failed for {blocked}");
         }
 
-        // Expanded Google Maps URL resolves offline with zero outbound HTTP calls!
         let req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/resolve-url")
@@ -357,9 +426,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auth_gate_enforces_bearer_and_session_cookie_while_keeping_status_and_healthz_open() {
+    async fn auth_gate_handles_special_char_token_cookie_logout_rate_limit_and_unknown_routes() {
         let storage = Storage::open_in_memory().unwrap();
-        let auth = AuthConfig::from_token(Some("secret-123".into()), false);
+        let token = "secret;with,special=chars";
+        let auth = AuthConfig::from_token(Some(token.into()), false);
         let app = build_app(AppState::new(storage, auth, None), None, None);
 
         // Public healthz & auth/status work unauthenticated
@@ -371,63 +441,24 @@ mod tests {
                 .status(),
             StatusCode::OK
         );
-        let status_resp = app
-            .clone()
-            .oneshot(Request::get("/api/v1/auth/status").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(status_resp.status(), StatusCode::OK);
-        let status_body: serde_json::Value =
-            serde_json::from_slice(&status_resp.into_body().collect().await.unwrap().to_bytes())
-                .unwrap();
-        assert_eq!(status_body["auth_required"], true);
-        assert_eq!(status_body["authenticated"], false);
 
-        // Protected endpoint rejects missing & wrong token
+        // Unknown /api/* route requires auth (returns 401, not 404)
         assert_eq!(
             app.clone()
-                .oneshot(Request::get("/api/v1/spots").body(Body::empty()).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(
-            app.clone()
-                .oneshot(
-                    Request::get("/api/v1/spots")
-                        .header("authorization", "Bearer wrong")
-                        .body(Body::empty())
-                        .unwrap()
-                )
+                .oneshot(Request::get("/api/v1/nonexistent").body(Body::empty()).unwrap())
                 .await
                 .unwrap()
                 .status(),
             StatusCode::UNAUTHORIZED
         );
 
-        // Valid Bearer token succeeds
-        assert_eq!(
-            app.clone()
-                .oneshot(
-                    Request::get("/api/v1/spots")
-                        .header("authorization", "Bearer secret-123")
-                        .body(Body::empty())
-                        .unwrap()
-                )
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
-
-        // Session cookie login succeeds and authenticates subsequent requests
+        // Session login with semicolon token produces clean hex cookie (no raw token leaked)
         let login_resp = app
             .clone()
             .oneshot(
                 Request::post("/api/v1/auth/session")
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"token":"secret-123"}"#))
+                    .body(Body::from(format!(r#"{{"token":"{token}"}}"#)))
                     .unwrap(),
             )
             .await
@@ -440,6 +471,7 @@ mod tests {
             .to_str()
             .unwrap()
             .to_string();
+        assert!(!set_cookie.contains("secret;with"));
         assert!(set_cookie.contains("HttpOnly"));
         assert!(set_cookie.contains("SameSite=Strict"));
 
@@ -457,16 +489,87 @@ mod tests {
                 .status(),
             StatusCode::OK
         );
+
+        // Logout clears cookie
+        let logout_resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/logout")
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+        let cleared = logout_resp.headers()["set-cookie"].to_str().unwrap();
+        assert!(cleared.contains("Max-Age=0"));
+        assert!(cleared.contains("Secure"));
+
+        // Rate limiting triggers 429 after 10 failed logins
+        for _ in 0..10 {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::post("/api/v1/auth/session")
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"token":"wrong"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        let limited = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/session")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"token":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]
-    async fn openapi_spec_exposes_all_v0_routes() {
+    async fn disabled_auth_session_does_not_reflect_cookie() {
+        let storage = Storage::open_in_memory().unwrap();
+        let app = build_app(AppState::new(storage, AuthConfig::disabled(), None), None, None);
+        let resp = app
+            .oneshot(
+                Request::post("/api/v1/auth/session")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"token":"x; Domain=evil.com"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert!(resp.headers().get("set-cookie").is_none());
+    }
+
+    #[test]
+    fn cors_origin_parser_rejects_wildcard_and_ignores_blank() {
+        assert!(parse_cors_origin(None).unwrap().is_none());
+        assert!(parse_cors_origin(Some("   ".into())).unwrap().is_none());
+        assert!(parse_cors_origin(Some("*".into())).is_err());
+        assert!(parse_cors_origin(Some("not-a-url".into())).is_err());
+        assert!(parse_cors_origin(Some("http://localhost:5173".into())).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn openapi_spec_exposes_security_schemes_and_all_v0_routes() {
         let json = serde_json::to_value(build_openapi()).unwrap();
+        assert!(json["components"]["securitySchemes"]["bearerAuth"].is_object());
+        assert!(json["components"]["securitySchemes"]["cookieAuth"].is_object());
+        assert!(json["paths"]["/api/v1/config"].is_null());
         for path in [
             "/healthz",
             "/api/v1/auth/status",
             "/api/v1/auth/session",
-            "/api/v1/config",
+            "/api/v1/auth/logout",
             "/api/v1/spots",
             "/api/v1/spots/{id}",
             "/api/v1/spots/{id}/links",

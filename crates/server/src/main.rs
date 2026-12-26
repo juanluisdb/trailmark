@@ -2,8 +2,15 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use server::auth::{AuthConfig, validate_bind_security};
-use server::{AppState, build_app, build_openapi};
+use server::{AppState, build_app, build_openapi, parse_cors_origin};
 use storage::Storage;
+
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -15,14 +22,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let db_path = std::env::var("DB_PATH").unwrap_or_else(|_| "./data/hiking.db".into());
+    let db_path = non_empty_env("DB_PATH").unwrap_or_else(|| "./data/hiking.db".into());
 
     if args.get(1).map(String::as_str) == Some("backup") {
         let dest = args
             .get(2)
             .ok_or("usage: hiking backup <destination-path>")?;
-        let storage = Storage::open_file(&db_path)?;
-        storage.backup_to(PathBuf::from(dest)).await?;
+        Storage::backup_file_read_only(&db_path, dest)?;
         println!("backed up {db_path} to {dest}");
         return Ok(());
     }
@@ -34,25 +40,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
-    let bind: SocketAddr = std::env::var("BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8080".into())
+    let bind: SocketAddr = non_empty_env("BIND")
+        .unwrap_or_else(|| "127.0.0.1:8080".into())
         .parse()?;
-    let api_token = std::env::var("API_TOKEN").ok();
-    let cookie_secure = std::env::var("COOKIE_SECURE")
-        .ok()
+    let api_token = non_empty_env("API_TOKEN");
+    let cookie_secure = non_empty_env("COOKIE_SECURE")
         .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
-    let allow_unauthenticated = std::env::var("ALLOW_UNAUTHENTICATED")
-        .ok()
+    let allow_unauthenticated = non_empty_env("ALLOW_UNAUTHENTICATED")
         .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
 
     let auth = AuthConfig::from_token(api_token, cookie_secure);
     let auth_enabled = auth.is_enabled();
     validate_bind_security(bind, auth_enabled, allow_unauthenticated)?;
 
-    let photon_url = std::env::var("PHOTON_URL").ok();
-    let cors_origin = std::env::var("CORS_ORIGIN").ok();
-    let web_dir = std::env::var("WEB_DIR")
-        .ok()
+    let cors_origin = parse_cors_origin(non_empty_env("CORS_ORIGIN"))?;
+    let photon_url = non_empty_env("PHOTON_URL");
+    let web_dir = non_empty_env("WEB_DIR")
         .map(PathBuf::from)
         .or_else(|| {
             let candidate = PathBuf::from("./web/dist");
@@ -72,6 +75,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     tracing::info!(%bind, %db_path, auth_mode, "starting trailmark server");
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("shutdown signal received, draining connections");
 }

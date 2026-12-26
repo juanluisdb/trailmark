@@ -36,8 +36,35 @@
           "204": {
             "description": "Session cookie established"
           },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "401": {
-            "description": "Invalid token"
+            "description": "Invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -52,23 +79,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthStatusResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/config": {
-      "get": {
-        "operationId": "client_config",
-        "responses": {
-          "200": {
-            "description": "Client configuration",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfigResponse"
                 }
               }
             }
@@ -93,10 +103,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "number",
               "format": "double"
             }
           },
@@ -105,10 +112,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "number",
-                "null"
-              ],
+              "type": "number",
               "format": "double"
             }
           },
@@ -117,10 +121,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int32",
               "minimum": 0
             }
@@ -147,6 +148,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Geocoder unavailable",
             "content": {
@@ -157,7 +168,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/links/{link_id}": {
@@ -178,6 +197,16 @@
           "204": {
             "description": "Link deleted"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Link not found",
             "content": {
@@ -188,7 +217,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "patch": {
         "operationId": "update_link",
@@ -234,6 +271,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Link not found",
             "content": {
@@ -254,7 +301,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/lists": {
@@ -270,8 +325,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "post": {
         "operationId": "create_list",
@@ -306,6 +379,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Duplicate list name",
             "content": {
@@ -316,7 +399,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/lists/{id}": {
@@ -337,6 +428,16 @@
           "204": {
             "description": "List deleted"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "List not found",
             "content": {
@@ -347,7 +448,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "patch": {
         "operationId": "update_list",
@@ -393,6 +502,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "List not found",
             "content": {
@@ -413,7 +532,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/lists/{list_id}/spots/{spot_id}": {
@@ -443,6 +570,16 @@
           "204": {
             "description": "Spot added to list"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot or list not found",
             "content": {
@@ -453,7 +590,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "delete": {
         "operationId": "remove_spot_from_list",
@@ -481,6 +626,16 @@
           "204": {
             "description": "Spot removed from list"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "List not found",
             "content": {
@@ -491,7 +646,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/resolve-url": {
@@ -528,6 +691,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "URL did not expose extractable coordinates",
             "content": {
@@ -538,7 +711,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/spots": {
@@ -551,10 +732,7 @@
             "description": "Bounding box `minLng,minLat,maxLng,maxLat`",
             "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
@@ -562,14 +740,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "$ref": "#/components/schemas/SpotStatus"
-                }
-              ]
+              "$ref": "#/components/schemas/SpotStatus"
             }
           },
           {
@@ -577,10 +748,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
@@ -589,10 +757,7 @@
             "description": "Full-text search across spot title, summary, and private visit notes",
             "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
@@ -600,10 +765,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int32",
               "minimum": 0
             }
@@ -613,10 +775,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -640,8 +799,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "post": {
         "operationId": "create_spot",
@@ -675,8 +852,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/spots/{id}": {
@@ -704,6 +899,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot not found",
             "content": {
@@ -714,7 +919,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "delete": {
         "operationId": "delete_spot",
@@ -733,6 +946,16 @@
           "204": {
             "description": "Spot deleted"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot not found",
             "content": {
@@ -743,7 +966,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "patch": {
         "operationId": "update_spot",
@@ -789,6 +1020,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot not found",
             "content": {
@@ -799,7 +1040,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/spots/{id}/links": {
@@ -847,6 +1096,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot not found",
             "content": {
@@ -867,7 +1126,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/spots/{id}/lists": {
@@ -905,6 +1172,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot or list not found",
             "content": {
@@ -915,7 +1192,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/spots/{id}/visits": {
@@ -963,6 +1248,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Spot not found",
             "content": {
@@ -973,7 +1268,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/visits/{visit_id}": {
@@ -994,6 +1297,16 @@
           "204": {
             "description": "Visit deleted"
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Visit not found",
             "content": {
@@ -1004,7 +1317,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       },
       "patch": {
         "operationId": "update_visit",
@@ -1050,6 +1371,16 @@
               }
             }
           },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Visit not found",
             "content": {
@@ -1060,7 +1391,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/healthz": {
@@ -1110,17 +1449,6 @@
           },
           "authenticated": {
             "type": "boolean"
-          }
-        }
-      },
-      "ConfigResponse": {
-        "type": "object",
-        "required": [
-          "basemap_mode"
-        ],
-        "properties": {
-          "basemap_mode": {
-            "type": "string"
           }
         }
       },
@@ -1208,7 +1536,8 @@
               "null"
             ],
             "format": "int32",
-            "minimum": 0
+            "maximum": 5,
+            "minimum": 1
           },
           "visited_on": {
             "type": "string",
@@ -1366,7 +1695,8 @@
                     "null"
                   ],
                   "format": "int32",
-                  "minimum": 0
+                  "maximum": 5,
+                  "minimum": 1
                 },
                 "lat": {
                   "type": "number",
@@ -1625,7 +1955,8 @@
               "null"
             ],
             "format": "int32",
-            "minimum": 0
+            "maximum": 5,
+            "minimum": 1
           },
           "lat": {
             "type": "number",
@@ -1668,19 +1999,13 @@
         "type": "object",
         "properties": {
           "labels": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
           },
           "url": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         }
       },
@@ -1699,28 +2024,15 @@
         "type": "object",
         "properties": {
           "lat": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": "number",
             "format": "double"
           },
           "lng": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": "number",
             "format": "double"
           },
           "status": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SpotStatus"
-              }
-            ]
+            "$ref": "#/components/schemas/SpotStatus"
           },
           "summary": {
             "type": [
@@ -1729,10 +2041,7 @@
             ]
           },
           "title": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         }
       },
@@ -1740,10 +2049,7 @@
         "type": "object",
         "properties": {
           "notes": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "rating": {
             "type": [
@@ -1751,13 +2057,11 @@
               "null"
             ],
             "format": "int32",
-            "minimum": 0
+            "maximum": 5,
+            "minimum": 1
           },
           "visited_on": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         }
       },
@@ -1788,7 +2092,8 @@
               "null"
             ],
             "format": "int32",
-            "minimum": 0
+            "maximum": 5,
+            "minimum": 1
           },
           "spot_id": {
             "$ref": "#/components/schemas/SpotId"
@@ -1806,6 +2111,17 @@
       "VisitId": {
         "type": "string",
         "format": "uuid"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "trailmark_session"
       }
     }
   }

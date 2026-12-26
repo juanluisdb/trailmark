@@ -60,11 +60,13 @@ export function SpotDetailDrawer({
   const [addingLink, setAddingLink] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabelsRaw, setLinkLabelsRaw] = useState('');
+  const [submittingLink, setSubmittingLink] = useState(false);
 
   const [addingVisit, setAddingVisit] = useState(false);
   const [visitedOn, setVisitedOn] = useState(todayIso());
   const [visitRating, setVisitRating] = useState<number | null>(null);
   const [visitNotes, setVisitNotes] = useState('');
+  const [submittingVisit, setSubmittingVisit] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -116,7 +118,8 @@ export function SpotDetailDrawer({
 
   const handleAddLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkUrl.trim()) return;
+    if (!linkUrl.trim() || submittingLink) return;
+    setSubmittingLink(true);
     const labels = linkLabelsRaw
       .split(',')
       .map((s) => s.trim())
@@ -126,6 +129,7 @@ export function SpotDetailDrawer({
       params: { path: { id: spot.id } },
       body: { url: linkUrl.trim(), labels },
     });
+    setSubmittingLink(false);
     if (error) {
       onError(error.message ?? 'Could not attach link (must be a valid http/https URL).');
       return;
@@ -149,6 +153,8 @@ export function SpotDetailDrawer({
 
   const handleAddVisit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingVisit) return;
+    setSubmittingVisit(true);
     const { error } = await api.POST('/api/v1/spots/{id}/visits', {
       params: { path: { id: spot.id } },
       body: {
@@ -157,6 +163,7 @@ export function SpotDetailDrawer({
         notes: visitNotes.trim(),
       },
     });
+    setSubmittingVisit(false);
     if (error) {
       onError(error.message ?? 'Could not log visit.');
       return;
@@ -378,9 +385,10 @@ export function SpotDetailDrawer({
             <div className="flex gap-2">
               <button
                 type="submit"
-                className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white"
+                disabled={submittingLink}
+                className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
               >
-                Attach link
+                {submittingLink ? 'Attaching…' : 'Attach link'}
               </button>
               <button
                 type="button"
@@ -530,9 +538,10 @@ export function SpotDetailDrawer({
             <div className="flex gap-2">
               <button
                 type="submit"
-                className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white"
+                disabled={submittingVisit}
+                className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60"
               >
-                Save visit
+                {submittingVisit ? 'Saving…' : 'Save visit'}
               </button>
               <button
                 type="button"

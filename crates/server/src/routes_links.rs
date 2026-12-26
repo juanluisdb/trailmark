@@ -10,6 +10,7 @@ use domain::{CreateLinkInput, LinkId, SpotId, SpotLink, SpotUrl, UpdateLinkInput
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
+use crate::extract::{AppJson, deserialize_non_null_opt};
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateLinkRequest {
@@ -20,7 +21,11 @@ pub struct CreateLinkRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateLinkRequest {
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub labels: Option<Vec<String>>,
 }
 
@@ -29,9 +34,11 @@ pub struct UpdateLinkRequest {
     path = "/api/v1/spots/{id}/links",
     params(("id" = SpotId, Path, description = "Spot ID")),
     request_body = CreateLinkRequest,
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 201, description = "Link attached", body = SpotLink),
         (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody),
         (status = 409, description = "Duplicate URL on spot", body = ApiErrorBody)
     )
@@ -39,7 +46,7 @@ pub struct UpdateLinkRequest {
 pub async fn create_link(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(req): Json<CreateLinkRequest>,
+    AppJson(req): AppJson<CreateLinkRequest>,
 ) -> Result<(StatusCode, Json<SpotLink>), ApiError> {
     let spot_id = SpotId::from_str(&id)?;
     let url = SpotUrl::parse(&req.url)?;
@@ -56,9 +63,11 @@ pub async fn create_link(
     path = "/api/v1/links/{link_id}",
     params(("link_id" = LinkId, Path, description = "Link ID")),
     request_body = UpdateLinkRequest,
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Link updated", body = SpotLink),
         (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Link not found", body = ApiErrorBody),
         (status = 409, description = "Duplicate URL on spot", body = ApiErrorBody)
     )
@@ -66,7 +75,7 @@ pub async fn create_link(
 pub async fn update_link(
     State(state): State<AppState>,
     Path(link_id): Path<String>,
-    Json(req): Json<UpdateLinkRequest>,
+    AppJson(req): AppJson<UpdateLinkRequest>,
 ) -> Result<Json<SpotLink>, ApiError> {
     let link_id = LinkId::from_str(&link_id)?;
     let url = req.url.as_deref().map(SpotUrl::parse).transpose()?;
@@ -82,8 +91,10 @@ pub async fn update_link(
     delete,
     path = "/api/v1/links/{link_id}",
     params(("link_id" = LinkId, Path, description = "Link ID")),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Link deleted"),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Link not found", body = ApiErrorBody)
     )
 )]

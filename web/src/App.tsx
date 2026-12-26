@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Check, Layers, LogOut, MapPin, Plus, Search, Star, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Layers,
+  LogOut,
+  MapPin,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Star,
+  X,
+} from 'lucide-react';
 
 import {
   api,
@@ -33,6 +44,7 @@ export function App() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
   const [basemap, setBasemap] = useState<BasemapId>('openfreemap');
+  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSpot, setSelectedSpot] = useState<SpotDetail | null>(null);
 
@@ -40,12 +52,16 @@ export function App() {
   const [draftTitle, setDraftTitle] = useState('');
   const [draftSummary, setDraftSummary] = useState('');
   const [draftLinkUrl, setDraftLinkUrl] = useState('');
+  const [creatingSpot, setCreatingSpot] = useState(false);
 
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; seq: number } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const spotsAbortRef = useRef<AbortController | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   const checkAuth = useCallback(async () => {
     const { data } = await api.GET('/api/v1/auth/status');
@@ -68,21 +84,47 @@ export function App() {
   }, [searchQuery]);
 
   const loadSpots = useCallback(async () => {
-    const { data, error: err } = await api.GET('/api/v1/spots', {
-      params: {
-        query: {
-          status: statusFilter === 'all' ? undefined : statusFilter,
-          list_id: listFilter ?? undefined,
-          q: debouncedQuery || undefined,
-        },
-      },
-    });
-    setLoading(false);
-    if (err || !data) {
-      setError('Could not load spots from the server.');
-      return;
+    spotsAbortRef.current?.abort();
+    const controller = new AbortController();
+    spotsAbortRef.current = controller;
+
+    try {
+      const collected: SpotSummary[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 25; page += 1) {
+        const { data, error: err } = await api.GET('/api/v1/spots', {
+          params: {
+            query: {
+              status: statusFilter === 'all' ? undefined : statusFilter,
+              list_id: listFilter ?? undefined,
+              q: debouncedQuery || undefined,
+              limit: 2000,
+              cursor,
+            },
+          },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (err || !data) {
+          setLoading(false);
+          setError('Could not load spots from the server.');
+          return;
+        }
+        collected.push(...data.items);
+        if (!data.next_cursor) break;
+        cursor = data.next_cursor;
+      }
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setSpots(collected);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setError('Could not load spots from the server.');
+      }
     }
-    setSpots(data.items);
   }, [statusFilter, listFilter, debouncedQuery]);
 
   const loadLists = useCallback(async () => {
@@ -93,17 +135,26 @@ export function App() {
   }, []);
 
   const loadSelectedSpot = useCallback(async (id: string) => {
-    const { data } = await api.GET('/api/v1/spots/{id}', {
-      params: { path: { id } },
-    });
-    if (data) {
-      setSelectedSpot(data);
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    try {
+      const { data } = await api.GET('/api/v1/spots/{id}', {
+        params: { path: { id } },
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted && data) {
+        setSelectedSpot(data);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
     }
   }, []);
 
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     void loadSpots();
+    return () => spotsAbortRef.current?.abort();
   }, [authChecked, authRequired, authenticated, loadSpots]);
 
   useEffect(() => {
@@ -113,20 +164,23 @@ export function App() {
 
   useEffect(() => {
     if (!selectedId) {
+      detailAbortRef.current?.abort();
       setSelectedSpot(null);
       return;
     }
     void loadSelectedSpot(selectedId);
+    return () => detailAbortRef.current?.abort();
   }, [selectedId, loadSelectedSpot]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (draft) {
-          setDraft(null);
-        } else if (selectedId) {
-          setSelectedId(null);
-        }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Do not dismiss the drawer or draft while a Radix dialog/popover is handling Escape.
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+      if (draft) {
+        setDraft(null);
+      } else if (selectedId) {
+        setSelectedId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -135,7 +189,9 @@ export function App() {
 
   const handleCreateSpot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft || !draftTitle.trim()) return;
+    if (!draft || !draftTitle.trim() || creatingSpot) return;
+    setCreatingSpot(true);
+
     const { data, error: err } = await api.POST('/api/v1/spots', {
       body: {
         title: draftTitle.trim(),
@@ -146,6 +202,7 @@ export function App() {
       },
     });
     if (err || !data) {
+      setCreatingSpot(false);
       setError('Could not save spot. Check title and coordinates.');
       return;
     }
@@ -162,26 +219,41 @@ export function App() {
     }
 
     if (listFilter) {
-      await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
+      const { error: listErr } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
         params: { path: { list_id: listFilter, spot_id: data.id } },
       });
+      if (listErr) {
+        setError('Spot saved, but could not be added to the active list.');
+      }
     }
 
+    setCreatingSpot(false);
     setDraft(null);
     setDraftTitle('');
     setDraftSummary('');
     setDraftLinkUrl('');
     setSelectedId(data.id);
-    await Promise.all([loadSpots(), loadLists(), loadSelectedSpot(data.id)]);
+    await Promise.all([loadSpots(), loadLists()]);
   };
 
   const handleLogout = async () => {
+    spotsAbortRef.current?.abort();
+    detailAbortRef.current?.abort();
     await api.POST('/api/v1/auth/logout');
     setAuthenticated(false);
     setSpots([]);
     setLists([]);
     setSelectedId(null);
     setSelectedSpot(null);
+    setDraft(null);
+    setDraftTitle('');
+    setDraftSummary('');
+    setDraftLinkUrl('');
+    setSearchQuery('');
+    setDebouncedQuery('');
+    setStatusFilter('all');
+    setListFilter(null);
+    setError(null);
   };
 
   if (!authChecked) {
@@ -207,6 +279,7 @@ export function App() {
         onSelectSpot={(id) => {
           setDraft(null);
           setSelectedId(id);
+          setSidebarOpenMobile(true);
         }}
         onPickPoint={(coords) => {
           setSelectedId(null);
@@ -214,11 +287,27 @@ export function App() {
           setDraftTitle('');
           setDraftSummary('');
           setDraftLinkUrl('');
+          setSidebarOpenMobile(true);
         }}
       />
 
-      <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex items-start justify-between gap-3 md:left-[22rem]">
-        <div className="pointer-events-auto flex-1">
+      <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-2 md:left-[22rem]">
+        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSidebarOpenMobile((v) => !v)}
+            aria-label={sidebarOpenMobile ? 'Hide spots panel' : 'Show spots panel'}
+            aria-expanded={sidebarOpenMobile}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur md:hidden"
+            style={{ boxShadow: 'var(--shadow-panel)' }}
+          >
+            {sidebarOpenMobile ? (
+              <PanelLeftClose className="h-4 w-4" />
+            ) : (
+              <PanelLeftOpen className="h-4 w-4" />
+            )}
+          </button>
+
           <SearchBar
             onPickLocation={(picked) => {
               setSelectedId(null);
@@ -226,6 +315,7 @@ export function App() {
               setDraftTitle(picked.suggestedTitle ?? '');
               setDraftSummary('');
               setDraftLinkUrl(picked.attachedUrl ?? '');
+              setSidebarOpenMobile(true);
               setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
             }}
             onError={setError}
@@ -233,19 +323,19 @@ export function App() {
         </div>
 
         <div
-          className="pointer-events-auto hidden items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur sm:flex"
+          className="pointer-events-auto flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
           style={{ boxShadow: 'var(--shadow-border)' }}
           role="group"
           aria-label="Map layer"
         >
-          <Layers className="ml-2 mr-1 h-4 w-4 text-[#52525B]" aria-hidden="true" />
+          <Layers className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
           {BASEMAP_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
               onClick={() => setBasemap(preset.id)}
               aria-pressed={basemap === preset.id}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                 basemap === preset.id
                   ? 'bg-[#1F5E3B] text-white'
                   : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
@@ -257,9 +347,10 @@ export function App() {
         </div>
       </div>
 
-      {/* Left panel */}
       <aside
-        className="absolute bottom-4 left-4 top-16 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-white/95 backdrop-blur md:top-4"
+        className={`${
+          sidebarOpenMobile ? 'flex' : 'hidden md:flex'
+        } absolute bottom-4 left-4 top-28 z-10 w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-white/95 backdrop-blur md:top-4`}
         style={{ boxShadow: 'var(--shadow-panel)' }}
         aria-label="Saved hiking spots"
       >
@@ -281,7 +372,6 @@ export function App() {
             </div>
           </div>
 
-          {/* FTS5 filter over saved spots & private visit notes */}
           <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 py-1.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-[#71717A]" aria-hidden="true" />
             <label htmlFor="spot-filter-q" className="sr-only">
@@ -307,7 +397,7 @@ export function App() {
             )}
           </div>
 
-          <div className="mt-2 flex gap-1" role="tablist" aria-label="Filter by status">
+          <div className="mt-2 flex gap-1" role="group" aria-label="Filter by status">
             {(
               [
                 ['all', 'All'],
@@ -319,8 +409,7 @@ export function App() {
               <button
                 key={value}
                 type="button"
-                role="tab"
-                aria-selected={statusFilter === value}
+                aria-pressed={statusFilter === value}
                 onClick={() => setStatusFilter(value)}
                 className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
                   statusFilter === value
@@ -419,9 +508,10 @@ export function App() {
             />
             <button
               type="submit"
-              className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-transform active:scale-[0.98]"
+              disabled={creatingSpot}
+              className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-transform active:scale-[0.98] disabled:opacity-60"
             >
-              Save spot
+              {creatingSpot ? 'Saving…' : 'Save spot'}
             </button>
           </form>
         )}

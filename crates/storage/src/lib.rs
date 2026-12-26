@@ -102,20 +102,80 @@ impl Storage {
     }
 
     pub async fn backup_to(&self, dest: PathBuf) -> Result<(), StorageError> {
-        self.run(move |conn| {
-            if let Some(parent) = dest.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| StorageError::Internal(format!("create backup dir failed: {e}")))?;
-            }
-            let mut dst = Connection::open(&dest)?;
-            let backup = rusqlite::backup::Backup::new(conn, &mut dst)?;
-            backup.run_to_completion(100, Duration::from_millis(10), None)?;
-            Ok(())
-        })
-        .await
+        self.run(move |conn| backup_connection_atomic(conn, &dest))
+            .await
     }
+
+    /// Backs up an existing SQLite file in read-only mode to `dest` via a temp file + atomic rename.
+    pub fn backup_file_read_only(
+        src: impl AsRef<Path>,
+        dest: impl AsRef<Path>,
+    ) -> Result<(), StorageError> {
+        let src = src.as_ref();
+        let dest = dest.as_ref();
+
+        if !src.is_file() {
+            return Err(DomainError::NotFound(format!(
+                "source database '{}' does not exist",
+                src.display()
+            ))
+            .into());
+        }
+
+        let canonical_src = std::fs::canonicalize(src)
+            .map_err(|e| StorageError::Internal(format!("resolve source path failed: {e}")))?;
+        if let Ok(canonical_dest) = std::fs::canonicalize(dest)
+            && canonical_src == canonical_dest
+        {
+            return Err(DomainError::Validation(
+                "backup destination must not be the same file as the source database".into(),
+            )
+            .into());
+        }
+
+        let conn = Connection::open_with_flags(
+            &canonical_src,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        backup_connection_atomic(&conn, dest)
+    }
+}
+
+fn backup_connection_atomic(src: &Connection, dest: &Path) -> Result<(), StorageError> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .map_err(|e| StorageError::Internal(format!("create backup dir failed: {e}")))?;
+
+    let tmp_name = format!(
+        ".{}.tmp-{}",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("hiking-backup"),
+        uuid::Uuid::now_v7()
+    );
+    let tmp_path = parent.join(tmp_name);
+
+    let copy_result = (|| -> Result<(), StorageError> {
+        let mut dst = Connection::open(&tmp_path)?;
+        let backup = rusqlite::backup::Backup::new(src, &mut dst)?;
+        backup.run_to_completion(100, Duration::from_millis(10), None)?;
+        Ok(())
+    })();
+
+    if let Err(err) = copy_result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    std::fs::rename(&tmp_path, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        StorageError::Internal(format!("atomic backup rename failed: {e}"))
+    })?;
+    Ok(())
 }
 
 fn configure_connection(conn: &Connection, file_backed: bool) -> Result<(), StorageError> {

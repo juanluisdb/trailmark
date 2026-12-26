@@ -100,9 +100,13 @@ impl Storage {
                 params.push(Value::Text(list_id.to_string()));
             }
 
-            if let Some(raw_q) = filter.query.as_deref()
-                && let Some(fts_q) = build_fts_query(raw_q)
-            {
+            if let Some(raw_q) = filter.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let Some(fts_q) = build_fts_query(raw_q) else {
+                    return Ok(Paginated {
+                        items: vec![],
+                        next_cursor: None,
+                    });
+                };
                 clauses.push(
                     "s.id IN (
                         SELECT spot_id FROM spots_fts WHERE spots_fts MATCH ?
@@ -662,5 +666,168 @@ mod tests {
         assert_eq!(found.items.len(), 1);
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[tokio::test]
+    async fn pagination_antimeridian_fts_cleanup_sorted_lists_and_read_only_backup_errors() {
+        let storage = Storage::open_in_memory().unwrap();
+
+        let s1 = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Fiji East").unwrap(),
+                coords: Coordinates::new(-18.0, 178.0).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: Some("alpha summary".into()),
+            })
+            .await
+            .unwrap();
+        let s2 = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Samoa West").unwrap(),
+                coords: Coordinates::new(-14.0, -172.0).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+        let s3 = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Pyrenees").unwrap(),
+                coords: Coordinates::new(42.6, 0.1).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        // Cursor pagination traverses all 3 spots without overlap or omission
+        let p1 = storage
+            .list_spots(ListSpotsFilter {
+                limit: 2,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(p1.items.len(), 2);
+        let cursor = p1.next_cursor.as_deref().unwrap().parse().unwrap();
+        let p2 = storage
+            .list_spots(ListSpotsFilter {
+                limit: 2,
+                cursor: Some(cursor),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(p2.items.len(), 1);
+        assert!(p2.next_cursor.is_none());
+
+        // Wrapped antimeridian bbox includes 178° and -172° while excluding 0.1°
+        let pacific = storage
+            .list_spots(ListSpotsFilter {
+                bbox: Some(BBox::parse("170,-25,195,-10").unwrap()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let pacific_ids: Vec<_> = pacific.items.iter().map(|s| s.id).collect();
+        assert_eq!(pacific_ids.len(), 2);
+        assert!(pacific_ids.contains(&s1.spot.id));
+        assert!(pacific_ids.contains(&s2.spot.id));
+        assert!(!pacific_ids.contains(&s3.spot.id));
+
+        // Updating summary replaces FTS5 entry; deleting spot removes both spots_fts & visits_fts
+        storage
+            .update_spot(
+                s1.spot.id,
+                UpdateSpotInput {
+                    summary: PatchField::Value("beta summary".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let old_term = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("alpha".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(old_term.items.is_empty());
+        let new_term = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("beta".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(new_term.items.len(), 1);
+
+        let v = storage
+            .create_visit(
+                s1.spot.id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-08-01").unwrap(),
+                    rating: Some(Rating::new(5).unwrap()),
+                    notes: "uniquevisitword".into(),
+                },
+            )
+            .await
+            .unwrap();
+        storage.delete_visit(v.id).await.unwrap();
+        let after_del_visit = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("uniquevisitword".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(after_del_visit.items.is_empty());
+
+        // set_spot_lists returns list IDs sorted by list name_norm ASC
+        let z_list = storage
+            .create_list(ListName::parse("Zermatt").unwrap())
+            .await
+            .unwrap();
+        let a_list = storage
+            .create_list(ListName::parse("Alps").unwrap())
+            .await
+            .unwrap();
+        let returned = storage
+            .set_spot_lists(s3.spot.id, vec![z_list.id, a_list.id])
+            .await
+            .unwrap();
+        assert_eq!(returned, vec![a_list.id, z_list.id]);
+
+        // backup_file_read_only rejects missing source and self-overwrite
+        let missing = std::env::temp_dir().join(format!("does-not-exist-{}.db", uuid::Uuid::now_v7()));
+        let dest = std::env::temp_dir().join(format!("backup-dest-{}.db", uuid::Uuid::now_v7()));
+        assert!(Storage::backup_file_read_only(&missing, &dest).is_err());
+
+        let file_db = std::env::temp_dir().join(format!("live-src-{}.db", uuid::Uuid::now_v7()));
+        let live = Storage::open_file(&file_db).unwrap();
+        let _ = live
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Live Spot").unwrap(),
+                coords: Coordinates::new(42.0, 1.0).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+        assert!(Storage::backup_file_read_only(&file_db, &file_db).is_err());
+        Storage::backup_file_read_only(&file_db, &dest).unwrap();
+        let reopened = Storage::open_file(&dest).unwrap();
+        assert_eq!(
+            reopened
+                .list_spots(ListSpotsFilter::default())
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_file(&file_db);
+        let _ = std::fs::remove_file(&dest);
     }
 }

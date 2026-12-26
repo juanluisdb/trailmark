@@ -141,6 +141,21 @@ function ensureSpotLayers(map: maplibregl.Map) {
     });
   }
 
+  if (!map.getLayer('trailmark-pin-selected')) {
+    map.addLayer({
+      id: 'trailmark-pin-selected',
+      type: 'circle',
+      source: SPOTS_SOURCE_ID,
+      filter: ['==', ['get', 'id'], ''],
+      paint: {
+        'circle-color': 'rgba(31, 94, 59, 0.2)',
+        'circle-radius': 16,
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#1F5E3B',
+      },
+    });
+  }
+
   if (!map.getLayer('trailmark-pins')) {
     map.addLayer({
       id: 'trailmark-pins',
@@ -173,25 +188,11 @@ function ensureSpotLayers(map: maplibregl.Map) {
       layout: {
         'text-field': ['match', ['get', 'status'], 'done', '✓', 'archived', '–', '•'],
         'text-size': 10,
+        'text-font': ['Noto Sans Bold'],
         'text-allow-overlap': true,
         'text-ignore-placement': true,
       },
       paint: { 'text-color': '#FFFFFF' },
-    });
-  }
-
-  if (!map.getLayer('trailmark-pin-selected')) {
-    map.addLayer({
-      id: 'trailmark-pin-selected',
-      type: 'circle',
-      source: SPOTS_SOURCE_ID,
-      filter: ['==', ['get', 'id'], ''],
-      paint: {
-        'circle-color': 'rgba(31, 94, 59, 0.18)',
-        'circle-radius': 16,
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#1F5E3B',
-      },
     });
   }
 
@@ -292,9 +293,10 @@ export function MapCanvas({
         layers: ['trailmark-pins', 'trailmark-clusters'].filter((id) => Boolean(map.getLayer(id))),
       });
       if (hit.length > 0) return;
+      const wrapped = e.lngLat.wrap();
       callbacksRef.current.onPickPoint({
-        lat: Number(e.lngLat.lat.toFixed(6)),
-        lng: Number(e.lngLat.lng.toFixed(6)),
+        lat: Number(wrapped.lat.toFixed(6)),
+        lng: Number(wrapped.lng.toFixed(6)),
       });
     });
 

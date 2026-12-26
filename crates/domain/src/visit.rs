@@ -72,6 +72,7 @@ pub struct Visit {
     pub spot_id: SpotId,
     /// Calendar date `YYYY-MM-DD`.
     pub visited_on: String,
+    #[schema(minimum = 1, maximum = 5)]
     pub rating: Option<u8>,
     pub notes: String,
     #[serde(with = "time::serde::rfc3339")]

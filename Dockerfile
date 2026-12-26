@@ -12,11 +12,12 @@ FROM rust:1.93-bookworm AS rust-builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
-RUN cargo build --release --bin hiking
+RUN cargo build --release --bin hiking && mkdir -p /data && chown 65532:65532 /data
 
 # Stage 3: Minimal runtime (~35-45 MB, includes glibc + ca-certificates)
 FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app
+COPY --from=rust-builder --chown=65532:65532 /data /data
 COPY --from=rust-builder /app/target/release/hiking /usr/local/bin/hiking
 COPY --from=web-builder /app/web/dist /app/web/dist
 

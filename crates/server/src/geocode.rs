@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use reqwest::header::USER_AGENT;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -11,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
+use crate::extract::AppQuery;
 
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const MAX_CACHE_ENTRIES: usize = 256;
@@ -30,6 +31,7 @@ pub struct GeocodeResponse {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct GeocodeQuery {
     pub q: String,
     pub lat: Option<f64>,
@@ -205,15 +207,17 @@ fn parse_photon_features(payload: PhotonResponse) -> Vec<GeocodeResult> {
     get,
     path = "/api/v1/geocode",
     params(GeocodeQuery),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Matching places", body = GeocodeResponse),
         (status = 400, description = "Query too short", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 422, description = "Geocoder unavailable", body = ApiErrorBody)
     )
 )]
 pub async fn geocode(
     State(state): State<AppState>,
-    Query(q): Query<GeocodeQuery>,
+    AppQuery(q): AppQuery<GeocodeQuery>,
 ) -> Result<Json<GeocodeResponse>, ApiError> {
     let trimmed = q.q.trim();
     if trimmed.chars().count() < 2 {
@@ -224,4 +228,36 @@ pub async fn geocode(
     let limit = q.limit.unwrap_or(6).clamp(1, 10);
     let items = state.geocode.search(trimmed, q.lat, q.lng, limit).await?;
     Ok(Json(GeocodeResponse { items }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PhotonResponse, parse_photon_features};
+
+    #[test]
+    fn parses_photon_features_and_dedups_subtitle() {
+        let payload: PhotonResponse = serde_json::from_str(
+            r#"{
+                "features": [
+                    {
+                        "geometry": { "coordinates": [-0.055, 42.651] },
+                        "properties": { "name": "Torla-Ordesa", "city": "Torla-Ordesa", "state": "Aragón", "country": "Spain" }
+                    },
+                    {
+                        "geometry": { "coordinates": [12.222, 46.512] },
+                        "properties": { "name": "Lago di Sorapis", "country": "Italy" }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let items = parse_photon_features(payload);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Torla-Ordesa");
+        assert_eq!(items[0].subtitle.as_deref(), Some("Aragón, Spain"));
+        assert_eq!(items[0].lat, 42.651);
+        assert_eq!(items[0].lng, -0.055);
+        assert_eq!(items[1].subtitle.as_deref(), Some("Italy"));
+    }
 }

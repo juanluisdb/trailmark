@@ -122,6 +122,7 @@ pub struct SpotSummary {
     pub summary: Option<String>,
     pub list_ids: Vec<ListId>,
     pub visit_count: u32,
+    #[schema(minimum = 1, maximum = 5)]
     pub last_rating: Option<u8>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,

@@ -138,8 +138,9 @@ impl Storage {
                 "UPDATE spots SET updated_at = ?1 WHERE id = ?2",
                 rusqlite::params![now, spot_id.to_string()],
             )?;
+            let sorted = fetch_list_ids_for_spot(&tx, spot_id)?;
             tx.commit()?;
-            Ok(deduped)
+            Ok(sorted)
         })
         .await
     }

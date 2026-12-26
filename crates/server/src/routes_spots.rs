@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
@@ -14,8 +14,10 @@ use domain::{
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
+use crate::extract::{AppJson, AppQuery, deserialize_non_null_opt};
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListSpotsQuery {
     /// Bounding box `minLng,minLat,maxLng,maxLat`
     pub bbox: Option<String>,
@@ -39,9 +41,17 @@ pub struct CreateSpotRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSpotRequest {
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub lat: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub lng: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
+    #[schema(nullable = false)]
     pub status: Option<SpotStatus>,
     #[serde(default)]
     #[schema(value_type = Option<String>, nullable)]
@@ -52,14 +62,16 @@ pub struct UpdateSpotRequest {
     get,
     path = "/api/v1/spots",
     params(ListSpotsQuery),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Paginated list of spots", body = Paginated<SpotSummary>),
-        (status = 400, description = "Invalid filter", body = ApiErrorBody)
+        (status = 400, description = "Invalid filter", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody)
     )
 )]
 pub async fn list_spots(
     State(state): State<AppState>,
-    Query(q): Query<ListSpotsQuery>,
+    AppQuery(q): AppQuery<ListSpotsQuery>,
 ) -> Result<Json<Paginated<SpotSummary>>, ApiError> {
     let bbox = q.bbox.as_deref().map(BBox::parse).transpose()?;
     let list_id = q.list_id.as_deref().map(ListId::from_str).transpose()?;
@@ -84,14 +96,16 @@ pub async fn list_spots(
     post,
     path = "/api/v1/spots",
     request_body = CreateSpotRequest,
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 201, description = "Spot created", body = SpotDetail),
-        (status = 400, description = "Validation error", body = ApiErrorBody)
+        (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody)
     )
 )]
 pub async fn create_spot(
     State(state): State<AppState>,
-    Json(req): Json<CreateSpotRequest>,
+    AppJson(req): AppJson<CreateSpotRequest>,
 ) -> Result<(StatusCode, Json<SpotDetail>), ApiError> {
     let input = CreateSpotInput {
         title: SpotTitle::parse(req.title)?,
@@ -107,8 +121,10 @@ pub async fn create_spot(
     get,
     path = "/api/v1/spots/{id}",
     params(("id" = SpotId, Path, description = "Spot ID")),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Spot detail", body = SpotDetail),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
     )
 )]
@@ -126,16 +142,18 @@ pub async fn get_spot(
     path = "/api/v1/spots/{id}",
     params(("id" = SpotId, Path, description = "Spot ID")),
     request_body = UpdateSpotRequest,
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Spot updated", body = SpotDetail),
         (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
     )
 )]
 pub async fn update_spot(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(req): Json<UpdateSpotRequest>,
+    AppJson(req): AppJson<UpdateSpotRequest>,
 ) -> Result<Json<SpotDetail>, ApiError> {
     let id = SpotId::from_str(&id)?;
     let coords = match (req.lat, req.lng) {
@@ -175,8 +193,10 @@ pub async fn update_spot(
     delete,
     path = "/api/v1/spots/{id}",
     params(("id" = SpotId, Path, description = "Spot ID")),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot deleted"),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
     )
 )]

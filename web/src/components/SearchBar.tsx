@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link2, Loader2, MapPin, Search, X } from 'lucide-react';
 
 import { api, type GeocodeResult } from '../api/client';
+import { looksLikeGoogleMapsUrl, normalizeGoogleMapsUrl } from '../lib/url';
 
 interface SearchBarProps {
   onPickLocation: (picked: {
@@ -13,19 +14,14 @@ interface SearchBarProps {
   onError: (msg: string) => void;
 }
 
-function looksLikeGoogleMapsUrl(raw: string): boolean {
-  const s = raw.trim();
-  return /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.|maps\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+)/i.test(
-    s,
-  );
-}
-
 export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
   const [input, setInput] = useState('');
   const [results, setResults] = useState<GeocodeResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const isUrl = looksLikeGoogleMapsUrl(input);
 
@@ -34,24 +30,43 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     if (trimmed.length < 2 || looksLikeGoogleMapsUrl(trimmed)) {
       setResults([]);
       setOpen(false);
+      setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void (async () => {
         setLoading(true);
-        const { data } = await api.GET('/api/v1/geocode', {
-          params: { query: { q: trimmed, limit: 6 } },
-        });
-        setLoading(false);
-        if (data) {
+        try {
+          const { data, error } = await api.GET('/api/v1/geocode', {
+            params: { query: { q: trimmed, limit: 6 } },
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
+          setLoading(false);
+          if (error || !data) {
+            setResults([]);
+            setOpen(false);
+            onErrorRef.current('Place search is temporarily unavailable. Click the map to drop a pin.');
+            return;
+          }
           setResults(data.items);
           setOpen(data.items.length > 0);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (!controller.signal.aborted) {
+            setLoading(false);
+            onErrorRef.current('Place search failed. Check your connection or click the map.');
+          }
         }
       })();
     }, 300);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [input]);
 
   useEffect(() => {
@@ -65,8 +80,8 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
   }, []);
 
   const handleResolveUrl = async () => {
-    const url = input.trim();
-    if (!url) return;
+    const url = normalizeGoogleMapsUrl(input);
+    if (!url || loading) return;
     setLoading(true);
     const { data, error } = await api.POST('/api/v1/resolve-url', {
       body: { url },
@@ -132,7 +147,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           <button
             type="submit"
             disabled={loading}
-            className="shrink-0 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-transform active:scale-[0.97]"
+            className="shrink-0 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
           >
             Locate
           </button>
