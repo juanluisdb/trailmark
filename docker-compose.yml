@@ -1,0 +1,17 @@
+services:
+  hiking:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      BIND: "0.0.0.0:8080"
+      DB_PATH: "/data/hiking.db"
+      # Set API_TOKEN for remote hosting, or ALLOW_UNAUTHENTICATED=true for trusted LAN-only use.
+      API_TOKEN: "${API_TOKEN:-}"
+      ALLOW_UNAUTHENTICATED: "${ALLOW_UNAUTHENTICATED:-false}"
+    volumes:
+      - hiking_data:/data
+    restart: unless-stopped
+
+volumes:
+  hiking_data:

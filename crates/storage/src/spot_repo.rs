@@ -6,9 +6,12 @@ use time::OffsetDateTime;
 
 use domain::{
     CreateSpotInput, DomainError, ListSpotsFilter, LngFilter, Paginated, PatchField, Spot,
-    SpotDetail, SpotId, SpotStatus, SpotSummary, UpdateSpotInput,
+    SpotDetail, SpotId, SpotStatus, SpotSummary, UpdateSpotInput, build_fts_query,
 };
 
+use crate::link_repo::fetch_links_for_spot;
+use crate::list_repo::{fetch_list_ids_for_spot, fetch_list_ids_for_spots};
+use crate::visit_repo::{fetch_visit_aggregates_for_spots, fetch_visits_for_spot};
 use crate::{Storage, StorageError, format_rfc3339, parse_rfc3339};
 
 impl Storage {
@@ -32,25 +35,26 @@ impl Storage {
                     now_str,
                 ],
             )?;
-            let spot = fetch_spot_by_id(&tx, id)?
+            tx.execute(
+                "INSERT INTO spots_fts (spot_id, title, summary) VALUES (?1, ?2, ?3)",
+                rusqlite::params![
+                    id.to_string(),
+                    input.title.as_str(),
+                    input.summary.as_deref().unwrap_or(""),
+                ],
+            )?;
+            let detail = fetch_spot_detail(&tx, id)?
                 .ok_or_else(|| StorageError::Internal("inserted spot missing".into()))?;
             tx.commit()?;
-            Ok(SpotDetail {
-                spot,
-                list_ids: vec![],
-            })
+            Ok(detail)
         })
         .await
     }
 
     pub async fn get_spot(&self, id: SpotId) -> Result<SpotDetail, StorageError> {
         self.run(move |conn| {
-            let spot = fetch_spot_by_id(conn, id)?
-                .ok_or_else(|| DomainError::NotFound(format!("spot {id}")))?;
-            Ok(SpotDetail {
-                spot,
-                list_ids: vec![],
-            })
+            fetch_spot_detail(conn, id)?
+                .ok_or_else(|| DomainError::NotFound(format!("spot {id}")).into())
         })
         .await
     }
@@ -88,6 +92,29 @@ impl Storage {
                 params.push(Value::Text(status.as_str().to_string()));
             }
 
+            if let Some(list_id) = filter.list_id {
+                clauses.push(
+                    "EXISTS (SELECT 1 FROM spot_lists sl WHERE sl.spot_id = s.id AND sl.list_id = ?)"
+                        .into(),
+                );
+                params.push(Value::Text(list_id.to_string()));
+            }
+
+            if let Some(raw_q) = filter.query.as_deref()
+                && let Some(fts_q) = build_fts_query(raw_q)
+            {
+                clauses.push(
+                    "s.id IN (
+                        SELECT spot_id FROM spots_fts WHERE spots_fts MATCH ?
+                        UNION
+                        SELECT spot_id FROM visits_fts WHERE visits_fts MATCH ?
+                    )"
+                    .into(),
+                );
+                params.push(Value::Text(fts_q.clone()));
+                params.push(Value::Text(fts_q));
+            }
+
             if let Some(cursor) = filter.cursor {
                 clauses.push("s.id < ?".into());
                 params.push(Value::Text(cursor.to_string()));
@@ -111,30 +138,42 @@ impl Storage {
 
             let mut stmt = conn.prepare(&sql)?;
             let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
-            let mut items = Vec::new();
+            let mut spots = Vec::new();
             while let Some(row) = rows.next()? {
-                let spot = row_to_spot(row)?;
-                items.push(SpotSummary {
-                    id: spot.id,
-                    title: spot.title,
-                    lat: spot.lat,
-                    lng: spot.lng,
-                    status: spot.status,
-                    summary: spot.summary,
-                    list_ids: vec![],
-                    visit_count: 0,
-                    last_rating: None,
-                    created_at: spot.created_at,
-                    updated_at: spot.updated_at,
-                });
+                spots.push(row_to_spot(row)?);
             }
 
-            let next_cursor = if items.len() > limit as usize {
-                items.truncate(limit as usize);
-                items.last().map(|s| s.id.to_string())
+            let next_cursor = if spots.len() > limit as usize {
+                spots.truncate(limit as usize);
+                spots.last().map(|s| s.id.to_string())
             } else {
                 None
             };
+
+            let spot_ids: Vec<SpotId> = spots.iter().map(|s| s.id).collect();
+            let mut list_map = fetch_list_ids_for_spots(conn, &spot_ids)?;
+            let visit_map = fetch_visit_aggregates_for_spots(conn, &spot_ids)?;
+
+            let items = spots
+                .into_iter()
+                .map(|spot| {
+                    let list_ids = list_map.remove(&spot.id).unwrap_or_default();
+                    let agg = visit_map.get(&spot.id).copied().unwrap_or_default();
+                    SpotSummary {
+                        id: spot.id,
+                        title: spot.title,
+                        lat: spot.lat,
+                        lng: spot.lng,
+                        status: spot.status,
+                        summary: spot.summary,
+                        list_ids,
+                        visit_count: agg.count,
+                        last_rating: agg.last_rating,
+                        created_at: spot.created_at,
+                        updated_at: spot.updated_at,
+                    }
+                })
+                .collect();
 
             Ok(Paginated { items, next_cursor })
         })
@@ -180,13 +219,19 @@ impl Storage {
                     id.to_string(),
                 ],
             )?;
-            let updated = fetch_spot_by_id(&tx, id)?
+            tx.execute(
+                "DELETE FROM spots_fts WHERE spot_id = ?1",
+                [id.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO spots_fts (spot_id, title, summary) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id.to_string(), title, summary.as_deref().unwrap_or("")],
+            )?;
+
+            let detail = fetch_spot_detail(&tx, id)?
                 .ok_or_else(|| StorageError::Internal("updated spot missing".into()))?;
             tx.commit()?;
-            Ok(SpotDetail {
-                spot: updated,
-                list_ids: vec![],
-            })
+            Ok(detail)
         })
         .await
     }
@@ -198,6 +243,14 @@ impl Storage {
             if affected == 0 {
                 return Err(DomainError::NotFound(format!("spot {id}")).into());
             }
+            tx.execute(
+                "DELETE FROM spots_fts WHERE spot_id = ?1",
+                [id.to_string()],
+            )?;
+            tx.execute(
+                "DELETE FROM visits_fts WHERE spot_id = ?1",
+                [id.to_string()],
+            )?;
             tx.commit()?;
             Ok(())
         })
@@ -214,6 +267,21 @@ pub(crate) fn fetch_spot_by_id(conn: &Connection, id: SpotId) -> Result<Option<S
     )
     .optional()
     .map_err(StorageError::from)
+}
+
+fn fetch_spot_detail(conn: &Connection, id: SpotId) -> Result<Option<SpotDetail>, StorageError> {
+    let Some(spot) = fetch_spot_by_id(conn, id)? else {
+        return Ok(None);
+    };
+    let list_ids = fetch_list_ids_for_spot(conn, id)?;
+    let links = fetch_links_for_spot(conn, id)?;
+    let visits = fetch_visits_for_spot(conn, id)?;
+    Ok(Some(SpotDetail {
+        spot,
+        list_ids,
+        links,
+        visits,
+    }))
 }
 
 fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
@@ -250,11 +318,12 @@ fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
 #[cfg(test)]
 mod tests {
     use domain::{
-        BBox, Coordinates, CreateSpotInput, ListSpotsFilter, PatchField, SpotStatus, SpotTitle,
-        UpdateSpotInput,
+        BBox, Coordinates, CreateLinkInput, CreateSpotInput, CreateVisitInput, DomainError,
+        LinkKind, ListName, ListSpotsFilter, PatchField, Rating, SpotStatus, SpotTitle, SpotUrl,
+        UpdateSpotInput, UpdateVisitInput, VisitDate, normalize_labels,
     };
 
-    use crate::Storage;
+    use crate::{Storage, StorageError};
 
     #[tokio::test]
     async fn bbox_returns_only_spots_inside_viewport_and_updates_on_move() {
@@ -290,7 +359,6 @@ mod tests {
         assert_eq!(res.items.len(), 1);
         assert_eq!(res.items[0].id, pyrenees.spot.id);
 
-        // Move Pyrenees spot outside bbox and verify query reflects it immediately.
         storage
             .update_spot(
                 pyrenees.spot.id,
@@ -352,14 +420,227 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn online_backup_preserves_spots_cleanly() {
+    async fn links_derive_kind_reject_duplicates_and_cascade_on_spot_delete() {
+        let storage = Storage::open_in_memory().unwrap();
+        let spot = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Peña Montañesa").unwrap(),
+                coords: Coordinates::new(42.49, 0.2).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        let link = storage
+            .create_link(
+                spot.spot.id,
+                CreateLinkInput {
+                    url: SpotUrl::parse("https://WWW.WIKILOC.COM/hiking-trails/pena-42").unwrap(),
+                    labels: normalize_labels(vec![" loop ".into(), "LOOP".into()]).unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(link.kind, LinkKind::Wikiloc);
+        assert_eq!(link.labels, vec!["loop"]);
+
+        // Canonicalized duplicate URL on same spot -> Conflict
+        let dup = storage
+            .create_link(
+                spot.spot.id,
+                CreateLinkInput {
+                    url: SpotUrl::parse("https://www.wikiloc.com/hiking-trails/pena-42").unwrap(),
+                    labels: vec![],
+                },
+            )
+            .await;
+        assert!(matches!(dup, Err(StorageError::Domain(DomainError::Conflict(_)))));
+
+        // Delete spot -> verify foreign_keys=ON actually cascaded spot_links!
+        storage.delete_spot(spot.spot.id).await.unwrap();
+        let orphan_count: i64 = storage
+            .run(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM spot_links", [], |r| r.get(0))
+                    .map_err(StorageError::from)
+            })
+            .await
+            .unwrap();
+        assert_eq!(orphan_count, 0);
+    }
+
+    #[tokio::test]
+    async fn lists_enforce_unicode_uniqueness_and_many_to_many_membership() {
+        let storage = Storage::open_in_memory().unwrap();
+        let aragon = storage
+            .create_list(ListName::parse("Aragón").unwrap())
+            .await
+            .unwrap();
+        let dup = storage.create_list(ListName::parse("ARAGÓN").unwrap()).await;
+        assert!(matches!(dup, Err(StorageError::Domain(DomainError::Conflict(_)))));
+
+        let autumn = storage
+            .create_list(ListName::parse("Autumn").unwrap())
+            .await
+            .unwrap();
+
+        let spot = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Selva de Oza").unwrap(),
+                coords: Coordinates::new(42.835, -0.71).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        storage
+            .add_spot_to_list(aragon.id, spot.spot.id)
+            .await
+            .unwrap();
+        storage
+            .add_spot_to_list(autumn.id, spot.spot.id)
+            .await
+            .unwrap();
+
+        let in_aragon = storage
+            .list_spots(ListSpotsFilter {
+                list_id: Some(aragon.id),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(in_aragon.items.len(), 1);
+        assert_eq!(in_aragon.items[0].list_ids.len(), 2);
+
+        // Deleting one list keeps the spot intact in the other list.
+        storage.delete_list(aragon.id).await.unwrap();
+        let detail = storage.get_spot(spot.spot.id).await.unwrap();
+        assert_eq!(detail.list_ids, vec![autumn.id]);
+    }
+
+    #[tokio::test]
+    async fn visits_auto_promote_want_to_go_respect_archived_and_index_fts5_with_diacritics() {
+        let storage = Storage::open_in_memory().unwrap();
+
+        let active = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
+                coords: Coordinates::new(42.66, -0.35).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: Some("Aragón classic".into()),
+            })
+            .await
+            .unwrap();
+
+        let archived = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Old Closed Trail").unwrap(),
+                coords: Coordinates::new(42.1, 0.1).unwrap(),
+                status: SpotStatus::Archived,
+                summary: None,
+            })
+            .await
+            .unwrap();
+
+        let v1 = storage
+            .create_visit(
+                active.spot.id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
+                    rating: Some(Rating::new(4).unwrap()),
+                    notes: "Loved the turquoise ibón at sunrise".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        // Newer visit with NULL rating: last_rating should still deterministically report 4.
+        let v2 = storage
+            .create_visit(
+                active.spot.id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-10-12").unwrap(),
+                    rating: None,
+                    notes: "Snowy ridge return".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let after = storage.get_spot(active.spot.id).await.unwrap();
+        assert_eq!(after.spot.status, SpotStatus::Done);
+        assert_eq!(after.visits.len(), 2);
+        assert_eq!(after.visits[0].id, v2.id);
+
+        // Archived spot must NOT be unarchived when logging a visit.
+        storage
+            .create_visit(
+                archived.spot.id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2025-05-01").unwrap(),
+                    rating: Some(Rating::new(2).unwrap()),
+                    notes: "Trail washed out".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let archived_after = storage.get_spot(archived.spot.id).await.unwrap();
+        assert_eq!(archived_after.spot.status, SpotStatus::Archived);
+
+        // FTS5 diacritic-insensitive search across both spot title/summary AND visit notes + hyphenated query.
+        let by_visit_note = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("ibon".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(by_visit_note.items.len(), 1);
+        assert_eq!(by_visit_note.items[0].id, active.spot.id);
+        assert_eq!(by_visit_note.items[0].visit_count, 2);
+        assert_eq!(by_visit_note.items[0].last_rating, Some(4));
+
+        let by_hyphen_and_accent = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("Pena GR-11 Aragon".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(by_hyphen_and_accent.items.len(), 1);
+        assert_eq!(by_hyphen_and_accent.items[0].id, active.spot.id);
+
+        // Clearing rating on v1 via PatchField::Null updates last_rating to None.
+        storage
+            .update_visit(
+                v1.id,
+                UpdateVisitInput {
+                    rating: PatchField::Null,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let refreshed = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("turquoise".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(refreshed.items[0].last_rating, None);
+    }
+
+    #[tokio::test]
+    async fn online_backup_preserves_spots_and_fts_cleanly() {
         let storage = Storage::open_in_memory().unwrap();
         let created = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Aneto").unwrap(),
                 coords: Coordinates::new(42.631, 0.656).unwrap(),
                 status: SpotStatus::WantToGo,
-                summary: None,
+                summary: Some("glacier summit".into()),
             })
             .await
             .unwrap();
@@ -370,6 +651,15 @@ mod tests {
         let restored = Storage::open_file(&tmp).unwrap();
         let fetched = restored.get_spot(created.spot.id).await.unwrap();
         assert_eq!(fetched.spot.title, "Aneto");
+
+        let found = restored
+            .list_spots(ListSpotsFilter {
+                query: Some("glacier".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.items.len(), 1);
 
         let _ = std::fs::remove_file(&tmp);
     }

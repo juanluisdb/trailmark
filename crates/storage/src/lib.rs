@@ -7,7 +7,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use domain::DomainError;
 
+pub mod link_repo;
+pub mod list_repo;
 pub mod spot_repo;
+pub mod visit_repo;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -34,11 +37,18 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "001_spots",
-    sql: include_str!("../migrations/001_spots.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "001_spots",
+        sql: include_str!("../migrations/001_spots.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "002_links_lists_visits_fts",
+        sql: include_str!("../migrations/002_links_lists_visits_fts.sql"),
+    },
+];
 
 impl Storage {
     pub fn open_file(path: impl AsRef<Path>) -> Result<Self, StorageError> {

@@ -1,31 +1,80 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Layers, MapPin, Plus, Trash2, X } from 'lucide-react';
+import { Check, Layers, LogOut, MapPin, Plus, Search, Star, X } from 'lucide-react';
 
-import { api, type SpotDetail, type SpotStatus, type SpotSummary } from './api/client';
+import {
+  api,
+  type List,
+  type SpotDetail,
+  type SpotStatus,
+  type SpotSummary,
+} from './api/client';
+import { AuthGate } from './components/AuthGate';
+import { ListManager } from './components/ListManager';
+import { SearchBar } from './components/SearchBar';
+import { SpotDetailDrawer } from './components/SpotDetailDrawer';
 import { BASEMAP_PRESETS, type BasemapId } from './map/basemaps';
 import { MapCanvas } from './map/MapCanvas';
 
+interface DraftSpot {
+  lat: number;
+  lng: number;
+  attachedUrl?: string;
+}
+
 export function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+
   const [spots, setSpots] = useState<SpotSummary[]>([]);
+  const [lists, setLists] = useState<List[]>([]);
   const [statusFilter, setStatusFilter] = useState<SpotStatus | 'all'>('all');
+  const [listFilter, setListFilter] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
   const [basemap, setBasemap] = useState<BasemapId>('openfreemap');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSpot, setSelectedSpot] = useState<SpotDetail | null>(null);
-  const [draftPoint, setDraftPoint] = useState<{ lat: number; lng: number } | null>(null);
+
+  const [draft, setDraft] = useState<DraftSpot | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftSummary, setDraftSummary] = useState('');
+  const [draftLinkUrl, setDraftLinkUrl] = useState('');
+
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; seq: number } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const checkAuth = useCallback(async () => {
+    const { data } = await api.GET('/api/v1/auth/status');
+    if (data) {
+      setAuthRequired(data.auth_required);
+      setAuthenticated(data.authenticated);
+    } else {
+      setAuthenticated(true);
+    }
+    setAuthChecked(true);
+  }, []);
+
+  useEffect(() => {
+    void checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadSpots = useCallback(async () => {
-    setError(null);
     const { data, error: err } = await api.GET('/api/v1/spots', {
       params: {
         query: {
           status: statusFilter === 'all' ? undefined : statusFilter,
+          list_id: listFilter ?? undefined,
+          q: debouncedQuery || undefined,
         },
       },
     });
@@ -35,39 +84,64 @@ export function App() {
       return;
     }
     setSpots(data.items);
-  }, [statusFilter]);
+  }, [statusFilter, listFilter, debouncedQuery]);
+
+  const loadLists = useCallback(async () => {
+    const { data } = await api.GET('/api/v1/lists');
+    if (data) {
+      setLists(data.items);
+    }
+  }, []);
+
+  const loadSelectedSpot = useCallback(async (id: string) => {
+    const { data } = await api.GET('/api/v1/spots/{id}', {
+      params: { path: { id } },
+    });
+    if (data) {
+      setSelectedSpot(data);
+    }
+  }, []);
 
   useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated)) return;
     void loadSpots();
-  }, [loadSpots]);
+  }, [authChecked, authRequired, authenticated, loadSpots]);
+
+  useEffect(() => {
+    if (!authChecked || (authRequired && !authenticated)) return;
+    void loadLists();
+  }, [authChecked, authRequired, authenticated, loadLists]);
 
   useEffect(() => {
     if (!selectedId) {
       setSelectedSpot(null);
       return;
     }
-    let cancelled = false;
-    void (async () => {
-      const { data } = await api.GET('/api/v1/spots/{id}', {
-        params: { path: { id: selectedId } },
-      });
-      if (!cancelled && data) {
-        setSelectedSpot(data);
+    void loadSelectedSpot(selectedId);
+  }, [selectedId, loadSelectedSpot]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (draft) {
+          setDraft(null);
+        } else if (selectedId) {
+          setSelectedId(null);
+        }
       }
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, [selectedId]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [draft, selectedId]);
 
   const handleCreateSpot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draftPoint || !draftTitle.trim()) return;
+    if (!draft || !draftTitle.trim()) return;
     const { data, error: err } = await api.POST('/api/v1/spots', {
       body: {
         title: draftTitle.trim(),
-        lat: draftPoint.lat,
-        lng: draftPoint.lng,
+        lat: draft.lat,
+        lng: draft.lng,
         status: 'want_to_go',
         summary: draftSummary.trim() || null,
       },
@@ -76,95 +150,167 @@ export function App() {
       setError('Could not save spot. Check title and coordinates.');
       return;
     }
-    setDraftPoint(null);
+
+    const linkToAttach = draftLinkUrl.trim();
+    if (linkToAttach) {
+      const { error: linkErr } = await api.POST('/api/v1/spots/{id}/links', {
+        params: { path: { id: data.id } },
+        body: { url: linkToAttach, labels: [] },
+      });
+      if (linkErr) {
+        setError('Spot saved, but the initial link could not be attached.');
+      }
+    }
+
+    if (listFilter) {
+      await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
+        params: { path: { list_id: listFilter, spot_id: data.id } },
+      });
+    }
+
+    setDraft(null);
     setDraftTitle('');
     setDraftSummary('');
+    setDraftLinkUrl('');
     setSelectedId(data.id);
-    setSelectedSpot(data);
-    await loadSpots();
+    await Promise.all([loadSpots(), loadLists(), loadSelectedSpot(data.id)]);
   };
 
-  const handleDeleteSpot = async (id: string) => {
-    const { error: err } = await api.DELETE('/api/v1/spots/{id}', {
-      params: { path: { id } },
-    });
-    if (err) {
-      setError('Could not delete spot.');
-      return;
-    }
+  const handleLogout = async () => {
+    await api.POST('/api/v1/auth/logout');
+    setAuthenticated(false);
+    setSpots([]);
+    setLists([]);
     setSelectedId(null);
     setSelectedSpot(null);
-    await loadSpots();
   };
 
-  const handleToggleStatus = async (spot: SpotDetail, next: SpotStatus) => {
-    const { data, error: err } = await api.PATCH('/api/v1/spots/{id}', {
-      params: { path: { id: spot.id } },
-      body: { status: next },
-    });
-    if (err || !data) {
-      setError('Could not update spot status.');
-      return;
-    }
-    setSelectedSpot(data);
-    await loadSpots();
-  };
+  if (!authChecked) {
+    return (
+      <main className="flex h-full w-full items-center justify-center bg-[#F7F7F5] text-xs text-[#52525B]">
+        Loading Trailmark…
+      </main>
+    );
+  }
+
+  if (authRequired && !authenticated) {
+    return <AuthGate onAuthenticated={() => void checkAuth()} />;
+  }
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F7F7F5]">
       <MapCanvas
         spots={spots}
         selectedSpotId={selectedId}
-        draftPoint={draftPoint}
+        draftPoint={draft ? { lat: draft.lat, lng: draft.lng } : null}
         basemap={basemap}
         flyTo={flyTo}
         onSelectSpot={(id) => {
-          setDraftPoint(null);
+          setDraft(null);
           setSelectedId(id);
         }}
         onPickPoint={(coords) => {
           setSelectedId(null);
-          setDraftPoint(coords);
+          setDraft(coords);
+          setDraftTitle('');
+          setDraftSummary('');
+          setDraftLinkUrl('');
         }}
       />
 
-      {/* Basemap switcher */}
-      <div
-        className="absolute right-4 top-4 z-10 flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
-        style={{ boxShadow: 'var(--shadow-border)' }}
-        role="group"
-        aria-label="Map layer"
-      >
-        <Layers className="ml-2 mr-1 h-4 w-4 text-[#52525B]" aria-hidden="true" />
-        {BASEMAP_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => setBasemap(preset.id)}
-            className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              basemap === preset.id
-                ? 'bg-[#1F5E3B] text-white'
-                : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
-            }`}
-          >
-            {preset.label}
-          </button>
-        ))}
+      {/* Top center search + Google Maps paste bar */}
+      <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex items-start justify-between gap-3 md:left-[22rem]">
+        <div className="pointer-events-auto flex-1">
+          <SearchBar
+            onPickLocation={(picked) => {
+              setSelectedId(null);
+              setDraft({ lat: picked.lat, lng: picked.lng, attachedUrl: picked.attachedUrl });
+              setDraftTitle(picked.suggestedTitle ?? '');
+              setDraftSummary('');
+              setDraftLinkUrl(picked.attachedUrl ?? '');
+              setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
+            }}
+            onError={setError}
+          />
+        </div>
+
+        {/* Basemap switcher */}
+        <div
+          className="pointer-events-auto hidden items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur sm:flex"
+          style={{ boxShadow: 'var(--shadow-border)' }}
+          role="group"
+          aria-label="Map layer"
+        >
+          <Layers className="ml-2 mr-1 h-4 w-4 text-[#52525B]" aria-hidden="true" />
+          {BASEMAP_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => setBasemap(preset.id)}
+              aria-pressed={basemap === preset.id}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                basemap === preset.id
+                  ? 'bg-[#1F5E3B] text-white'
+                  : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Left panel */}
       <aside
-        className="absolute bottom-4 left-4 top-4 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-white/95 backdrop-blur"
+        className="absolute bottom-4 left-4 top-16 z-10 flex w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-white/95 backdrop-blur md:top-4"
         style={{ boxShadow: 'var(--shadow-panel)' }}
         aria-label="Saved hiking spots"
       >
         <header className="border-b border-[#E5E5E0] px-4 py-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Trailmark</h1>
-            <span className="text-xs tabular-nums text-[#52525B]">{spots.length} spots</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs tabular-nums text-[#52525B]">{spots.length} spots</span>
+              {authRequired && (
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  aria-label="Lock map"
+                  className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="mt-2.5 flex gap-1" role="tablist" aria-label="Filter by status">
+          {/* FTS5 filter over saved spots & private visit notes */}
+          <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 py-1.5">
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#71717A]" aria-hidden="true" />
+            <label htmlFor="spot-filter-q" className="sr-only">
+              Filter saved spots and notes
+            </label>
+            <input
+              id="spot-filter-q"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter spots & visit notes…"
+              className="min-w-0 flex-1 bg-transparent text-xs text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear filter"
+                className="text-[#52525B]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2 flex gap-1" role="tablist" aria-label="Filter by status">
             {(
               [
                 ['all', 'All'],
@@ -189,26 +335,36 @@ export function App() {
               </button>
             ))}
           </div>
+
+          <ListManager
+            lists={lists}
+            selectedListId={listFilter}
+            onSelectList={setListFilter}
+            onChanged={async () => {
+              await Promise.all([loadLists(), loadSpots()]);
+            }}
+            onError={setError}
+          />
         </header>
 
         {error && (
           <div
             role="alert"
-            className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-[#B91C1C]"
+            className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-[#B91C1C]"
           >
             <span>{error}</span>
             <button
               type="button"
               onClick={() => setError(null)}
               aria-label="Dismiss error"
-              className="p-1"
+              className="shrink-0 p-1"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        {draftPoint && (
+        {draft && (
           <form
             onSubmit={handleCreateSpot}
             className="border-b border-[#E5E5E0] bg-[#F7F7F5] p-4"
@@ -220,7 +376,7 @@ export function App() {
               </span>
               <button
                 type="button"
-                onClick={() => setDraftPoint(null)}
+                onClick={() => setDraft(null)}
                 aria-label="Cancel new spot"
                 className="rounded p-1 text-[#52525B] hover:bg-white"
               >
@@ -228,7 +384,7 @@ export function App() {
               </button>
             </div>
             <p className="mb-2 font-mono text-[11px] tabular-nums text-[#52525B]">
-              {draftPoint.lat.toFixed(5)}, {draftPoint.lng.toFixed(5)}
+              {draft.lat.toFixed(5)}, {draft.lng.toFixed(5)}
             </p>
             <label className="sr-only" htmlFor="draft-title">
               Spot title
@@ -241,6 +397,17 @@ export function App() {
               onChange={(e) => setDraftTitle(e.target.value)}
               placeholder="Peak, trail, or place name…"
               className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+            />
+            <label className="sr-only" htmlFor="draft-link">
+              Optional link
+            </label>
+            <input
+              id="draft-link"
+              type="url"
+              value={draftLinkUrl}
+              onChange={(e) => setDraftLinkUrl(e.target.value)}
+              placeholder="Link (Wikiloc, TikTok, Google Maps… optional)"
+              className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
             />
             <label className="sr-only" htmlFor="draft-summary">
               Note
@@ -263,54 +430,21 @@ export function App() {
         )}
 
         {selectedSpot ? (
-          <div className="flex-1 overflow-y-auto p-4">
-            <div className="flex items-start justify-between gap-2">
-              <h2 className="text-base font-semibold text-[#18181B] [text-wrap:balance]">
-                {selectedSpot.title}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                aria-label="Close spot details"
-                className="rounded-lg p-1.5 text-[#52525B] hover:bg-[#F7F7F5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-1 font-mono text-xs tabular-nums text-[#52525B]">
-              {selectedSpot.lat.toFixed(5)}, {selectedSpot.lng.toFixed(5)}
-            </p>
-            <div className="mt-3 flex gap-1.5">
-              {(['want_to_go', 'done', 'archived'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => void handleToggleStatus(selectedSpot, st)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                    selectedSpot.status === st
-                      ? st === 'done'
-                        ? 'bg-[#334155] text-white'
-                        : 'bg-[#1F5E3B] text-white'
-                      : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  {st === 'want_to_go' ? 'Want to go' : st === 'done' ? 'Done' : 'Archived'}
-                </button>
-              ))}
-            </div>
-            {selectedSpot.summary && (
-              <p className="mt-3 text-sm leading-relaxed text-[#52525B]">{selectedSpot.summary}</p>
-            )}
-            <div className="mt-6 border-t border-[#E5E5E0] pt-3">
-              <button
-                type="button"
-                onClick={() => void handleDeleteSpot(selectedSpot.id)}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#B91C1C] hover:bg-red-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Delete spot
-              </button>
-            </div>
-          </div>
+          <SpotDetailDrawer
+            key={selectedSpot.id}
+            spot={selectedSpot}
+            allLists={lists}
+            onClose={() => setSelectedId(null)}
+            onChanged={async () => {
+              await Promise.all([loadSpots(), loadLists(), loadSelectedSpot(selectedSpot.id)]);
+            }}
+            onDeleted={async () => {
+              setSelectedId(null);
+              setSelectedSpot(null);
+              await Promise.all([loadSpots(), loadLists()]);
+            }}
+            onError={setError}
+          />
         ) : (
           <div className="flex-1 overflow-y-auto p-2">
             {loading ? (
@@ -318,9 +452,15 @@ export function App() {
             ) : spots.length === 0 ? (
               <div className="p-4 text-center">
                 <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
-                <p className="text-sm font-medium text-[#18181B]">No spots yet</p>
+                <p className="text-sm font-medium text-[#18181B]">
+                  {debouncedQuery || listFilter || statusFilter !== 'all'
+                    ? 'No matching spots'
+                    : 'No spots yet'}
+                </p>
                 <p className="mt-1 text-xs text-[#52525B]">
-                  Click anywhere on the map to save your first hike or place.
+                  {debouncedQuery || listFilter || statusFilter !== 'all'
+                    ? 'Try clearing your search or status filter.'
+                    : 'Click anywhere on the map, search a place, or paste a Google Maps URL.'}
                 </p>
               </div>
             ) : (
@@ -330,7 +470,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setDraftPoint(null);
+                        setDraft(null);
                         setSelectedId(s.id);
                         setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
                       }}
@@ -353,8 +493,16 @@ export function App() {
                         )}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-[#18181B]">
-                          {s.title}
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-[#18181B]">
+                            {s.title}
+                          </span>
+                          {s.last_rating !== null && s.last_rating !== undefined && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-amber-700">
+                              <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                              {s.last_rating}
+                            </span>
+                          )}
                         </span>
                         {s.summary && (
                           <span className="block truncate text-xs text-[#52525B]">{s.summary}</span>

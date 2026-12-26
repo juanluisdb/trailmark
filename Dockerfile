@@ -1,0 +1,28 @@
+# Stage 1: Build static web UI
+FROM node:24-alpine AS web-builder
+WORKDIR /app/web
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+# Stage 2: Build Rust release binary
+FROM rust:1.93-bookworm AS rust-builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ ./crates/
+RUN cargo build --release --bin hiking
+
+# Stage 3: Minimal runtime (~35-45 MB, includes glibc + ca-certificates)
+FROM gcr.io/distroless/cc-debian12:nonroot
+WORKDIR /app
+COPY --from=rust-builder /app/target/release/hiking /usr/local/bin/hiking
+COPY --from=web-builder /app/web/dist /app/web/dist
+
+ENV BIND=0.0.0.0:8080
+ENV DB_PATH=/data/hiking.db
+ENV WEB_DIR=/app/web/dist
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/hiking"]

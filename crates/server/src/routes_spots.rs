@@ -8,8 +8,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use domain::spot::normalize_summary;
 use domain::{
-    BBox, Coordinates, CreateSpotInput, ListSpotsFilter, Paginated, PatchField, SpotDetail, SpotId,
-    SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput,
+    BBox, Coordinates, CreateSpotInput, ListId, ListSpotsFilter, Paginated, PatchField, SpotDetail,
+    SpotId, SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput,
 };
 
 use crate::AppState;
@@ -20,6 +20,9 @@ pub struct ListSpotsQuery {
     /// Bounding box `minLng,minLat,maxLng,maxLat`
     pub bbox: Option<String>,
     pub status: Option<SpotStatus>,
+    pub list_id: Option<String>,
+    /// Full-text search across spot title, summary, and private visit notes
+    pub q: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
 }
@@ -59,6 +62,7 @@ pub async fn list_spots(
     Query(q): Query<ListSpotsQuery>,
 ) -> Result<Json<Paginated<SpotSummary>>, ApiError> {
     let bbox = q.bbox.as_deref().map(BBox::parse).transpose()?;
+    let list_id = q.list_id.as_deref().map(ListId::from_str).transpose()?;
     let cursor = q.cursor.as_deref().map(SpotId::from_str).transpose()?;
     let limit = ListSpotsFilter::normalized_limit(q.limit);
 
@@ -67,8 +71,8 @@ pub async fn list_spots(
         .list_spots(ListSpotsFilter {
             bbox,
             status: q.status,
-            list_id: None,
-            query: None,
+            list_id,
+            query: q.q,
             limit,
             cursor,
         })

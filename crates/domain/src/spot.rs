@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::{BBox, DomainError, ListId, PatchField, SpotId};
+use crate::{BBox, DomainError, ListId, PatchField, SpotId, SpotLink, Visit};
 
 pub const MAX_TITLE_LEN: usize = 200;
 pub const MAX_SUMMARY_LEN: usize = 4_000;
@@ -134,6 +134,8 @@ pub struct SpotDetail {
     #[serde(flatten)]
     pub spot: Spot,
     pub list_ids: Vec<ListId>,
+    pub links: Vec<SpotLink>,
+    pub visits: Vec<Visit>,
 }
 
 #[derive(Debug, Clone)]
