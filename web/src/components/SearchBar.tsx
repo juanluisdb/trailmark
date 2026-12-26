@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link2, Loader2, MapPin, Search, X } from 'lucide-react';
 
 import { api, type GeocodeResult } from '../api/client';
@@ -9,6 +9,7 @@ interface SearchBarProps {
     lat: number;
     lng: number;
     suggestedTitle?: string;
+    locationLabel?: string;
     attachedUrl?: string;
   }) => void;
   onError: (msg: string) => void;
@@ -17,11 +18,13 @@ interface SearchBarProps {
 export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
   const [input, setInput] = useState('');
   const [results, setResults] = useState<GeocodeResult[]>([]);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const listboxId = useId();
 
   const isUrl = looksLikeGoogleMapsUrl(input);
 
@@ -29,6 +32,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     const trimmed = input.trim();
     if (trimmed.length < 2 || looksLikeGoogleMapsUrl(trimmed)) {
       setResults([]);
+      setActiveIndex(-1);
       setOpen(false);
       setLoading(false);
       return;
@@ -47,11 +51,13 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           setLoading(false);
           if (error || !data) {
             setResults([]);
+            setActiveIndex(-1);
             setOpen(false);
             onErrorRef.current('Place search is temporarily unavailable. Click the map to drop a pin.');
             return;
           }
           setResults(data.items);
+          setActiveIndex(data.items.length > 0 ? 0 : -1);
           setOpen(data.items.length > 0);
         } catch (err) {
           if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -79,6 +85,19 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     return () => document.removeEventListener('mousedown', onOutsideClick);
   }, []);
 
+  const selectResult = (r: GeocodeResult) => {
+    setInput('');
+    setResults([]);
+    setActiveIndex(-1);
+    setOpen(false);
+    onPickLocation({
+      lat: r.lat,
+      lng: r.lng,
+      suggestedTitle: r.title,
+      locationLabel: r.subtitle ?? undefined,
+    });
+  };
+
   const handleResolveUrl = async () => {
     const url = normalizeGoogleMapsUrl(input);
     if (!url || loading) return;
@@ -97,6 +116,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         lat: data.lat,
         lng: data.lng,
         suggestedTitle: data.suggested_title ?? undefined,
+        locationLabel: data.location_label ?? undefined,
         attachedUrl: data.resolved_url,
       });
     } catch {
@@ -111,18 +131,41 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     if (isUrl) {
       void handleResolveUrl();
     } else if (results.length > 0) {
-      const first = results[0];
-      setInput('');
-      setOpen(false);
-      onPickLocation({ lat: first.lat, lng: first.lng, suggestedTitle: first.title });
+      const picked = results[activeIndex >= 0 ? activeIndex : 0];
+      if (picked) selectResult(picked);
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' && results.length > 0) {
+      e.preventDefault();
+      setOpen(true);
+      setActiveIndex((prev) => (prev + 1) % results.length);
+    } else if (e.key === 'ArrowUp' && results.length > 0) {
+      e.preventDefault();
+      setOpen(true);
+      setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (open) {
+        setOpen(false);
+      } else if (input) {
+        setInput('');
+        setResults([]);
+        setActiveIndex(-1);
+      }
+    }
+  };
+
+  const activeOptionId =
+    open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
+
   return (
-    <div ref={containerRef} className="relative w-full max-w-md">
+    <div ref={containerRef} className="relative min-w-0 flex-1 max-w-md">
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2 rounded-xl bg-white/95 px-3 py-2 backdrop-blur"
+        className="flex h-10 items-center gap-2 rounded-xl bg-white/95 px-3 backdrop-blur"
         style={{ boxShadow: 'var(--shadow-panel)' }}
       >
         {loading ? (
@@ -139,12 +182,19 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         <input
           id="place-search"
           type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          aria-autocomplete="list"
+          enterKeyHint="search"
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
           onFocus={() => {
             if (results.length > 0) setOpen(true);
           }}
-          placeholder="Search place or paste Google Maps URL…"
+          placeholder="Search place or Maps URL…"
           className="min-w-0 flex-1 bg-transparent text-sm text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
         />
 
@@ -152,7 +202,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           <button
             type="submit"
             disabled={loading}
-            className="shrink-0 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
+            className="shrink-0 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
           >
             Locate
           </button>
@@ -164,10 +214,11 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
             onClick={() => {
               setInput('');
               setResults([]);
+              setActiveIndex(-1);
               setOpen(false);
             }}
             aria-label="Clear place search"
-            className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#52525B] transition-[transform,background-color] duration-150 hover:bg-[#F7F7F5] active:scale-[0.95]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -176,34 +227,42 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
 
       {open && results.length > 0 && (
         <ul
+          id={listboxId}
           role="listbox"
           aria-label="Place search results"
-          className="mt-1.5 max-h-64 overflow-y-auto rounded-xl bg-white p-1"
+          className="popover-animated absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-xl bg-white p-1"
           style={{ boxShadow: 'var(--shadow-panel)' }}
         >
-          {results.map((r, idx) => (
-            <li key={`${r.lat}-${r.lng}-${idx}`} role="option" aria-selected={false}>
-              <button
-                type="button"
-                onClick={() => {
-                  setInput('');
-                  setOpen(false);
-                  onPickLocation({ lat: r.lat, lng: r.lng, suggestedTitle: r.title });
-                }}
-                className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[#F7F7F5]"
+          {results.map((r, idx) => {
+            const isActive = idx === activeIndex;
+            return (
+              <li
+                key={`${r.lat}-${r.lng}-${idx}`}
+                id={`${listboxId}-opt-${idx}`}
+                role="option"
+                aria-selected={isActive}
               >
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#1F5E3B]" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-[#18181B]">
-                    {r.title}
+                <button
+                  type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => selectResult(r)}
+                  className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                    isActive ? 'bg-[#F2F6F3]' : 'hover:bg-[#F7F7F5]'
+                  }`}
+                >
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#1F5E3B]" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-[#18181B]">
+                      {r.title}
+                    </span>
+                    {r.subtitle && (
+                      <span className="block truncate text-xs text-[#52525B]">{r.subtitle}</span>
+                    )}
                   </span>
-                  {r.subtitle && (
-                    <span className="block truncate text-xs text-[#52525B]">{r.subtitle}</span>
-                  )}
-                </span>
-              </button>
-            </li>
-          ))}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

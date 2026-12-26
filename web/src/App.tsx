@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
 import {
   Check,
   Layers,
   LogOut,
   MapPin,
+  Mountain,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
+  Sparkles,
   Star,
   X,
 } from 'lucide-react';
+import { Toaster, toast } from 'sonner';
 
 import {
   api,
@@ -23,12 +27,32 @@ import { AuthGate } from './components/AuthGate';
 import { ListManager } from './components/ListManager';
 import { SearchBar } from './components/SearchBar';
 import { SpotDetailDrawer } from './components/SpotDetailDrawer';
-import { BASEMAP_PRESETS, type BasemapId } from './map/basemaps';
-import { MapCanvas } from './map/MapCanvas';
+import { defaultLabelsForUrl } from './lib/links';
+import { MAP_VIEWS, type MapViewId } from './map/basemaps';
+import { MapCanvas, type MapPickEvent } from './map/MapCanvas';
 
-interface DraftPoint {
+interface DraftState {
   lat: number;
   lng: number;
+  rawCoords: { lat: number; lng: number };
+  snappedCoords: { lat: number; lng: number } | null;
+  snappedTitle: string | null;
+  snappedElevation?: number;
+  usingSnapped: boolean;
+  reverseSuggestion: string | null;
+}
+
+function cleanLocationLabel(title: string, location: string): string {
+  const target = title.trim().toLowerCase();
+  const parts = location
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let i = 0;
+  while (i < parts.length && target && parts[i].toLowerCase() === target) {
+    i += 1;
+  }
+  return parts.slice(i).join(', ');
 }
 
 export function App() {
@@ -43,25 +67,33 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
-  const [basemap, setBasemap] = useState<BasemapId>('openfreemap');
+  const [mapView, setMapView] = useState<MapViewId>('map');
+  const [terrain3d, setTerrain3d] = useState(false);
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSpot, setSelectedSpot] = useState<SpotDetail | null>(null);
+  const [movingPin, setMovingPin] = useState<{ lat: number; lng: number } | null>(null);
 
-  const [draft, setDraft] = useState<DraftPoint | null>(null);
+  const [draft, setDraft] = useState<DraftState | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [draftLocationLabel, setDraftLocationLabel] = useState('');
   const [draftSummary, setDraftSummary] = useState('');
   const [draftLinkUrl, setDraftLinkUrl] = useState('');
+  const [draftAttachListId, setDraftAttachListId] = useState<string | null>(null);
   const [creatingSpot, setCreatingSpot] = useState(false);
 
   const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; seq: number } | null>(
     null,
   );
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const spotsAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const reverseAbortRef = useRef<AbortController | null>(null);
+
+  const notifyError = useCallback((msg: string) => {
+    toast.error(msg);
+  }, []);
 
   const checkAuth = useCallback(async () => {
     const { data } = await api.GET('/api/v1/auth/status');
@@ -107,7 +139,7 @@ export function App() {
         if (controller.signal.aborted) return;
         if (err || !data) {
           setLoading(false);
-          setError('Could not load spots from the server.');
+          notifyError('Could not load spots from the server.');
           return;
         }
         collected.push(...data.items);
@@ -122,10 +154,10 @@ export function App() {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (!controller.signal.aborted) {
         setLoading(false);
-        setError('Could not load spots from the server.');
+        notifyError('Could not load spots from the server.');
       }
     }
-  }, [statusFilter, listFilter, debouncedQuery]);
+  }, [statusFilter, listFilter, debouncedQuery, notifyError]);
 
   const loadLists = useCallback(async () => {
     const { data } = await api.GET('/api/v1/lists');
@@ -166,8 +198,10 @@ export function App() {
     if (!selectedId) {
       detailAbortRef.current?.abort();
       setSelectedSpot(null);
+      setMovingPin(null);
       return;
     }
+    setMovingPin(null);
     void loadSelectedSpot(selectedId);
     return () => detailAbortRef.current?.abort();
   }, [selectedId, loadSelectedSpot]);
@@ -175,9 +209,11 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      // Do not dismiss the drawer or draft while a Radix dialog/popover is handling Escape.
       if (document.querySelector('[role="dialog"][data-state="open"]')) return;
-      if (draft) {
+      if (movingPin) {
+        setMovingPin(null);
+      } else if (draft) {
+        reverseAbortRef.current?.abort();
         setDraft(null);
       } else if (selectedId) {
         setSelectedId(null);
@@ -185,7 +221,61 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, selectedId]);
+  }, [draft, selectedId, movingPin]);
+
+  const fetchReverseForDraft = useCallback(
+    async (lat: number, lng: number, snappedTitle: string | null) => {
+      reverseAbortRef.current?.abort();
+      const controller = new AbortController();
+      reverseAbortRef.current = controller;
+      try {
+        const { data } = await api.GET('/api/v1/reverse-geocode', {
+          params: { query: { lat, lng } },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || !data) return;
+        if (data.location_label) {
+          const cleaned = cleanLocationLabel(snappedTitle ?? data.title ?? '', data.location_label);
+          if (cleaned) {
+            setDraftLocationLabel((prev) => prev || cleaned);
+          }
+        }
+        if (!snappedTitle && data.title) {
+          setDraft((prev) => (prev ? { ...prev, reverseSuggestion: data.title ?? null } : prev));
+        }
+      } catch {
+        // Reverse geocode is best-effort enrichment; silent fallback to coordinates.
+      }
+    },
+    [],
+  );
+
+  const handleMapPick = useCallback(
+    (event: MapPickEvent) => {
+      setSelectedId(null);
+      setMovingPin(null);
+      const snapped = event.snappedPlace;
+      const activeCoords = snapped ? snapped.coords : event.rawCoords;
+      setDraft({
+        lat: activeCoords.lat,
+        lng: activeCoords.lng,
+        rawCoords: event.rawCoords,
+        snappedCoords: snapped ? snapped.coords : null,
+        snappedTitle: snapped?.title ?? null,
+        snappedElevation: snapped?.elevationMeters,
+        usingSnapped: Boolean(snapped),
+        reverseSuggestion: null,
+      });
+      setDraftTitle(snapped?.title ?? '');
+      setDraftLocationLabel('');
+      setDraftSummary('');
+      setDraftLinkUrl('');
+      setDraftAttachListId(listFilter);
+      setSidebarOpenMobile(true);
+      void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
+    },
+    [listFilter, fetchReverseForDraft],
+  );
 
   const handleCreateSpot = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,6 +285,7 @@ export function App() {
       const { data, error: err } = await api.POST('/api/v1/spots', {
         body: {
           title: draftTitle.trim(),
+          location_label: draftLocationLabel.trim() || null,
           lat: draft.lat,
           lng: draft.lng,
           status: 'want_to_go',
@@ -202,7 +293,7 @@ export function App() {
         },
       });
       if (err || !data) {
-        setError('Could not save spot. Check title and coordinates.');
+        notifyError('Could not save spot. Check title and coordinates.');
         return;
       }
 
@@ -210,53 +301,78 @@ export function App() {
       if (linkToAttach) {
         const { error: linkErr } = await api.POST('/api/v1/spots/{id}/links', {
           params: { path: { id: data.id } },
-          body: { url: linkToAttach, labels: [] },
+          body: {
+            url: linkToAttach,
+            labels: defaultLabelsForUrl(linkToAttach),
+          },
         });
         if (linkErr) {
-          setError('Spot saved, but the initial link could not be attached.');
+          notifyError('Spot saved, but the initial link could not be attached.');
         }
       }
 
-      if (listFilter) {
+      if (draftAttachListId) {
         const { error: listErr } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
-          params: { path: { list_id: listFilter, spot_id: data.id } },
+          params: { path: { list_id: draftAttachListId, spot_id: data.id } },
         });
         if (listErr) {
-          setError('Spot saved, but could not be added to the active list.');
+          notifyError('Spot saved, but could not be added to the selected list.');
         }
       }
 
+      reverseAbortRef.current?.abort();
       setDraft(null);
       setDraftTitle('');
+      setDraftLocationLabel('');
       setDraftSummary('');
       setDraftLinkUrl('');
+      setDraftAttachListId(null);
       setSelectedId(data.id);
       await Promise.all([loadSpots(), loadLists()]);
+      toast.success(`Saved "${data.title}"`);
     } catch {
-      setError('Network error while saving spot. Check that the server is reachable.');
+      notifyError('Network error while saving spot. Check that the server is reachable.');
     } finally {
       setCreatingSpot(false);
     }
   };
 
+  const handleSaveMovePin = async () => {
+    if (!selectedSpot || !movingPin) return;
+    const { error: err } = await api.PATCH('/api/v1/spots/{id}', {
+      params: { path: { id: selectedSpot.id } },
+      body: { lat: movingPin.lat, lng: movingPin.lng },
+    });
+    if (err) {
+      notifyError('Could not update pin position.');
+      return;
+    }
+    setMovingPin(null);
+    await Promise.all([loadSpots(), loadSelectedSpot(selectedSpot.id)]);
+    toast.success('Pin position updated');
+  };
+
   const handleLogout = async () => {
     spotsAbortRef.current?.abort();
     detailAbortRef.current?.abort();
+    reverseAbortRef.current?.abort();
     await api.POST('/api/v1/auth/logout');
     setAuthenticated(false);
     setSpots([]);
     setLists([]);
     setSelectedId(null);
     setSelectedSpot(null);
+    setMovingPin(null);
     setDraft(null);
     setDraftTitle('');
+    setDraftLocationLabel('');
     setDraftSummary('');
     setDraftLinkUrl('');
+    setDraftAttachListId(null);
     setSearchQuery('');
     setDebouncedQuery('');
     setStatusFilter('all');
     setListFilter(null);
-    setError(null);
   };
 
   if (!authChecked) {
@@ -271,37 +387,42 @@ export function App() {
     return <AuthGate onAuthenticated={() => void checkAuth()} />;
   }
 
+  const draftTargetList = lists.find((l) => l.id === draftAttachListId) ?? null;
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F7F7F5]">
+      <Toaster position="bottom-center" richColors closeButton />
+
       <MapCanvas
         spots={spots}
         selectedSpotId={selectedId}
-        draftPoint={draft}
-        basemap={basemap}
+        draftPoint={draft ? { lat: draft.lat, lng: draft.lng } : null}
+        movingPin={movingPin}
+        mapView={mapView}
+        terrain3d={terrain3d}
         flyTo={flyTo}
         onSelectSpot={(id) => {
+          reverseAbortRef.current?.abort();
           setDraft(null);
           setSelectedId(id);
           setSidebarOpenMobile(true);
         }}
-        onPickPoint={(coords) => {
-          setSelectedId(null);
-          setDraft(coords);
-          setDraftTitle('');
-          setDraftSummary('');
-          setDraftLinkUrl('');
-          setSidebarOpenMobile(true);
-        }}
+        onPickPoint={handleMapPick}
+        onMovePinCoords={(coords) => setMovingPin(coords)}
       />
 
-      <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-2 md:left-[22rem]">
+      {/* Top Overlay Bar: Search + Unified Map Views */}
+      <div
+        className="pointer-events-none absolute left-3 right-3 z-10 flex items-center justify-between gap-2 md:left-[25rem] md:right-4"
+        style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
+      >
         <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={() => setSidebarOpenMobile((v) => !v)}
             aria-label={sidebarOpenMobile ? 'Hide spots panel' : 'Show spots panel'}
             aria-expanded={sidebarOpenMobile}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur md:hidden"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur transition-transform active:scale-[0.96] md:hidden"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
             {sidebarOpenMobile ? (
@@ -313,217 +434,167 @@ export function App() {
 
           <SearchBar
             onPickLocation={(picked) => {
+              reverseAbortRef.current?.abort();
               setSelectedId(null);
-              setDraft({ lat: picked.lat, lng: picked.lng });
+              setMovingPin(null);
+              setDraft({
+                lat: picked.lat,
+                lng: picked.lng,
+                rawCoords: { lat: picked.lat, lng: picked.lng },
+                snappedCoords: null,
+                snappedTitle: null,
+                usingSnapped: false,
+                reverseSuggestion: null,
+              });
               setDraftTitle(picked.suggestedTitle ?? '');
+              setDraftLocationLabel(picked.locationLabel ?? '');
               setDraftSummary('');
               setDraftLinkUrl(picked.attachedUrl ?? '');
+              setDraftAttachListId(listFilter);
               setSidebarOpenMobile(true);
               setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
             }}
-            onError={setError}
+            onError={notifyError}
           />
         </div>
 
-        <div
-          className="pointer-events-auto flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
-          style={{ boxShadow: 'var(--shadow-border)' }}
-          role="group"
-          aria-label="Map layer"
-        >
-          <Layers className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
-          {BASEMAP_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => setBasemap(preset.id)}
-              aria-pressed={basemap === preset.id}
-              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
-                basemap === preset.id
-                  ? 'bg-[#1F5E3B] text-white'
-                  : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
-              }`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <aside
-        className={`${
-          sidebarOpenMobile ? 'flex' : 'hidden md:flex'
-        } absolute bottom-4 left-4 top-28 z-10 w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-white/95 backdrop-blur md:top-4`}
-        style={{ boxShadow: 'var(--shadow-panel)' }}
-        aria-label="Saved hiking spots"
-      >
-        <header className="border-b border-[#E5E5E0] px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Trailmark</h1>
-            <div className="flex items-center gap-2">
-              <span className="text-xs tabular-nums text-[#52525B]">{spots.length} spots</span>
-              {authRequired && (
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  aria-label="Lock map"
-                  className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 py-1.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[#71717A]" aria-hidden="true" />
-            <label htmlFor="spot-filter-q" className="sr-only">
-              Filter saved spots and notes
-            </label>
-            <input
-              id="spot-filter-q"
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter spots & visit notes…"
-              className="min-w-0 flex-1 bg-transparent text-xs text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
-            />
-            {searchQuery && (
+        {/* Desktop Unified View Switcher + 3D Relief */}
+        <div className="pointer-events-auto hidden items-center gap-1.5 md:flex">
+          <div
+            className="flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
+            style={{ boxShadow: 'var(--shadow-panel)' }}
+            role="group"
+            aria-label="Map view"
+          >
+            <Layers className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
+            {MAP_VIEWS.map((view) => (
               <button
+                key={view.id}
                 type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear filter"
-                className="text-[#52525B]"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-
-          <div className="mt-2 flex gap-1" role="group" aria-label="Filter by status">
-            {(
-              [
-                ['all', 'All'],
-                ['want_to_go', 'Want'],
-                ['done', 'Done'],
-                ['archived', 'Archived'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={statusFilter === value}
-                onClick={() => setStatusFilter(value)}
-                className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
-                  statusFilter === value
+                onClick={() => setMapView(view.id)}
+                aria-pressed={mapView === view.id}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                  mapView === view.id
                     ? 'bg-[#1F5E3B] text-white'
-                    : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
+                    : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
                 }`}
               >
-                {label}
+                {view.label}
               </button>
             ))}
           </div>
 
-          <ListManager
-            lists={lists}
-            selectedListId={listFilter}
-            onSelectList={setListFilter}
-            onChanged={async () => {
-              await Promise.all([loadLists(), loadSpots()]);
-            }}
-            onError={setError}
-          />
-        </header>
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-[#B91C1C]"
+          <button
+            type="button"
+            onClick={() => setTerrain3d((v) => !v)}
+            aria-pressed={terrain3d}
+            title="Toggle 3D mountain terrain"
+            className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium backdrop-blur transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+              terrain3d
+                ? 'bg-[#18181B] text-white'
+                : 'bg-white/95 text-[#52525B] hover:text-[#18181B]'
+            }`}
+            style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              aria-label="Dismiss error"
-              className="shrink-0 p-1"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+            <Mountain className="h-3.5 w-3.5" aria-hidden="true" /> 3D
+          </button>
+        </div>
 
-        {draft && (
-          <form
-            onSubmit={handleCreateSpot}
-            className="border-b border-[#E5E5E0] bg-[#F7F7F5] p-4"
-            aria-label="Save new spot"
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
-                <Plus className="h-3.5 w-3.5 text-[#1F5E3B]" /> Save spot here
-              </span>
+        {/* Mobile Compact Layers Popover */}
+        <div className="pointer-events-auto md:hidden">
+          <Popover.Root>
+            <Popover.Trigger asChild>
               <button
                 type="button"
-                onClick={() => setDraft(null)}
-                aria-label="Cancel new spot"
-                className="rounded p-1 text-[#52525B] hover:bg-white"
+                aria-label="Map view options"
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur transition-transform active:scale-[0.96]"
+                style={{ boxShadow: 'var(--shadow-panel)' }}
               >
-                <X className="h-3.5 w-3.5" />
+                <Layers className="h-4 w-4" />
               </button>
-            </div>
-            <p className="mb-2 font-mono text-[11px] tabular-nums text-[#52525B]">
-              {draft.lat.toFixed(5)}, {draft.lng.toFixed(5)}
-            </p>
-            <label className="sr-only" htmlFor="draft-title">
-              Spot title
-            </label>
-            <input
-              id="draft-title"
-              autoFocus
-              required
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              placeholder="Peak, trail, or place name…"
-              className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-            />
-            <label className="sr-only" htmlFor="draft-link">
-              Optional link
-            </label>
-            <input
-              id="draft-link"
-              type="url"
-              value={draftLinkUrl}
-              onChange={(e) => setDraftLinkUrl(e.target.value)}
-              placeholder="Link (Wikiloc, TikTok, Google Maps… optional)"
-              className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-            />
-            <label className="sr-only" htmlFor="draft-summary">
-              Note
-            </label>
-            <textarea
-              id="draft-summary"
-              rows={2}
-              value={draftSummary}
-              onChange={(e) => setDraftSummary(e.target.value)}
-              placeholder="Why you saved it (optional)…"
-              className="mb-3 w-full resize-none rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={creatingSpot}
-              className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-transform active:scale-[0.98] disabled:opacity-60"
-            >
-              {creatingSpot ? 'Saving…' : 'Save spot'}
-            </button>
-          </form>
-        )}
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={8}
+                className="popover-animated z-30 w-52 rounded-xl bg-white p-2.5"
+                style={{ boxShadow: 'var(--shadow-panel)' }}
+              >
+                <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[#71717A]">
+                  Map view
+                </p>
+                <div className="grid grid-cols-3 gap-1" role="group" aria-label="Map view">
+                  {MAP_VIEWS.map((view) => (
+                    <button
+                      key={view.id}
+                      type="button"
+                      onClick={() => setMapView(view.id)}
+                      aria-pressed={mapView === view.id}
+                      className={`rounded-lg px-2 py-2 text-xs font-medium transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
+                        mapView === view.id
+                          ? 'bg-[#1F5E3B] text-white'
+                          : 'bg-[#F7F7F5] text-[#52525B]'
+                      }`}
+                    >
+                      {view.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 border-t border-[#E5E5E0] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTerrain3d((v) => !v)}
+                    aria-pressed={terrain3d}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                      terrain3d
+                        ? 'bg-[#18181B] text-white'
+                        : 'bg-[#F7F7F5] text-[#52525B]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Mountain className="h-3.5 w-3.5" /> 3D terrain
+                    </span>
+                    <span>{terrain3d ? 'On' : 'Off'}</span>
+                  </button>
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        </div>
+      </div>
+
+      {/* Spots Panel: Floating shrink-wrap card on desktop, full-width bottom sheet on mobile */}
+      <aside
+        className={`${
+          sidebarOpenMobile ? 'mobile-sheet-animated flex' : 'hidden md:flex'
+        } absolute inset-x-0 bottom-0 z-20 max-h-[78dvh] flex-col overflow-hidden rounded-t-2xl bg-white/96 backdrop-blur md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:max-h-[calc(100dvh-2rem)] md:w-[368px] md:rounded-2xl`}
+        style={{
+          boxShadow: 'var(--shadow-panel)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
+        aria-label="Saved hiking spots"
+      >
+        {/* Mobile sheet grab handle */}
+        <div className="flex shrink-0 items-center justify-center pt-2 md:hidden">
+          <button
+            type="button"
+            onClick={() => setSidebarOpenMobile(false)}
+            aria-label="Close spots sheet"
+            className="h-1.5 w-10 rounded-full bg-[#D4D4CE]"
+          />
+        </div>
 
         {selectedSpot ? (
           <SpotDetailDrawer
             key={selectedSpot.id}
             spot={selectedSpot}
             allLists={lists}
+            movingPin={movingPin}
+            onStartMovePin={() =>
+              setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })
+            }
+            onCancelMovePin={() => setMovingPin(null)}
+            onSaveMovePin={handleSaveMovePin}
             onClose={() => setSelectedId(null)}
             onChanged={async () => {
               await Promise.all([loadSpots(), loadLists(), loadSelectedSpot(selectedSpot.id)]);
@@ -533,77 +604,313 @@ export function App() {
               setSelectedSpot(null);
               await Promise.all([loadSpots(), loadLists()]);
             }}
-            onError={setError}
+            onError={notifyError}
           />
         ) : (
-          <div className="flex-1 overflow-y-auto p-2">
-            {loading ? (
-              <p className="p-3 text-xs text-[#52525B]">Loading spots…</p>
-            ) : spots.length === 0 ? (
-              <div className="p-4 text-center">
-                <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
-                <p className="text-sm font-medium text-[#18181B]">
-                  {debouncedQuery || listFilter || statusFilter !== 'all'
-                    ? 'No matching spots'
-                    : 'No spots yet'}
-                </p>
-                <p className="mt-1 text-xs text-[#52525B]">
-                  {debouncedQuery || listFilter || statusFilter !== 'all'
-                    ? 'Try clearing your search or status filter.'
-                    : 'Click anywhere on the map, search a place, or paste a Google Maps URL.'}
-                </p>
+          <>
+            <header className="shrink-0 border-b border-[#E5E5E0] px-4 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Trailmark</h1>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs tabular-nums text-[#52525B]">
+                    {spots.length} {spots.length === 1 ? 'spot' : 'spots'}
+                  </span>
+                  {authRequired && (
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      aria-label="Lock map"
+                      className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-            ) : (
-              <ul className="space-y-1">
-                {spots.map((s) => (
-                  <li key={s.id}>
+
+              <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 py-1.5">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[#71717A]" aria-hidden="true" />
+                <label htmlFor="spot-filter-q" className="sr-only">
+                  Filter saved spots, regions, and visit notes
+                </label>
+                <input
+                  id="spot-filter-q"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter spots, regions & notes…"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear filter"
+                    className="rounded p-0.5 text-[#52525B] hover:bg-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by status">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['want_to_go', 'Want'],
+                    ['done', 'Done'],
+                    ['archived', 'Archived'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={statusFilter === value}
+                    onClick={() => setStatusFilter(value)}
+                    className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                      statusFilter === value
+                        ? 'bg-[#1F5E3B] text-white'
+                        : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <ListManager
+                lists={lists}
+                selectedListId={listFilter}
+                onSelectList={setListFilter}
+                onChanged={async () => {
+                  await Promise.all([loadLists(), loadSpots()]);
+                }}
+                onError={notifyError}
+              />
+            </header>
+
+            {draft && (
+              <form
+                onSubmit={handleCreateSpot}
+                className="shrink-0 border-b border-[#E5E5E0] bg-[#F7F7F5] p-4"
+                aria-label="Save new spot"
+              >
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
+                    <Plus className="h-3.5 w-3.5 text-[#1F5E3B]" /> Save spot here
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reverseAbortRef.current?.abort();
+                      setDraft(null);
+                    }}
+                    aria-label="Cancel new spot"
+                    className="rounded p-1 text-[#52525B] hover:bg-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
+                    {draft.lat.toFixed(5)}, {draft.lng.toFixed(5)}
+                  </span>
+                  {draft.snappedTitle && draft.snappedCoords && (
                     <button
                       type="button"
                       onClick={() => {
-                        setDraft(null);
-                        setSelectedId(s.id);
-                        setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
+                        setDraft((prev) => {
+                          if (!prev || !prev.snappedCoords) return prev;
+                          const nextSnapped = !prev.usingSnapped;
+                          return {
+                            ...prev,
+                            usingSnapped: nextSnapped,
+                            lat: nextSnapped ? prev.snappedCoords.lat : prev.rawCoords.lat,
+                            lng: nextSnapped ? prev.snappedCoords.lng : prev.rawCoords.lng,
+                          };
+                        });
                       }}
-                      className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[#F7F7F5]"
+                      className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#1F5E3B] shadow-xs transition-transform active:scale-[0.97]"
                     >
-                      <span
-                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
-                          s.status === 'done'
-                            ? 'bg-[#334155]'
-                            : s.status === 'archived'
-                              ? 'bg-[#A1A1AA]'
-                              : 'bg-[#1F5E3B]'
-                        }`}
-                        aria-hidden="true"
+                      {draft.usingSnapped
+                        ? `Snapped · Use exact point`
+                        : `Exact point · Snap to ${draft.snappedTitle}`}
+                    </button>
+                  )}
+                  {draft.snappedElevation && draft.usingSnapped && (
+                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] tabular-nums text-[#52525B]">
+                      {draft.snappedElevation}m
+                    </span>
+                  )}
+                </div>
+
+                {draft.reverseSuggestion && !draftTitle.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftTitle(draft.reverseSuggestion ?? '')}
+                    className="mb-2 inline-flex items-center gap-1 rounded-full border border-[#1F5E3B]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F5E3B] transition-transform active:scale-[0.97]"
+                  >
+                    <Sparkles className="h-3 w-3" /> Use “{draft.reverseSuggestion}”
+                  </button>
+                )}
+
+                <label className="sr-only" htmlFor="draft-title">
+                  Spot title
+                </label>
+                <input
+                  id="draft-title"
+                  autoFocus
+                  required
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  placeholder="Peak, trail, or place name…"
+                  className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                />
+
+                {draftLocationLabel && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E0] bg-white/70 px-2.5 py-1 text-xs text-[#52525B]">
+                    <span className="flex min-w-0 items-center gap-1 truncate">
+                      <MapPin className="h-3 w-3 shrink-0 text-[#71717A]" />
+                      <span className="truncate">{draftLocationLabel}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDraftLocationLabel('')}
+                      aria-label="Clear region label"
+                      className="rounded p-0.5 text-[#71717A] hover:text-[#18181B]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                <label className="sr-only" htmlFor="draft-link">
+                  Optional link
+                </label>
+                <input
+                  id="draft-link"
+                  type="url"
+                  value={draftLinkUrl}
+                  onChange={(e) => setDraftLinkUrl(e.target.value)}
+                  placeholder="Link (optional)"
+                  className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                />
+                <label className="sr-only" htmlFor="draft-summary">
+                  Note
+                </label>
+                <textarea
+                  id="draft-summary"
+                  rows={2}
+                  value={draftSummary}
+                  onChange={(e) => setDraftSummary(e.target.value)}
+                  placeholder="Why you saved it (optional)…"
+                  className="mb-2.5 w-full resize-none rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                />
+
+                {draftTargetList && (
+                  <div className="mb-2.5 flex items-center justify-between rounded-lg bg-[#EBF3EE] px-2.5 py-1.5 text-xs text-[#1F5E3B]">
+                    <span className="truncate">
+                      Adding to list <strong>{draftTargetList.name}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDraftAttachListId(null)}
+                      aria-label={`Do not add to ${draftTargetList.name}`}
+                      className="ml-2 rounded p-0.5 hover:bg-white/70"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={creatingSpot}
+                  className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-60"
+                >
+                  {creatingSpot ? 'Saving…' : 'Save spot'}
+                </button>
+              </form>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+              {loading ? (
+                <p className="p-3 text-xs text-[#52525B]">Loading spots…</p>
+              ) : spots.length === 0 ? (
+                <div className="px-4 py-6 text-center">
+                  <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
+                  <p className="text-sm font-medium text-[#18181B]">
+                    {debouncedQuery || listFilter || statusFilter !== 'all'
+                      ? 'No matching spots'
+                      : 'No spots yet'}
+                  </p>
+                  <p className="mt-1 text-xs text-[#52525B]">
+                    {debouncedQuery || listFilter || statusFilter !== 'all'
+                      ? 'Try clearing your search or status filter.'
+                      : 'Click a place on the map, search, or paste a Google Maps URL.'}
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-1">
+                  {spots.map((s) => (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          reverseAbortRef.current?.abort();
+                          setDraft(null);
+                          setSelectedId(s.id);
+                          setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] active:scale-[0.99]"
                       >
-                        {s.status === 'done' ? (
-                          <Check className="h-3 w-3" />
-                        ) : (
-                          <MapPin className="h-3 w-3" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium text-[#18181B]">
-                            {s.title}
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
+                            s.status === 'done'
+                              ? 'bg-[#334155]'
+                              : s.status === 'archived'
+                                ? 'bg-[#A1A1AA]'
+                                : 'bg-[#1F5E3B]'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {s.status === 'done' ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <MapPin className="h-3 w-3" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-medium text-[#18181B]">
+                              {s.title}
+                            </span>
+                            {s.last_rating !== null && s.last_rating !== undefined && (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-amber-700">
+                                <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                                {s.last_rating}
+                              </span>
+                            )}
                           </span>
-                          {s.last_rating !== null && s.last_rating !== undefined && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-amber-700">
-                              <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
-                              {s.last_rating}
+                          {s.location_label && (
+                            <span className="block truncate text-[11px] text-[#71717A]">
+                              {s.location_label}
+                            </span>
+                          )}
+                          {s.summary && (
+                            <span className="block truncate text-xs text-[#52525B]">
+                              {s.summary}
                             </span>
                           )}
                         </span>
-                        {s.summary && (
-                          <span className="block truncate text-xs text-[#52525B]">{s.summary}</span>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
         )}
       </aside>
     </div>
