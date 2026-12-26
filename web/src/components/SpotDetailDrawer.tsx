@@ -123,6 +123,7 @@ export function SpotDetailDrawer({
   const [savingVisitEdit, setSavingVisitEdit] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletingSpot, setDeletingSpot] = useState(false);
 
   const handleSaveHeader = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,31 +174,39 @@ export function SpotDetailDrawer({
   };
 
   const handleStatusChange = async (next: SpotStatus) => {
-    const { error } = await api.PATCH('/api/v1/spots/{id}', {
-      params: { path: { id: spot.id } },
-      body: { status: next },
-    });
-    if (error) {
-      onError('Could not update spot status.');
-      return;
+    try {
+      const { error } = await api.PATCH('/api/v1/spots/{id}', {
+        params: { path: { id: spot.id } },
+        body: { status: next },
+      });
+      if (error) {
+        onError('Could not update spot status.');
+        return;
+      }
+      await onChanged();
+    } catch {
+      onError('Network error while updating spot status.');
     }
-    await onChanged();
   };
 
   const handleToggleList = async (listId: string) => {
     const attached = spot.list_ids.includes(listId);
-    const { error } = attached
-      ? await api.DELETE('/api/v1/lists/{list_id}/spots/{spot_id}', {
-          params: { path: { list_id: listId, spot_id: spot.id } },
-        })
-      : await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
-          params: { path: { list_id: listId, spot_id: spot.id } },
-        });
-    if (error) {
-      onError('Could not update list membership.');
-      return;
+    try {
+      const { error } = attached
+        ? await api.DELETE('/api/v1/lists/{list_id}/spots/{spot_id}', {
+            params: { path: { list_id: listId, spot_id: spot.id } },
+          })
+        : await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
+            params: { path: { list_id: listId, spot_id: spot.id } },
+          });
+      if (error) {
+        onError('Could not update list membership.');
+        return;
+      }
+      await onChanged();
+    } catch {
+      onError('Network error while updating list membership.');
     }
-    await onChanged();
   };
 
   const handleNewLinkUrlChange = (nextUrl: string) => {
@@ -271,32 +280,44 @@ export function SpotDetailDrawer({
   };
 
   const handleDeleteLink = async (link: SpotLink) => {
-    const { error } = await api.DELETE('/api/v1/links/{link_id}', {
-      params: { path: { link_id: link.id } },
-    });
-    if (error) {
-      onError('Could not remove link.');
-      return;
-    }
-    await onChanged();
-    toast('Link removed', {
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          void (async () => {
-            await api.POST('/api/v1/spots/{id}/links', {
-              params: { path: { id: spot.id } },
-              body: {
-                url: link.url,
-                title: link.title ?? null,
-                labels: link.labels,
-              },
-            });
-            await onChanged();
-          })();
+    try {
+      const { error } = await api.DELETE('/api/v1/links/{link_id}', {
+        params: { path: { link_id: link.id } },
+      });
+      if (error) {
+        onError('Could not remove link.');
+        return;
+      }
+      await onChanged();
+      toast('Link removed', {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void (async () => {
+              try {
+                const { error: undoErr } = await api.POST('/api/v1/spots/{id}/links', {
+                  params: { path: { id: spot.id } },
+                  body: {
+                    url: link.url,
+                    title: link.title ?? null,
+                    labels: link.labels,
+                  },
+                });
+                if (undoErr) {
+                  onError('Could not restore link.');
+                  return;
+                }
+                await onChanged();
+              } catch {
+                onError('Network error while restoring link.');
+              }
+            })();
+          },
         },
-      },
-    });
+      });
+    } catch {
+      onError('Network error while removing link.');
+    }
   };
 
   const handleAddVisit = async (e: React.FormEvent) => {
@@ -362,45 +383,65 @@ export function SpotDetailDrawer({
   };
 
   const handleDeleteVisit = async (visit: Visit) => {
-    const { error } = await api.DELETE('/api/v1/visits/{visit_id}', {
-      params: { path: { visit_id: visit.id } },
-    });
-    if (error) {
-      onError('Could not delete visit.');
-      return;
-    }
-    await onChanged();
-    toast('Visit deleted', {
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          void (async () => {
-            await api.POST('/api/v1/spots/{id}/visits', {
-              params: { path: { id: spot.id } },
-              body: {
-                visited_on: visit.visited_on,
-                rating: visit.rating ?? null,
-                notes: visit.notes,
-              },
-            });
-            await onChanged();
-          })();
+    try {
+      const { error } = await api.DELETE('/api/v1/visits/{visit_id}', {
+        params: { path: { visit_id: visit.id } },
+      });
+      if (error) {
+        onError('Could not delete visit.');
+        return;
+      }
+      await onChanged();
+      toast('Visit deleted', {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void (async () => {
+              try {
+                const { error: undoErr } = await api.POST('/api/v1/spots/{id}/visits', {
+                  params: { path: { id: spot.id } },
+                  body: {
+                    visited_on: visit.visited_on,
+                    rating: visit.rating ?? null,
+                    notes: visit.notes,
+                  },
+                });
+                if (undoErr) {
+                  onError('Could not restore visit.');
+                  return;
+                }
+                await onChanged();
+              } catch {
+                onError('Network error while restoring visit.');
+              }
+            })();
+          },
         },
-      },
-    });
+      });
+    } catch {
+      onError('Network error while deleting visit.');
+    }
   };
 
   const handleConfirmDeleteSpot = async () => {
-    const { error } = await api.DELETE('/api/v1/spots/{id}', {
-      params: { path: { id: spot.id } },
-    });
-    if (error) {
-      onError('Could not delete spot.');
-      return;
+    if (deletingSpot) return;
+    setDeletingSpot(true);
+    try {
+      const { error } = await api.DELETE('/api/v1/spots/{id}', {
+        params: { path: { id: spot.id } },
+      });
+      if (error) {
+        onError('Could not delete spot.');
+        return;
+      }
+      setDeleteDialogOpen(false);
+      await onDeleted();
+      toast(`Deleted "${spot.title}"`);
+    } catch {
+      onError('Network error while deleting spot.');
+    } finally {
+      setDeletingSpot(false);
     }
-    setDeleteDialogOpen(false);
-    await onDeleted();
-    toast(`Deleted "${spot.title}"`);
   };
 
   return (
@@ -784,6 +825,25 @@ export function SpotDetailDrawer({
                               </button>
                             );
                           })}
+                          {editLinkLabels
+                            .filter(
+                              (lbl) =>
+                                !LINK_PRESETS.some((p) => p.id === lbl.toLowerCase()),
+                            )
+                            .map((custom) => (
+                              <button
+                                key={custom}
+                                type="button"
+                                aria-pressed={true}
+                                title={`Remove tag "${custom}"`}
+                                onClick={() =>
+                                  setEditLinkLabels((prev) => toggleLabel(prev, custom))
+                                }
+                                className="rounded-full border border-[#1F5E3B] bg-[#1F5E3B] px-2.5 py-1 text-[11px] font-medium text-white"
+                              >
+                                {custom} ×
+                              </button>
+                            ))}
                         </div>
                         <div className="flex gap-2">
                           <button
@@ -978,8 +1038,14 @@ export function SpotDetailDrawer({
                         className="space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-xs font-medium text-[#52525B]">Date</label>
+                          <label
+                            htmlFor={`edit-visit-date-${visit.id}`}
+                            className="text-xs font-medium text-[#52525B]"
+                          >
+                            Date
+                          </label>
                           <input
+                            id={`edit-visit-date-${visit.id}`}
                             type="date"
                             required
                             value={editVisitDate}
@@ -1012,7 +1078,11 @@ export function SpotDetailDrawer({
                             ))}
                           </div>
                         </div>
+                        <label htmlFor={`edit-visit-notes-${visit.id}`} className="sr-only">
+                          Visit notes
+                        </label>
                         <textarea
+                          id={`edit-visit-notes-${visit.id}`}
                           rows={3}
                           value={editVisitNotes}
                           onChange={(e) => setEditVisitNotes(e.target.value)}
@@ -1126,10 +1196,11 @@ export function SpotDetailDrawer({
                   </Dialog.Close>
                   <button
                     type="button"
+                    disabled={deletingSpot}
                     onClick={() => void handleConfirmDeleteSpot()}
-                    className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97]"
+                    className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
                   >
-                    Delete spot
+                    {deletingSpot ? 'Deleting…' : 'Delete spot'}
                   </button>
                 </div>
               </Dialog.Content>

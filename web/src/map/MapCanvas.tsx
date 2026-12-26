@@ -13,7 +13,6 @@ import {
   TERRARIUM_DEM_TILES,
 } from './basemaps';
 import {
-  PLACE_SOURCE_LAYERS,
   type RenderedFeatureLike,
   type SnappedPlaceHit,
   pickBestPlaceFeature,
@@ -596,7 +595,7 @@ export function MapCanvas({
         [e.point.x + 12, e.point.y + 12],
       ];
       const nearby: RenderedFeatureLike[] = map.queryRenderedFeatures(bbox);
-      const snappedPlace = pickBestPlaceFeature(nearby, rawCoords);
+      const snappedPlace = pickBestPlaceFeature(nearby);
 
       callbacksRef.current.onPickPoint({ rawCoords, snappedPlace });
     });
@@ -656,12 +655,10 @@ export function MapCanvas({
       hoverRaf = window.requestAnimationFrame(() => {
         hoverRaf = 0;
         const hits: RenderedFeatureLike[] = map.queryRenderedFeatures(point);
-        const overInteractive = hits.some((f) => {
-          const id = f.layer?.id;
-          if (id === 'trailmark-pins' || id === 'trailmark-clusters') return true;
-          const sl = f.sourceLayer ?? f.layer?.['source-layer'];
-          return sl !== undefined && PLACE_SOURCE_LAYERS.has(sl);
-        });
+        const overSpot = hits.some(
+          (f) => f.layer?.id === 'trailmark-pins' || f.layer?.id === 'trailmark-clusters',
+        );
+        const overInteractive = overSpot || pickBestPlaceFeature(hits) !== null;
         map.getCanvas().style.cursor = overInteractive ? 'pointer' : '';
       });
     });

@@ -839,7 +839,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Full-text search across spot title, summary, and private visit notes",
+            "description": "Full-text search across spot title, location_label, summary, and private visit notes",
             "required": false,
             "schema": {
               "type": "string"
@@ -1420,9 +1420,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
+              "type": "string"
             }
           },
           {
@@ -1430,9 +1428,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
+              "type": "string"
             }
           },
           {
@@ -1440,9 +1436,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
+              "type": "string"
             }
           }
         ],

@@ -327,8 +327,94 @@ mod tests {
         assert_eq!(link_body["kind"], "wikiloc");
         assert_eq!(link_body["title"], "Main circular route");
         assert_eq!(link_body["labels"], serde_json::json!(["route"]));
+        let link_id = link_body["id"].as_str().unwrap();
 
-        // Tile router validates inputs & returns 204 for low-zoom / world fallback tiles
+        // PATCH /api/v1/links/{link_id}: 200 update, 400 explicit null url, 409 duplicate, 404 unknown
+        let patch_link = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/links/{link_id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"title":"Updated route","labels":["route","parking"]}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(patch_link).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let patched_link: serde_json::Value =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(patched_link["title"], "Updated route");
+        assert_eq!(patched_link["labels"], serde_json::json!(["route", "parking"]));
+
+        let null_url_patch = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/links/{link_id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"url":null}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(null_url_patch).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let second_link = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v1/spots/{spot_id}/links"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"url":"https://www.tiktok.com/@hiker/video/42","labels":["video"]}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(second_link).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let second_link_id = serde_json::from_slice::<serde_json::Value>(
+            &resp.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let dup_patch = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/links/{second_link_id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"url":"https://www.wikiloc.com/hiking-trails/ordesa-1"}"#,
+            ))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(dup_patch).await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+
+        let missing_link_patch = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/links/{}", domain::LinkId::new()))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"title":"Nope"}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(missing_link_patch).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+
+        // Remove second link so downstream assertion of 1 link stays clean
+        assert_eq!(
+            app.clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::DELETE)
+                        .uri(format!("/api/v1/links/{second_link_id}"))
+                        .body(Body::empty())
+                        .unwrap()
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+
+        // Tile router validates inputs (including non-integer path segments as JSON 400) & returns 204 for low-zoom
         let bad_tile = Request::get("/api/v1/tiles/invalid/10/1/1")
             .body(Body::empty())
             .unwrap();
@@ -336,6 +422,12 @@ mod tests {
             app.clone().oneshot(bad_tile).await.unwrap().status(),
             StatusCode::BAD_REQUEST
         );
+        let non_int_tile = Request::get("/api/v1/tiles/topo/abc/0/0")
+            .body(Body::empty())
+            .unwrap();
+        let non_int_resp = app.clone().oneshot(non_int_tile).await.unwrap();
+        assert_eq!(non_int_resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(non_int_resp.headers()["content-type"], "application/json");
         let low_zoom_tile = Request::get("/api/v1/tiles/topo/4/8/5")
             .body(Body::empty())
             .unwrap();
@@ -427,7 +519,16 @@ mod tests {
     #[tokio::test]
     async fn resolve_url_blocks_ssrf_and_extracts_expanded_google_maps_pin() {
         let storage = Storage::open_in_memory().unwrap();
-        let app = build_app(AppState::new(storage, AuthConfig::disabled(), None), None, None);
+        // Point Photon at an unreachable local discard port so tests never hit live photon.komoot.io.
+        let app = build_app(
+            AppState::new(
+                storage,
+                AuthConfig::disabled(),
+                Some("http://127.0.0.1:9/api".into()),
+            ),
+            None,
+            None,
+        );
 
         for blocked in [
             "http://127.0.0.1:8080/maps",

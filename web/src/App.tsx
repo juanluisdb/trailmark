@@ -90,6 +90,8 @@ export function App() {
   const spotsAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
   const reverseAbortRef = useRef<AbortController | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
 
   const notifyError = useCallback((msg: string) => {
     toast.error(msg);
@@ -175,7 +177,7 @@ export function App() {
         params: { path: { id } },
         signal: controller.signal,
       });
-      if (!controller.signal.aborted && data) {
+      if (!controller.signal.aborted && data && selectedIdRef.current === id) {
         setSelectedSpot(data);
       }
     } catch (err) {
@@ -256,14 +258,20 @@ export function App() {
       setMovingPin(null);
       const snapped = event.snappedPlace;
       const activeCoords = snapped ? snapped.coords : event.rawCoords;
+      const snappedDiffers =
+        snapped !== null &&
+        Math.hypot(
+          snapped.coords.lat - event.rawCoords.lat,
+          snapped.coords.lng - event.rawCoords.lng,
+        ) > 1e-5;
       setDraft({
         lat: activeCoords.lat,
         lng: activeCoords.lng,
         rawCoords: event.rawCoords,
-        snappedCoords: snapped ? snapped.coords : null,
+        snappedCoords: snappedDiffers ? snapped.coords : null,
         snappedTitle: snapped?.title ?? null,
         snappedElevation: snapped?.elevationMeters,
-        usingSnapped: Boolean(snapped),
+        usingSnapped: snappedDiffers,
         reverseSuggestion: null,
       });
       setDraftTitle(snapped?.title ?? '');
@@ -339,24 +347,32 @@ export function App() {
 
   const handleSaveMovePin = async () => {
     if (!selectedSpot || !movingPin) return;
-    const { error: err } = await api.PATCH('/api/v1/spots/{id}', {
-      params: { path: { id: selectedSpot.id } },
-      body: { lat: movingPin.lat, lng: movingPin.lng },
-    });
-    if (err) {
-      notifyError('Could not update pin position.');
-      return;
+    try {
+      const { error: err } = await api.PATCH('/api/v1/spots/{id}', {
+        params: { path: { id: selectedSpot.id } },
+        body: { lat: movingPin.lat, lng: movingPin.lng },
+      });
+      if (err) {
+        notifyError('Could not update pin position.');
+        return;
+      }
+      setMovingPin(null);
+      await Promise.all([loadSpots(), loadSelectedSpot(selectedSpot.id)]);
+      toast.success('Pin position updated');
+    } catch {
+      notifyError('Network error while updating pin position.');
     }
-    setMovingPin(null);
-    await Promise.all([loadSpots(), loadSelectedSpot(selectedSpot.id)]);
-    toast.success('Pin position updated');
   };
 
   const handleLogout = async () => {
     spotsAbortRef.current?.abort();
     detailAbortRef.current?.abort();
     reverseAbortRef.current?.abort();
-    await api.POST('/api/v1/auth/logout');
+    try {
+      await api.POST('/api/v1/auth/logout');
+    } catch {
+      notifyError('Could not reach server to clear session; locking locally.');
+    }
     setAuthenticated(false);
     setSpots([]);
     setLists([]);
@@ -595,9 +611,17 @@ export function App() {
             }
             onCancelMovePin={() => setMovingPin(null)}
             onSaveMovePin={handleSaveMovePin}
-            onClose={() => setSelectedId(null)}
+            onClose={() => {
+              setSelectedId(null);
+              setSelectedSpot(null);
+            }}
             onChanged={async () => {
-              await Promise.all([loadSpots(), loadLists(), loadSelectedSpot(selectedSpot.id)]);
+              const targetId = selectedSpot.id;
+              const tasks: Array<Promise<unknown>> = [loadSpots(), loadLists()];
+              if (selectedIdRef.current === targetId) {
+                tasks.push(loadSelectedSpot(targetId));
+              }
+              await Promise.all(tasks);
             }}
             onDeleted={async () => {
               setSelectedId(null);
@@ -606,6 +630,149 @@ export function App() {
             }}
             onError={notifyError}
           />
+        ) : draft ? (
+          <form
+            onSubmit={handleCreateSpot}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F7F7F5] p-4"
+            aria-label="Save new spot"
+          >
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
+                <Plus className="h-3.5 w-3.5 text-[#1F5E3B]" /> Save spot here
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  reverseAbortRef.current?.abort();
+                  setDraft(null);
+                }}
+                aria-label="Cancel new spot"
+                className="rounded p-1 text-[#52525B] hover:bg-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
+                {draft.lat.toFixed(5)}, {draft.lng.toFixed(5)}
+              </span>
+              {draft.snappedTitle && draft.snappedCoords && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft((prev) => {
+                      if (!prev || !prev.snappedCoords) return prev;
+                      const nextSnapped = !prev.usingSnapped;
+                      return {
+                        ...prev,
+                        usingSnapped: nextSnapped,
+                        lat: nextSnapped ? prev.snappedCoords.lat : prev.rawCoords.lat,
+                        lng: nextSnapped ? prev.snappedCoords.lng : prev.rawCoords.lng,
+                      };
+                    });
+                  }}
+                  className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#1F5E3B] shadow-xs transition-transform active:scale-[0.97]"
+                >
+                  {draft.usingSnapped
+                    ? `Snapped · Use exact point`
+                    : `Exact point · Snap to ${draft.snappedTitle}`}
+                </button>
+              )}
+              {draft.snappedElevation && (
+                <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] tabular-nums text-[#52525B]">
+                  {draft.snappedElevation}m
+                </span>
+              )}
+            </div>
+
+            {draft.reverseSuggestion && !draftTitle.trim() && (
+              <button
+                type="button"
+                onClick={() => setDraftTitle(draft.reverseSuggestion ?? '')}
+                className="mb-2 inline-flex items-center gap-1 rounded-full border border-[#1F5E3B]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F5E3B] transition-transform active:scale-[0.97]"
+              >
+                <Sparkles className="h-3 w-3" /> Use “{draft.reverseSuggestion}”
+              </button>
+            )}
+
+            <label className="sr-only" htmlFor="draft-title">
+              Spot title
+            </label>
+            <input
+              id="draft-title"
+              autoFocus
+              required
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              placeholder="Peak, trail, or place name…"
+              className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+            />
+
+            {draftLocationLabel && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E0] bg-white/70 px-2.5 py-1 text-xs text-[#52525B]">
+                <span className="flex min-w-0 items-center gap-1 truncate">
+                  <MapPin className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <span className="truncate">{draftLocationLabel}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftLocationLabel('')}
+                  aria-label="Clear region label"
+                  className="rounded p-0.5 text-[#71717A] hover:text-[#18181B]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            <label className="sr-only" htmlFor="draft-link">
+              Optional link
+            </label>
+            <input
+              id="draft-link"
+              type="url"
+              value={draftLinkUrl}
+              onChange={(e) => setDraftLinkUrl(e.target.value)}
+              placeholder="Link (optional)"
+              className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+            />
+            <label className="sr-only" htmlFor="draft-summary">
+              Note
+            </label>
+            <textarea
+              id="draft-summary"
+              rows={2}
+              value={draftSummary}
+              onChange={(e) => setDraftSummary(e.target.value)}
+              placeholder="Why you saved it (optional)…"
+              className="mb-2.5 w-full resize-none rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+            />
+
+            {draftTargetList && (
+              <div className="mb-2.5 flex items-center justify-between rounded-lg bg-[#EBF3EE] px-2.5 py-1.5 text-xs text-[#1F5E3B]">
+                <span className="truncate">
+                  Adding to list <strong>{draftTargetList.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftAttachListId(null)}
+                  aria-label={`Do not add to ${draftTargetList.name}`}
+                  className="ml-2 rounded p-0.5 hover:bg-white/70"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingSpot}
+              className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-60"
+            >
+              {creatingSpot ? 'Saving…' : 'Save spot'}
+            </button>
+          </form>
         ) : (
           <>
             <header className="shrink-0 border-b border-[#E5E5E0] px-4 py-3">
@@ -688,151 +855,6 @@ export function App() {
                 onError={notifyError}
               />
             </header>
-
-            {draft && (
-              <form
-                onSubmit={handleCreateSpot}
-                className="shrink-0 border-b border-[#E5E5E0] bg-[#F7F7F5] p-4"
-                aria-label="Save new spot"
-              >
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
-                    <Plus className="h-3.5 w-3.5 text-[#1F5E3B]" /> Save spot here
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      reverseAbortRef.current?.abort();
-                      setDraft(null);
-                    }}
-                    aria-label="Cancel new spot"
-                    className="rounded p-1 text-[#52525B] hover:bg-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
-                    {draft.lat.toFixed(5)}, {draft.lng.toFixed(5)}
-                  </span>
-                  {draft.snappedTitle && draft.snappedCoords && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDraft((prev) => {
-                          if (!prev || !prev.snappedCoords) return prev;
-                          const nextSnapped = !prev.usingSnapped;
-                          return {
-                            ...prev,
-                            usingSnapped: nextSnapped,
-                            lat: nextSnapped ? prev.snappedCoords.lat : prev.rawCoords.lat,
-                            lng: nextSnapped ? prev.snappedCoords.lng : prev.rawCoords.lng,
-                          };
-                        });
-                      }}
-                      className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#1F5E3B] shadow-xs transition-transform active:scale-[0.97]"
-                    >
-                      {draft.usingSnapped
-                        ? `Snapped · Use exact point`
-                        : `Exact point · Snap to ${draft.snappedTitle}`}
-                    </button>
-                  )}
-                  {draft.snappedElevation && draft.usingSnapped && (
-                    <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] tabular-nums text-[#52525B]">
-                      {draft.snappedElevation}m
-                    </span>
-                  )}
-                </div>
-
-                {draft.reverseSuggestion && !draftTitle.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftTitle(draft.reverseSuggestion ?? '')}
-                    className="mb-2 inline-flex items-center gap-1 rounded-full border border-[#1F5E3B]/25 bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F5E3B] transition-transform active:scale-[0.97]"
-                  >
-                    <Sparkles className="h-3 w-3" /> Use “{draft.reverseSuggestion}”
-                  </button>
-                )}
-
-                <label className="sr-only" htmlFor="draft-title">
-                  Spot title
-                </label>
-                <input
-                  id="draft-title"
-                  autoFocus
-                  required
-                  value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  placeholder="Peak, trail, or place name…"
-                  className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-                />
-
-                {draftLocationLabel && (
-                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E0] bg-white/70 px-2.5 py-1 text-xs text-[#52525B]">
-                    <span className="flex min-w-0 items-center gap-1 truncate">
-                      <MapPin className="h-3 w-3 shrink-0 text-[#71717A]" />
-                      <span className="truncate">{draftLocationLabel}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDraftLocationLabel('')}
-                      aria-label="Clear region label"
-                      className="rounded p-0.5 text-[#71717A] hover:text-[#18181B]"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                )}
-
-                <label className="sr-only" htmlFor="draft-link">
-                  Optional link
-                </label>
-                <input
-                  id="draft-link"
-                  type="url"
-                  value={draftLinkUrl}
-                  onChange={(e) => setDraftLinkUrl(e.target.value)}
-                  placeholder="Link (optional)"
-                  className="mb-2 w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-                />
-                <label className="sr-only" htmlFor="draft-summary">
-                  Note
-                </label>
-                <textarea
-                  id="draft-summary"
-                  rows={2}
-                  value={draftSummary}
-                  onChange={(e) => setDraftSummary(e.target.value)}
-                  placeholder="Why you saved it (optional)…"
-                  className="mb-2.5 w-full resize-none rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-                />
-
-                {draftTargetList && (
-                  <div className="mb-2.5 flex items-center justify-between rounded-lg bg-[#EBF3EE] px-2.5 py-1.5 text-xs text-[#1F5E3B]">
-                    <span className="truncate">
-                      Adding to list <strong>{draftTargetList.name}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDraftAttachListId(null)}
-                      aria-label={`Do not add to ${draftTargetList.name}`}
-                      className="ml-2 rounded p-0.5 hover:bg-white/70"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={creatingSpot}
-                  className="w-full rounded-lg bg-[#1F5E3B] px-3 py-2 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:opacity-60"
-                >
-                  {creatingSpot ? 'Saving…' : 'Save spot'}
-                </button>
-              </form>
-            )}
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
               {loading ? (

@@ -1,5 +1,3 @@
-import type { LinkKind } from '../api/client';
-
 export const LINK_PRESETS = [
   { id: 'route', label: 'Route' },
   { id: 'parking', label: 'Parking' },
@@ -11,46 +9,39 @@ export const LINK_PRESETS = [
 
 export type LinkPresetId = (typeof LINK_PRESETS)[number]['id'];
 
-export function inferKindFromUrl(rawUrl: string): LinkKind | null {
+export function defaultLabelsForUrl(rawUrl: string): string[] {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return [];
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return null;
+    return [];
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return null;
+    return [];
   }
   const host = parsed.hostname.toLowerCase();
-  const path = parsed.pathname.toLowerCase();
-
   if (host === 'wikiloc.com' || host.endsWith('.wikiloc.com') || host === 'loc.wiki') {
-    return 'wikiloc';
+    return ['route'];
   }
   if (
-    host === 'maps.app.goo.gl' ||
-    (host === 'goo.gl' && path.startsWith('/maps')) ||
-    host.startsWith('maps.google.') ||
-    ((host.startsWith('www.google.') || host.startsWith('google.')) && path.startsWith('/maps'))
+    host === 'tiktok.com' ||
+    host.endsWith('.tiktok.com') ||
+    host === 'instagram.com' ||
+    host.endsWith('.instagram.com')
   ) {
-    return 'google_maps';
+    return ['video'];
   }
-  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
-    return 'tiktok';
-  }
-  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
-    return 'instagram';
-  }
-  return 'web';
+  return [];
 }
 
-export function defaultLabelsForUrl(rawUrl: string): string[] {
-  const kind = inferKindFromUrl(rawUrl);
-  if (kind === 'wikiloc') return ['route'];
-  if (kind === 'tiktok' || kind === 'instagram') return ['video'];
-  return [];
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 export function formatLinkLabel(label: string): string {
@@ -82,7 +73,7 @@ export function formatLinkDisplay(
     .reverse()
     .find((seg) => seg.length > 2 && !/^\d+$/.test(seg) && seg !== 'place' && seg !== 'video');
   if (meaningful) {
-    const cleaned = decodeURIComponent(meaningful.replace(/\+/g, ' '))
+    const cleaned = safeDecodeUriComponent(meaningful.replace(/\+/g, ' '))
       .replace(/[-_]+/g, ' ')
       .replace(/\s+\d{4,}$/, '')
       .trim();

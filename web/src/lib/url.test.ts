@@ -49,31 +49,38 @@ describe('Smart link defaults and formatting', () => {
     expect(
       formatLinkDisplay('https://www.wikiloc.com/hiking-trails/volta-estany-de-banyoles-12345'),
     ).toEqual({ primary: 'Volta estany de banyoles', host: 'wikiloc.com' });
+
+    expect(formatLinkDisplay('https://example.com/hikes/100%-pyrenees')).toEqual({
+      primary: '100% pyrenees',
+      host: 'example.com',
+    });
   });
 });
 
 describe('Map vector place snapping', () => {
-  it('prefers mountain peaks over cities and skips country-level labels', () => {
-    const hit = pickBestPlaceFeature(
-      [
-        {
-          sourceLayer: 'place',
-          geometry: { type: 'Point', coordinates: [2.0, 46.0] },
-          properties: { name: 'France', class: 'country' },
-        },
-        {
-          sourceLayer: 'place',
-          geometry: { type: 'Point', coordinates: [2.4568, 42.6436] },
-          properties: { name: 'Eus', class: 'village' },
-        },
-        {
-          sourceLayer: 'mountain_peak',
-          geometry: { type: 'Point', coordinates: [2.4565, 42.5189] },
-          properties: { name: 'Pic du Canigou', ele: 2784 },
-        },
-      ],
-      { lat: 42.52, lng: 2.46 },
-    );
+  it('prefers mountain peaks over cities, villages over parks, and ignores polygon fills', () => {
+    const hit = pickBestPlaceFeature([
+      {
+        sourceLayer: 'place',
+        geometry: { type: 'Point', coordinates: [2.0, 46.0] },
+        properties: { name: 'France', class: 'country' },
+      },
+      {
+        sourceLayer: 'park',
+        geometry: { type: 'Polygon', coordinates: [[[2.0, 42.0], [3.0, 42.0], [3.0, 43.0]]] },
+        properties: { name: 'Parc Naturel Regional' },
+      },
+      {
+        sourceLayer: 'place',
+        geometry: { type: 'Point', coordinates: [2.4568, 42.6436] },
+        properties: { name: 'Eus', class: 'village' },
+      },
+      {
+        sourceLayer: 'mountain_peak',
+        geometry: { type: 'Point', coordinates: [2.4565, 42.5189] },
+        properties: { name: 'Pic du Canigou', ele: 2784 },
+      },
+    ]);
 
     expect(hit).toEqual({
       title: 'Pic du Canigou',
@@ -81,5 +88,29 @@ describe('Map vector place snapping', () => {
       elevationMeters: 2784,
       category: 'peak',
     });
+
+    // Village Point outranks Park Point, and Polygon fills alone never trigger snapping.
+    const villageOverPark = pickBestPlaceFeature([
+      {
+        sourceLayer: 'park',
+        geometry: { type: 'Point', coordinates: [0.0, 42.6] },
+        properties: { name: 'Parque Nacional de Ordesa' },
+      },
+      {
+        sourceLayer: 'place',
+        geometry: { type: 'Point', coordinates: [-0.111, 42.628] },
+        properties: { name: 'Torla-Ordesa', class: 'village' },
+      },
+    ]);
+    expect(villageOverPark?.title).toBe('Torla-Ordesa');
+
+    const polygonOnly = pickBestPlaceFeature([
+      {
+        sourceLayer: 'park',
+        geometry: { type: 'Polygon', coordinates: [[[0, 42], [1, 42], [1, 43]]] },
+        properties: { name: 'Parc Natural' },
+      },
+    ]);
+    expect(polygonOnly).toBeNull();
   });
 });

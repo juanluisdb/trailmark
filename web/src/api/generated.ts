@@ -1133,7 +1133,7 @@ export interface operations {
                 bbox?: string;
                 status?: components["schemas"]["SpotStatus"];
                 list_id?: string;
-                /** @description Full-text search across spot title, summary, and private visit notes */
+                /** @description Full-text search across spot title, location_label, summary, and private visit notes */
                 q?: string;
                 limit?: number;
                 cursor?: string;
@@ -1517,9 +1517,9 @@ export interface operations {
             header?: never;
             path: {
                 view: string;
-                z: number;
-                x: number;
-                y: number;
+                z: string;
+                x: string;
+                y: string;
             };
             cookie?: never;
         };

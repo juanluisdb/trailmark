@@ -56,6 +56,16 @@ struct CachedTile {
     bytes: Arc<[u8]>,
 }
 
+#[derive(Debug, Clone)]
+pub enum TileFetchResult {
+    Hit {
+        content_type: &'static str,
+        bytes: Arc<[u8]>,
+    },
+    OutOfCoverage,
+    UpstreamError,
+}
+
 #[derive(Clone)]
 pub struct TileRouter {
     http: reqwest::Client,
@@ -70,20 +80,14 @@ impl TileRouter {
         }
     }
 
-    async fn fetch_tile(
-        &self,
-        view: TileView,
-        z: u8,
-        x: u32,
-        y: u32,
-    ) -> Result<Option<(&'static str, Arc<[u8]>)>, ApiError> {
+    async fn fetch_tile(&self, view: TileView, z: u8, x: u32, y: u32) -> TileFetchResult {
         if z < MIN_REGIONAL_ZOOM {
-            return Ok(None);
+            return TileFetchResult::OutOfCoverage;
         }
 
         let region = classify_tile_region(z, x, y);
         let Some((url, fallback_content_type)) = upstream_tile_url(view, region, z, x, y) else {
-            return Ok(None);
+            return TileFetchResult::OutOfCoverage;
         };
 
         let key = TileKey { view, z, x, y };
@@ -92,7 +96,10 @@ impl TileRouter {
             if let Some(entry) = cache.get(&key)
                 && entry.stored_at.elapsed() < TILE_CACHE_TTL
             {
-                return Ok(Some((entry.content_type, Arc::clone(&entry.bytes))));
+                return TileFetchResult::Hit {
+                    content_type: entry.content_type,
+                    bytes: Arc::clone(&entry.bytes),
+                };
             }
             cache.retain(|_, entry| entry.stored_at.elapsed() < TILE_CACHE_TTL);
         }
@@ -105,11 +112,15 @@ impl TileRouter {
             .await
         {
             Ok(r) => r,
-            Err(_) => return Ok(None),
+            Err(err) => {
+                tracing::warn!(?view, ?region, z, x, y, error = %err, "upstream tile fetch failed");
+                return TileFetchResult::UpstreamError;
+            }
         };
 
         if !resp.status().is_success() {
-            return Ok(None);
+            tracing::warn!(?view, ?region, z, x, y, status = %resp.status(), "upstream tile returned non-success status");
+            return TileFetchResult::UpstreamError;
         }
 
         let content_type = match resp
@@ -121,12 +132,22 @@ impl TileRouter {
             ct if ct.starts_with("image/png") => "image/png",
             ct if ct.starts_with("image/jpeg") => "image/jpeg",
             ct if ct.starts_with("image/webp") => "image/webp",
-            _ => return Ok(None),
+            other => {
+                tracing::warn!(?view, ?region, z, x, y, content_type = other, "upstream tile returned non-image content type");
+                return TileFetchResult::UpstreamError;
+            }
         };
 
         let body = match resp.bytes().await {
             Ok(b) if !b.is_empty() => b,
-            _ => return Ok(None),
+            Ok(_) => {
+                tracing::warn!(?view, ?region, z, x, y, "upstream tile returned empty body");
+                return TileFetchResult::UpstreamError;
+            }
+            Err(err) => {
+                tracing::warn!(?view, ?region, z, x, y, error = %err, "failed reading upstream tile body");
+                return TileFetchResult::UpstreamError;
+            }
         };
         let bytes: Arc<[u8]> = Arc::from(body.as_ref());
 
@@ -143,7 +164,10 @@ impl TileRouter {
             },
         );
 
-        Ok(Some((content_type, bytes)))
+        TileFetchResult::Hit {
+            content_type,
+            bytes,
+        }
     }
 }
 
@@ -392,6 +416,38 @@ pub struct TilePathParams {
     pub y: u32,
 }
 
+fn tile_response(result: TileFetchResult, auth_enabled: bool) -> Response {
+    let cache_control = if auth_enabled {
+        HeaderValue::from_static("private, max-age=86400")
+    } else {
+        HeaderValue::from_static("public, max-age=86400")
+    };
+
+    match result {
+        TileFetchResult::Hit {
+            content_type,
+            bytes,
+        } => {
+            let mut resp = (StatusCode::OK, bytes.to_vec()).into_response();
+            resp.headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+            resp.headers_mut().insert(CACHE_CONTROL, cache_control);
+            resp
+        }
+        TileFetchResult::OutOfCoverage => {
+            let mut resp = StatusCode::NO_CONTENT.into_response();
+            resp.headers_mut().insert(CACHE_CONTROL, cache_control);
+            resp
+        }
+        TileFetchResult::UpstreamError => {
+            let mut resp = StatusCode::NO_CONTENT.into_response();
+            resp.headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            resp
+        }
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/tiles/{view}/{z}/{x}/{y}",
@@ -406,26 +462,21 @@ pub struct TilePathParams {
 )]
 pub async fn get_tile(
     State(state): State<AppState>,
-    Path((view, z, x, y)): Path<(String, u8, u32, u32)>,
+    Path((view, z_raw, x_raw, y_raw)): Path<(String, String, String, String)>,
 ) -> Result<Response, ApiError> {
+    let z: u8 = z_raw
+        .parse()
+        .map_err(|_| ApiError::bad_request(format!("invalid tile zoom '{z_raw}'")))?;
+    let x: u32 = x_raw
+        .parse()
+        .map_err(|_| ApiError::bad_request(format!("invalid tile x coordinate '{x_raw}'")))?;
+    let y: u32 = y_raw
+        .parse()
+        .map_err(|_| ApiError::bad_request(format!("invalid tile y coordinate '{y_raw}'")))?;
     let parsed_view = validate_tile_coords(&view, z, x, y)?;
-    let cache_control = if state.auth.is_enabled() {
-        HeaderValue::from_static("private, max-age=86400")
-    } else {
-        HeaderValue::from_static("public, max-age=86400")
-    };
 
-    let Some((content_type, bytes)) = state.tiles.fetch_tile(parsed_view, z, x, y).await? else {
-        let mut resp = StatusCode::NO_CONTENT.into_response();
-        resp.headers_mut().insert(CACHE_CONTROL, cache_control);
-        return Ok(resp);
-    };
-
-    let mut resp = (StatusCode::OK, bytes.to_vec()).into_response();
-    resp.headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-    resp.headers_mut().insert(CACHE_CONTROL, cache_control);
-    Ok(resp)
+    let result = state.tiles.fetch_tile(parsed_view, z, x, y).await;
+    Ok(tile_response(result, state.auth.is_enabled()))
 }
 
 #[cfg(test)]
@@ -519,5 +570,18 @@ mod tests {
         let (lat, lng) = tile_center_lat_lng(0, 0, 0);
         assert!(lat.abs() < 1e-6);
         assert!(lng.abs() < 1e-6);
+
+        // Upstream errors must never be cached for 24h in client/browser caches.
+        let err_resp = super::tile_response(super::TileFetchResult::UpstreamError, false);
+        assert_eq!(err_resp.status(), axum::http::StatusCode::NO_CONTENT);
+        assert_eq!(
+            err_resp.headers()[axum::http::header::CACHE_CONTROL],
+            "no-store"
+        );
+        let ooc_resp = super::tile_response(super::TileFetchResult::OutOfCoverage, false);
+        assert_eq!(
+            ooc_resp.headers()[axum::http::header::CACHE_CONTROL],
+            "public, max-age=86400"
+        );
     }
 }

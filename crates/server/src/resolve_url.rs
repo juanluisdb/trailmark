@@ -18,6 +18,7 @@ use domain::{
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
 use crate::extract::AppJson;
+use crate::geocode::ReverseGeocodeDetails;
 
 const MAX_REDIRECTS: usize = 5;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -174,6 +175,26 @@ where
     ))
 }
 
+fn enrich_resolved_coords(
+    mut resolved: ResolvedUrlCoords,
+    rev: ReverseGeocodeDetails,
+) -> ResolvedUrlCoords {
+    resolved.suggested_title = match resolved.suggested_title {
+        Some(raw) => Some(refine_gmaps_title(
+            &raw,
+            rev.name.as_deref(),
+            rev.city.as_deref(),
+            rev.postcode.as_deref(),
+        )),
+        None => rev.name.or(rev.city),
+    };
+    resolved.location_label = match (resolved.suggested_title.as_deref(), rev.location_label) {
+        (Some(title), Some(loc)) => strip_leading_title_from_location(title, &loc),
+        (_, loc) => loc,
+    };
+    resolved
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/resolve-url",
@@ -221,19 +242,7 @@ pub async fn resolve_url(
     )
     .await
     {
-        resolved.suggested_title = match resolved.suggested_title {
-            Some(raw) => Some(refine_gmaps_title(
-                &raw,
-                rev.name.as_deref(),
-                rev.city.as_deref(),
-                rev.postcode.as_deref(),
-            )),
-            None => rev.name.or(rev.city),
-        };
-        resolved.location_label = match (resolved.suggested_title.as_deref(), rev.location_label) {
-            (Some(title), Some(loc)) => strip_leading_title_from_location(title, &loc),
-            (_, loc) => loc,
-        };
+        resolved = enrich_resolved_coords(resolved, rev);
     }
 
     Ok(Json(resolved))
@@ -245,7 +254,34 @@ mod tests {
 
     use url::Url;
 
-    use super::{is_global_ip, resolve_redirect_chain, validate_allowed_url};
+    use super::{
+        enrich_resolved_coords, is_global_ip, resolve_redirect_chain, validate_allowed_url,
+    };
+    use crate::geocode::ReverseGeocodeDetails;
+    use domain::ResolvedUrlCoords;
+
+    #[test]
+    fn enrich_resolved_coords_refines_title_and_strips_redundant_location_prefix() {
+        let base = ResolvedUrlCoords {
+            lat: 42.6436,
+            lng: 2.4568,
+            suggested_title: Some("66500 Eus, Francia".into()),
+            location_label: None,
+            resolved_url: "https://www.google.es/maps/place/66500+Eus".into(),
+        };
+        let rev = ReverseGeocodeDetails {
+            name: Some("Eus".into()),
+            city: Some("Eus".into()),
+            postcode: Some("66500".into()),
+            location_label: Some("Eus, Occitanie, France".into()),
+        };
+        let enriched = enrich_resolved_coords(base, rev);
+        assert_eq!(enriched.suggested_title.as_deref(), Some("Eus"));
+        assert_eq!(
+            enriched.location_label.as_deref(),
+            Some("Occitanie, France")
+        );
+    }
 
     #[test]
     fn ip_filter_blocks_private_loopback_metadata_cgnat_and_special_v6() {

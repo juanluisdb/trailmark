@@ -87,21 +87,23 @@ fn contains_token_ci(haystack: &str, needle: &str) -> bool {
 fn contains_phrase_ci(haystack: &str, phrase: &str) -> bool {
     let hay = haystack.to_lowercase();
     let p = phrase.to_lowercase();
-    let Some(idx) = hay.find(&p) else {
+    if p.is_empty() {
         return false;
-    };
-    let before_ok = idx == 0
-        || !hay[..idx]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_alphanumeric);
-    let after_idx = idx + p.len();
-    let after_ok = after_idx == hay.len()
-        || !hay[after_idx..]
-            .chars()
-            .next()
-            .is_some_and(char::is_alphanumeric);
-    before_ok && after_ok
+    }
+    hay.match_indices(&p).any(|(idx, _)| {
+        let before_ok = idx == 0
+            || !hay[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+        let after_idx = idx + p.len();
+        let after_ok = after_idx == hay.len()
+            || !hay[after_idx..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        before_ok && after_ok
+    })
 }
 
 /// Strict allowlist for Google Maps redirect/link hosts (no wildcard TLD matching).
@@ -265,6 +267,10 @@ mod tests {
         assert_eq!(
             refine_gmaps_title("66500 Eus, Francia", Some("Eus"), None, Some("66500")),
             "Eus"
+        );
+        assert_eq!(
+            refine_gmaps_title("66500 Pradesta, Prades", Some("Prades"), None, Some("66500")),
+            "Prades"
         );
         assert_eq!(
             refine_gmaps_title("Eus, Francia", Some("Eus"), None, None),

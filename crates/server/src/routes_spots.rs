@@ -23,7 +23,7 @@ pub struct ListSpotsQuery {
     pub bbox: Option<String>,
     pub status: Option<SpotStatus>,
     pub list_id: Option<String>,
-    /// Full-text search across spot title, summary, and private visit notes
+    /// Full-text search across spot title, location_label, summary, and private visit notes
     pub q: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,

@@ -24,8 +24,8 @@ const SOURCE_LAYER_PRIORITY: Record<string, { rank: number; category: SnappedPla
   mountain_peak: { rank: 0, category: 'peak' },
   poi: { rank: 1, category: 'poi' },
   water_name: { rank: 2, category: 'water' },
-  park: { rank: 3, category: 'park' },
-  place: { rank: 4, category: 'place' },
+  place: { rank: 3, category: 'place' },
+  park: { rank: 4, category: 'park' },
 };
 
 function getSourceLayer(feature: RenderedFeatureLike): string | undefined {
@@ -61,7 +61,6 @@ function extractPointCoords(
 
 export function pickBestPlaceFeature(
   features: readonly RenderedFeatureLike[],
-  fallbackCoords: { lat: number; lng: number },
 ): SnappedPlaceHit | null {
   let best: { rank: number; hit: SnappedPlaceHit } | null = null;
 
@@ -71,10 +70,13 @@ export function pickBestPlaceFeature(
     const meta = SOURCE_LAYER_PRIORITY[sourceLayer];
     if (!meta) continue;
 
+    // Require Point geometry so polygon fills (e.g. national park areas) never hijack clicks/hovers.
+    const coords = extractPointCoords(feature.geometry);
+    if (!coords) continue;
+
     const title = extractFeatureName(feature.properties);
     if (!title) continue;
 
-    // Skip ultra-coarse country/continent labels when clicking the map.
     if (
       sourceLayer === 'place' &&
       typeof feature.properties?.class === 'string' &&
@@ -85,7 +87,6 @@ export function pickBestPlaceFeature(
       continue;
     }
 
-    const coords = extractPointCoords(feature.geometry) ?? fallbackCoords;
     const rawEle = feature.properties?.ele;
     const elevationMeters =
       typeof rawEle === 'number' && Number.isFinite(rawEle) && rawEle > 0

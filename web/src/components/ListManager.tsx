@@ -33,6 +33,7 @@ export function ListManager({
   const [renameDialogList, setRenameDialogList] = useState<List | null>(null);
   const [renameDialogName, setRenameDialogName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<List | null>(null);
+  const [deletingListId, setDeletingListId] = useState<string | null>(null);
   const [hasLeftOverflow, setHasLeftOverflow] = useState(false);
   const [hasRightOverflow, setHasRightOverflow] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -46,8 +47,17 @@ export function ListManager({
 
   useEffect(() => {
     updateOverflow();
+    const el = stripRef.current;
+    const observer =
+      typeof ResizeObserver !== 'undefined' && el
+        ? new ResizeObserver(() => updateOverflow())
+        : null;
+    if (observer && el) observer.observe(el);
     window.addEventListener('resize', updateOverflow);
-    return () => window.removeEventListener('resize', updateOverflow);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateOverflow);
+    };
   }, [lists, updateOverflow]);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -95,33 +105,51 @@ export function ListManager({
   };
 
   const performDelete = async (list: List) => {
-    const { error } = await api.DELETE('/api/v1/lists/{id}', {
-      params: { path: { id: list.id } },
-    });
-    if (error) {
-      onError('Could not delete list.');
-      return;
-    }
-    if (selectedListId === list.id) {
-      onSelectList(null);
-    }
-    setConfirmDelete(null);
-    await onChanged();
-
-    if (list.spot_count === 0) {
-      toast(`Deleted "${list.name}"`, {
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            void (async () => {
-              await api.POST('/api/v1/lists', { body: { name: list.name } });
-              await onChanged();
-            })();
-          },
-        },
+    if (deletingListId) return;
+    setDeletingListId(list.id);
+    try {
+      const { error } = await api.DELETE('/api/v1/lists/{id}', {
+        params: { path: { id: list.id } },
       });
-    } else {
-      toast(`Deleted "${list.name}"`);
+      if (error) {
+        onError('Could not delete list.');
+        return;
+      }
+      if (selectedListId === list.id) {
+        onSelectList(null);
+      }
+      setConfirmDelete(null);
+      await onChanged();
+
+      if (list.spot_count === 0) {
+        toast(`Deleted "${list.name}"`, {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              void (async () => {
+                try {
+                  const { error: undoErr } = await api.POST('/api/v1/lists', {
+                    body: { name: list.name },
+                  });
+                  if (undoErr) {
+                    onError('Could not restore list.');
+                    return;
+                  }
+                  await onChanged();
+                } catch {
+                  onError('Network error while restoring list.');
+                }
+              })();
+            },
+          },
+        });
+      } else {
+        toast(`Deleted "${list.name}"`);
+      }
+    } catch {
+      onError('Network error while deleting list.');
+    } finally {
+      setDeletingListId(null);
     }
   };
 
@@ -474,12 +502,13 @@ export function ListManager({
               </Dialog.Close>
               <button
                 type="button"
+                disabled={deletingListId !== null}
                 onClick={() => {
                   if (confirmDelete) void performDelete(confirmDelete);
                 }}
-                className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97]"
+                className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
               >
-                Delete list
+                {deletingListId ? 'Deleting…' : 'Delete list'}
               </button>
             </div>
           </Dialog.Content>
