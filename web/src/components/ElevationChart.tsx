@@ -138,7 +138,10 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
       e.preventDefault();
       selectIndex(series.length - 1);
     } else if (e.key === 'Escape') {
-      clearHover();
+      if (hoverIdx !== null) {
+        e.preventDefault();
+        clearHover();
+      }
     }
   };
 

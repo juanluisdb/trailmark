@@ -545,6 +545,7 @@ export function MapCanvas({
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
   const moveMarkerRef = useRef<maplibregl.Marker | null>(null);
   const readyRef = useRef(false);
   const lastFittedSpotRef = useRef<string | null>(null);
@@ -613,6 +614,7 @@ export function MapCanvas({
       offset: 14,
       className: 'trailmark-pin-tooltip',
     });
+    hoverPopupRef.current = hoverPopup;
 
     map.on('load', () => {
       readyRef.current = true;
@@ -875,6 +877,7 @@ export function MapCanvas({
         window.cancelAnimationFrame(hoverRaf);
       }
       hoverPopup.remove();
+      hoverPopupRef.current = null;
       moveMarkerRef.current?.remove();
       moveMarkerRef.current = null;
       readyRef.current = false;
@@ -925,6 +928,7 @@ export function MapCanvas({
     map.getSource<maplibregl.GeoJSONSource>(SIBLING_TRACKS_SOURCE_ID)?.setData(data.siblings);
     map.getSource<maplibregl.GeoJSONSource>(TRACK_ENDPOINTS_SOURCE_ID)?.setData(data.endpoints);
     map.getSource<maplibregl.GeoJSONSource>(TRACK_WAYPOINTS_SOURCE_ID)?.setData(data.waypoints);
+    hoverPopupRef.current?.remove();
   }, [selectedSpotTracks, activeTrackId, draftGpxPreview]);
 
   useEffect(() => {
@@ -983,6 +987,9 @@ export function MapCanvas({
     }
     if (map.getLayer('trailmark-pin-selected')) {
       map.setFilter('trailmark-pin-selected', ['==', ['get', 'id'], selectedSpotId ?? '']);
+    }
+    if (!selectedSpotId) {
+      hoverPopupRef.current?.remove();
     }
   }, [selectedSpotId]);
 
