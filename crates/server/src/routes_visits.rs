@@ -125,6 +125,7 @@ pub async fn update_visit(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Visit deleted"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Visit not found", body = ApiErrorBody)
     )

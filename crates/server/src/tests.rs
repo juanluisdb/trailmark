@@ -1,0 +1,782 @@
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use storage::Storage;
+use tower::ServiceExt;
+
+use crate::auth::AuthConfig;
+use crate::{AppState, build_app, build_openapi, parse_cors_origin};
+
+fn unauthenticated_app() -> axum::Router {
+    let storage = Storage::open_in_memory().unwrap();
+    build_app(
+        AppState::new(storage, AuthConfig::disabled(), None),
+        None,
+        None,
+    )
+}
+
+async fn request(
+    app: &axum::Router,
+    method: Method,
+    uri: impl AsRef<str>,
+    body: Option<&str>,
+) -> axum::response::Response {
+    let mut builder = Request::builder().method(method).uri(uri.as_ref());
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    app.clone()
+        .oneshot(
+            builder
+                .body(body.map_or_else(Body::empty, |json| Body::from(json.to_owned())))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn json_response(
+    response: axum::response::Response,
+    status: StatusCode,
+) -> serde_json::Value {
+    assert_eq!(response.status(), status);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap()
+}
+
+async fn create_ordesa(app: &axum::Router) -> serde_json::Value {
+    let response = request(app, Method::POST, "/api/v1/spots", Some(
+        r#"{"title":"Ordesa","location_label":"Aragón, Spain","lat":42.651,"lng":-0.055,"summary":"autumn hike"}"#,
+    )).await;
+    json_response(response, StatusCode::CREATED).await
+}
+
+#[tokio::test]
+async fn malformed_json_and_invalid_query_return_validation_errors() {
+    let app = unauthenticated_app();
+
+    for (method, path, body) in [
+        (Method::POST, "/api/v1/spots", Some("{not-json")),
+        (Method::GET, "/api/v1/spots?status=nope", None),
+    ] {
+        let error = json_response(
+            request(&app, method, path, body).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(error["code"], "validation_error", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn spot_patch_validates_coordinates_and_clears_nullable_fields() {
+    let app = unauthenticated_app();
+    let spot = create_ordesa(&app).await;
+    let spot_id = spot["id"].as_str().unwrap();
+
+    assert_eq!(spot["location_label"], "Aragón, Spain");
+    let path = format!("/api/v1/spots/{spot_id}");
+    for invalid in [r#"{"title":null}"#, r#"{"lat":41.9}"#] {
+        let error = json_response(
+            request(&app, Method::PATCH, &path, Some(invalid)).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(error["code"], "validation_error", "{invalid}");
+    }
+    let updated = json_response(
+        request(
+            &app,
+            Method::PATCH,
+            &path,
+            Some(r#"{"title":"Ordesa Valley","summary":null,"lat":41.9,"lng":-1.6}"#),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let detail = json_response(
+        request(&app, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    for result in [updated, detail] {
+        assert_eq!(result["title"], "Ordesa Valley");
+        assert_eq!(result["summary"], serde_json::Value::Null);
+        assert_eq!(result["location_label"], "Aragón, Spain");
+        assert_eq!(result["lat"], 41.9);
+        assert_eq!(result["lng"], -1.6);
+    }
+    assert_eq!(
+        request(&app, Method::DELETE, &path, None).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let missing = json_response(
+        request(&app, Method::GET, &path, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(missing["code"], "not_found");
+}
+
+#[tokio::test]
+async fn link_updates_normalize_labels_and_reject_invalid_or_duplicate_urls() {
+    let app = unauthenticated_app();
+    let spot = create_ordesa(&app).await;
+    let spot_id = spot["id"].as_str().unwrap();
+    let collection = format!("/api/v1/spots/{spot_id}/links");
+    let link = json_response(request(&app, Method::POST, &collection, Some(
+        r#"{"url":"https://www.wikiloc.com/hiking-trails/ordesa-1","title":"Main circular route","labels":["route"," Route "]}"#,
+    )).await, StatusCode::CREATED).await;
+    assert_eq!(link["kind"], "wikiloc");
+    assert_eq!(link["title"], "Main circular route");
+    assert_eq!(link["labels"], serde_json::json!(["route"]));
+    let link_id = link["id"].as_str().unwrap();
+    let link_path = format!("/api/v1/links/{link_id}");
+
+    let updated = json_response(
+        request(
+            &app,
+            Method::PATCH,
+            &link_path,
+            Some(r#"{"title":"Updated route","labels":["route","parking"]}"#),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(updated["title"], "Updated route");
+    assert_eq!(updated["labels"], serde_json::json!(["route", "parking"]));
+    let invalid = request(&app, Method::PATCH, &link_path, Some(r#"{"url":null}"#)).await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+    let second = json_response(
+        request(
+            &app,
+            Method::POST,
+            collection,
+            Some(r#"{"url":"https://www.tiktok.com/@hiker/video/42","labels":["video"]}"#),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let second_id = second["id"].as_str().unwrap();
+    let second_path = format!("/api/v1/links/{second_id}");
+    let duplicate = request(
+        &app,
+        Method::PATCH,
+        &second_path,
+        Some(r#"{"url":"https://www.wikiloc.com/hiking-trails/ordesa-1"}"#),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+
+    assert_eq!(
+        request(&app, Method::DELETE, &second_path, None)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let missing = request(
+        &app,
+        Method::PATCH,
+        &second_path,
+        Some(r#"{"title":"Nope"}"#),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let detail = json_response(
+        request(&app, Method::GET, format!("/api/v1/spots/{spot_id}"), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["links"], serde_json::json!([updated]));
+}
+
+#[tokio::test]
+async fn tiles_validate_path_segments_and_skip_low_zoom() {
+    let app = unauthenticated_app();
+    let bad_tile = Request::get("/api/v1/tiles/invalid/10/1/1")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(bad_tile).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let non_int_tile = Request::get("/api/v1/tiles/topo/abc/0/0")
+        .body(Body::empty())
+        .unwrap();
+    let non_int_resp = app.clone().oneshot(non_int_tile).await.unwrap();
+    assert_eq!(non_int_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(non_int_resp.headers()["content-type"], "application/json");
+    let low_zoom_tile = Request::get("/api/v1/tiles/topo/4/8/5")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(low_zoom_tile).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn reverse_geocode_rejects_out_of_range_latitude() {
+    let app = unauthenticated_app();
+    let bad_rev = Request::get("/api/v1/reverse-geocode?lat=95&lng=0")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(bad_rev).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn list_membership_can_be_attached_replaced_and_removed() {
+    let app = unauthenticated_app();
+    let spot = create_ordesa(&app).await;
+    let spot_id = spot["id"].as_str().unwrap();
+    let list_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/lists")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"Pyrenees"}"#))
+        .unwrap();
+    let resp = app.clone().oneshot(list_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let list_body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let list_id = list_body["id"].as_str().unwrap();
+
+    let attach_req = Request::builder()
+        .method(Method::PUT)
+        .uri(format!("/api/v1/lists/{list_id}/spots/{spot_id}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(attach_req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+
+    let detail_path = format!("/api/v1/spots/{spot_id}");
+    let detail = json_response(
+        request(&app, Method::GET, &detail_path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["list_ids"], serde_json::json!([list_id]));
+
+    let replacement = json_response(
+        request(
+            &app,
+            Method::POST,
+            "/api/v1/lists",
+            Some(r#"{"name":"Autumn hikes"}"#),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let replacement_id = replacement["id"].as_str().unwrap();
+    let body = serde_json::json!({"list_ids":[replacement_id]}).to_string();
+    let replaced = json_response(
+        request(
+            &app,
+            Method::PUT,
+            format!("{detail_path}/lists"),
+            Some(&body),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replaced["list_ids"], serde_json::json!([replacement_id]));
+    let detail = json_response(
+        request(&app, Method::GET, &detail_path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["list_ids"], serde_json::json!([replacement_id]));
+
+    let membership_path = format!("/api/v1/lists/{replacement_id}/spots/{spot_id}");
+    assert_eq!(
+        request(&app, Method::DELETE, membership_path, None)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let detail = json_response(
+        request(&app, Method::GET, &detail_path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["list_ids"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn visit_lifecycle_promotes_spot_and_persists_changes() {
+    let app = unauthenticated_app();
+    let spot = create_ordesa(&app).await;
+    let spot_id = spot["id"].as_str().unwrap();
+
+    let detail_path = format!("/api/v1/spots/{spot_id}");
+    let created = json_response(
+        request(
+            &app,
+            Method::POST,
+            format!("{detail_path}/visits"),
+            Some(r#"{"visited_on":"2026-10-14","rating":5,"notes":"Golden larches"}"#),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let visit_id = created["id"].as_str().unwrap();
+    let visit_path = format!("/api/v1/visits/{visit_id}");
+    let updated = json_response(
+        request(
+            &app,
+            Method::PATCH,
+            &visit_path,
+            Some(r#"{"rating":null,"notes":"Early snow"}"#),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let detail = json_response(
+        request(&app, Method::GET, &detail_path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["status"], "done");
+    assert_eq!(detail["visits"], serde_json::json!([updated]));
+    assert_eq!(updated["notes"], "Early snow");
+    assert_eq!(updated["rating"], serde_json::Value::Null);
+    assert_eq!(updated["visited_on"], "2026-10-14");
+
+    assert_eq!(
+        request(&app, Method::DELETE, &visit_path, None)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let detail = json_response(
+        request(&app, Method::GET, &detail_path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(detail["visits"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn punctuation_only_search_excludes_existing_spots() {
+    let app = unauthenticated_app();
+    create_ordesa(&app).await;
+    let punct_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/spots?q=---")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(punct_req).await.unwrap();
+    let punct_body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(punct_body["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unknown_api_route_returns_json_not_found() {
+    let app = unauthenticated_app();
+    let missing_api = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/does-not-exist")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(missing_api).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let err_body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(err_body["code"], "not_found");
+}
+
+#[tokio::test]
+async fn resolve_url_blocks_ssrf_and_extracts_expanded_google_maps_pin() {
+    let storage = Storage::open_in_memory().unwrap();
+    // Point Photon at an unreachable local discard port so tests never hit live photon.komoot.io.
+    let app = build_app(
+        AppState::new(
+            storage,
+            AuthConfig::disabled(),
+            Some("http://127.0.0.1:9/api".into()),
+        ),
+        None,
+        None,
+    );
+
+    for blocked in [
+        "http://127.0.0.1:8080/maps",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://maps.google.evil.com/?q=42.6,0.1",
+        "https://www.google.com:8443/maps",
+        "https://evil.example/maps",
+    ] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/resolve-url")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"url":"{blocked}"}}"#)))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "failed for {blocked}"
+        );
+    }
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/resolve-url")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"url":"https://www.google.es/maps/place/Aneto/@42.0,0.0,10z/data=!3d42.631!4d0.656"}"#,
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["lat"], 42.631);
+    assert_eq!(body["lng"], 0.656);
+    assert_eq!(body["suggested_title"], "Aneto");
+}
+
+#[tokio::test]
+async fn public_health_and_auth_status_allow_requests_without_credentials() {
+    let storage = Storage::open_in_memory().unwrap();
+    let token = "secret;with,special=chars";
+    let auth = AuthConfig::from_token(Some(token.into()), false);
+    let app = build_app(AppState::new(storage, auth, None), None, None);
+
+    assert_eq!(
+        app.clone()
+            .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    assert_eq!(
+        request(&app, Method::GET, "/api/v1/auth/status", None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn auth_gate_requires_credentials_on_unknown_api_routes() {
+    let storage = Storage::open_in_memory().unwrap();
+    let token = "secret;with,special=chars";
+    let auth = AuthConfig::from_token(Some(token.into()), false);
+    let app = build_app(AppState::new(storage, auth, None), None, None);
+
+    // Unknown /api/* route requires auth (returns 401, not 404)
+    assert_eq!(
+        app.clone()
+            .oneshot(
+                Request::get("/api/v1/nonexistent")
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn session_login_encodes_special_characters_and_authenticates_cookie() {
+    let storage = Storage::open_in_memory().unwrap();
+    let token = "secret;with,special=chars";
+    let auth = AuthConfig::from_token(Some(token.into()), false);
+    let app = build_app(AppState::new(storage, auth, None), None, None);
+
+    // Session login with semicolon token produces clean hex cookie (no raw token leaked)
+    let login_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(r#"{{"token":"{token}"}}"#)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_resp.status(), StatusCode::NO_CONTENT);
+    let set_cookie = login_resp
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(!set_cookie.contains("secret;with"));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+
+    let cookie_pair = set_cookie.split(';').next().unwrap();
+    assert_eq!(
+        app.clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("cookie", cookie_pair)
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn https_logout_clears_secure_cookie() {
+    let storage = Storage::open_in_memory().unwrap();
+    let token = "secret;with,special=chars";
+    let auth = AuthConfig::from_token(Some(token.into()), false);
+    let app = build_app(AppState::new(storage, auth, None), None, None);
+
+    // Logout clears cookie
+    let logout_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/logout")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+    let cleared = logout_resp.headers()["set-cookie"].to_str().unwrap();
+    assert!(cleared.contains("Max-Age=0"));
+    assert!(cleared.contains("Secure"));
+}
+
+#[tokio::test]
+async fn failed_logins_rate_limit_session_and_bearer_but_not_missing_credentials() {
+    let storage = Storage::open_in_memory().unwrap();
+    let token = "secret;with,special=chars";
+    let auth = AuthConfig::from_token(Some(token.into()), false);
+    let app = build_app(AppState::new(storage, auth, None), None, None);
+
+    // Rate limiting triggers 429 after 10 failed logins
+    for _ in 0..10 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/session")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"token":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+    let limited = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"token":"wrong"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Wrong Bearer header also hits 429 once rate-limited (no brute-force bypass on /spots or /auth/status)
+    let limited_bearer = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/spots")
+                .header("authorization", "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(limited_bearer.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    let limited_status = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/auth/status")
+                .header("authorization", "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(limited_status.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Missing header still returns clean 401 without tripping the rate limit
+    let unauthed = app
+        .clone()
+        .oneshot(Request::get("/api/v1/spots").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(unauthed.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn disabled_auth_session_does_not_reflect_cookie() {
+    let storage = Storage::open_in_memory().unwrap();
+    let app = build_app(
+        AppState::new(storage, AuthConfig::disabled(), None),
+        None,
+        None,
+    );
+    let resp = app
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"token":"x; Domain=evil.com"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert!(resp.headers().get("set-cookie").is_none());
+}
+
+#[test]
+fn cors_origin_parser_rejects_wildcard_and_ignores_blank() {
+    assert!(parse_cors_origin(None).unwrap().is_none());
+    assert!(parse_cors_origin(Some("   ".into())).unwrap().is_none());
+    assert!(parse_cors_origin(Some("*".into())).is_err());
+    assert!(parse_cors_origin(Some("not-a-url".into())).is_err());
+    assert!(
+        parse_cors_origin(Some("http://localhost:5173".into()))
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn malformed_id_operations_return_documented_json_validation_errors() {
+    let app = unauthenticated_app();
+    let spec = serde_json::to_value(build_openapi()).unwrap();
+    let cases = [
+        (Method::GET, "/api/v1/spots/{id}", None),
+        (
+            Method::PATCH,
+            "/api/v1/spots/{id}",
+            Some(r#"{"title":"Updated summit"}"#),
+        ),
+        (Method::DELETE, "/api/v1/spots/{id}", None),
+        (
+            Method::POST,
+            "/api/v1/spots/{id}/links",
+            Some(r#"{"url":"https://example.com/trail"}"#),
+        ),
+        (
+            Method::PATCH,
+            "/api/v1/links/{link_id}",
+            Some(r#"{"title":"Route guide"}"#),
+        ),
+        (Method::DELETE, "/api/v1/links/{link_id}", None),
+        (
+            Method::PATCH,
+            "/api/v1/lists/{id}",
+            Some(r#"{"name":"Weekend hikes"}"#),
+        ),
+        (Method::DELETE, "/api/v1/lists/{id}", None),
+        (
+            Method::PUT,
+            "/api/v1/spots/{id}/lists",
+            Some(r#"{"list_ids":[]}"#),
+        ),
+        (Method::PUT, "/api/v1/lists/{list_id}/spots/{spot_id}", None),
+        (
+            Method::DELETE,
+            "/api/v1/lists/{list_id}/spots/{spot_id}",
+            None,
+        ),
+        (
+            Method::POST,
+            "/api/v1/spots/{id}/visits",
+            Some(r#"{"visited_on":"2026-02-13","notes":"Snow on the pass"}"#),
+        ),
+        (
+            Method::PATCH,
+            "/api/v1/visits/{visit_id}",
+            Some(r#"{"notes":"Clear at the summit"}"#),
+        ),
+        (Method::DELETE, "/api/v1/visits/{visit_id}", None),
+    ];
+
+    let mut undocumented = Vec::new();
+    for (method, path, body) in cases {
+        let uri = ["{id}", "{list_id}", "{spot_id}", "{link_id}", "{visit_id}"]
+            .into_iter()
+            .fold(path.to_owned(), |uri, param| {
+                uri.replace(param, "invalid-id")
+            });
+        let operation = format!("{method} {path}");
+        let response = request(&app, method.clone(), uri, body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{operation}");
+        let error = json_response(response, StatusCode::BAD_REQUEST).await;
+        assert_eq!(error["code"], "validation_error", "{operation}");
+        let verb = method.as_str().to_ascii_lowercase();
+        let response_schema = &spec["paths"][path][verb]["responses"]["400"]["content"]["application/json"]
+            ["schema"]["$ref"];
+        if response_schema != "#/components/schemas/ApiErrorBody" {
+            undocumented.push(operation);
+        }
+    }
+    assert!(
+        undocumented.is_empty(),
+        "Missing JSON 400 responses: {undocumented:?}"
+    );
+}
+
+#[tokio::test]
+async fn openapi_spec_exposes_security_schemes_and_all_v0_routes() {
+    let json = serde_json::to_value(build_openapi()).unwrap();
+    assert!(json["components"]["securitySchemes"]["bearerAuth"].is_object());
+    assert!(json["components"]["securitySchemes"]["cookieAuth"].is_object());
+    assert!(json["paths"]["/api/v1/config"].is_null());
+    for path in [
+        "/healthz",
+        "/api/v1/auth/status",
+        "/api/v1/auth/session",
+        "/api/v1/auth/logout",
+        "/api/v1/spots",
+        "/api/v1/spots/{id}",
+        "/api/v1/spots/{id}/links",
+        "/api/v1/links/{link_id}",
+        "/api/v1/lists",
+        "/api/v1/lists/{id}",
+        "/api/v1/spots/{id}/lists",
+        "/api/v1/lists/{list_id}/spots/{spot_id}",
+        "/api/v1/spots/{id}/visits",
+        "/api/v1/visits/{visit_id}",
+        "/api/v1/resolve-url",
+        "/api/v1/geocode",
+        "/api/v1/reverse-geocode",
+        "/api/v1/tiles/{view}/{z}/{x}/{y}",
+    ] {
+        assert!(
+            json["paths"][path].is_object(),
+            "missing OpenAPI path {path}"
+        );
+    }
+}

@@ -101,6 +101,7 @@ pub async fn update_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "List deleted"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "List not found", body = ApiErrorBody)
     )
@@ -122,6 +123,7 @@ pub async fn delete_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Spot list memberships replaced", body = SetSpotListsPayload),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot or list not found", body = ApiErrorBody)
     )
@@ -146,6 +148,7 @@ pub async fn set_spot_lists(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot added to list"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot or list not found", body = ApiErrorBody)
     )
@@ -170,6 +173,7 @@ pub async fn add_spot_to_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot removed from list"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "List not found", body = ApiErrorBody)
     )

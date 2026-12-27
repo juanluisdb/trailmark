@@ -71,8 +71,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         "explicitly-unauthenticated"
     };
-    tracing::info!(%bind, %db_path, auth_mode, "starting trailmark server");
     let listener = tokio::net::TcpListener::bind(bind).await?;
+    let address = listener.local_addr()?;
+    if bind.port() == 0 {
+        // Report the selected port to launchers only after a successful bind.
+        println!("http://{address}");
+    }
+    tracing::info!(%address, %db_path, auth_mode, "starting trailmark server");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

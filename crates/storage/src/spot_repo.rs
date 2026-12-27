@@ -2,7 +2,9 @@ use std::str::FromStr;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use domain::{
     CreateSpotInput, DomainError, ListSpotsFilter, LngFilter, Paginated, PatchField, Spot,
@@ -14,41 +16,109 @@ use crate::list_repo::{fetch_list_ids_for_spot, fetch_list_ids_for_spots};
 use crate::visit_repo::{fetch_visit_aggregates_for_spots, fetch_visits_for_spot};
 use crate::{Storage, StorageError, format_rfc3339, parse_rfc3339};
 
+pub enum SpotCreation {
+    Created(SpotDetail),
+    Replayed(SpotDetail),
+}
+
+fn insert_spot(
+    tx: &rusqlite::Transaction<'_>,
+    input: CreateSpotInput,
+) -> Result<SpotDetail, StorageError> {
+    let id = SpotId::new();
+    let now = OffsetDateTime::now_utc();
+    let now_str = format_rfc3339(now)?;
+    tx.execute(
+        "INSERT INTO spots (id, title, location_label, lat, lng, status, summary, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            id.to_string(),
+            input.title.as_str(),
+            input.location_label.as_deref(),
+            input.coords.lat,
+            input.coords.lng,
+            input.status.as_str(),
+            input.summary.as_deref(),
+            now_str,
+            now_str,
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO spots_fts (spot_id, title, location_label, summary) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![
+            id.to_string(),
+            input.title.as_str(),
+            input.location_label.as_deref().unwrap_or(""),
+            input.summary.as_deref().unwrap_or(""),
+        ],
+    )?;
+    let detail = fetch_spot_detail(tx, id)?
+        .ok_or_else(|| StorageError::Internal("inserted spot missing".into()))?;
+    Ok(detail)
+}
+
+// A stable field order binds a key to the original, normalized request even after edits.
+fn creation_fingerprint(input: &CreateSpotInput) -> Result<[u8; 32], StorageError> {
+    let payload = serde_json::to_vec(&(
+        input.title.as_str(),
+        &input.location_label,
+        input.coords.lat,
+        input.coords.lng,
+        input.status.as_str(),
+        &input.summary,
+    ))
+    .map_err(|e| StorageError::Internal(format!("serialize creation request: {e}")))?;
+    Ok(Sha256::digest(payload).into())
+}
+
 impl Storage {
     pub async fn create_spot(&self, input: CreateSpotInput) -> Result<SpotDetail, StorageError> {
         self.run(move |conn| {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let id = SpotId::new();
-            let now = OffsetDateTime::now_utc();
-            let now_str = format_rfc3339(now)?;
-            tx.execute(
-                "INSERT INTO spots (id, title, location_label, lat, lng, status, summary, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                rusqlite::params![
-                    id.to_string(),
-                    input.title.as_str(),
-                    input.location_label.as_deref(),
-                    input.coords.lat,
-                    input.coords.lng,
-                    input.status.as_str(),
-                    input.summary.as_deref(),
-                    now_str,
-                    now_str,
-                ],
-            )?;
-            tx.execute(
-                "INSERT INTO spots_fts (spot_id, title, location_label, summary) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    id.to_string(),
-                    input.title.as_str(),
-                    input.location_label.as_deref().unwrap_or(""),
-                    input.summary.as_deref().unwrap_or(""),
-                ],
-            )?;
-            let detail = fetch_spot_detail(&tx, id)?
-                .ok_or_else(|| StorageError::Internal("inserted spot missing".into()))?;
+            let detail = insert_spot(&tx, input)?;
             tx.commit()?;
             Ok(detail)
+        })
+        .await
+    }
+
+    pub async fn create_spot_once(
+        &self,
+        request_id: Uuid,
+        input: CreateSpotInput,
+    ) -> Result<SpotCreation, StorageError> {
+        let fingerprint = creation_fingerprint(&input)?;
+        self.run(move |conn| {
+            let key = request_id.to_string();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let previous = tx
+                .query_row(
+                    "SELECT fingerprint, spot_id FROM spot_creations WHERE request_id = ?1",
+                    [&key],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?;
+            if let Some((original, stored_id)) = previous {
+                let stored_id = stored_id
+                    .ok_or_else(|| DomainError::Conflict("the saved spot was deleted".into()))?;
+                if original != fingerprint {
+                    return Err(DomainError::Conflict(
+                        "request ID already used for a different spot payload".into(),
+                    )
+                    .into());
+                }
+                let detail = fetch_spot_detail(&tx, SpotId::from_str(&stored_id)?)?
+                    .ok_or_else(|| StorageError::Internal("missing spot for creation".into()))?;
+                return Ok(SpotCreation::Replayed(detail));
+            }
+
+            let detail = insert_spot(&tx, input)?;
+            tx.execute(
+                "INSERT INTO spot_creations (request_id, fingerprint, spot_id) VALUES (?1, ?2, ?3)",
+                rusqlite::params![key, fingerprint.as_slice(), detail.spot.id.to_string()],
+            )?;
+            tx.commit()?;
+            Ok(SpotCreation::Created(detail))
         })
         .await
     }
@@ -555,9 +625,60 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn visits_auto_promote_want_to_go_respect_archived_and_index_fts5_with_diacritics() {
+    async fn logging_visits_promotes_want_to_go_and_keeps_archived_spots_archived() {
         let storage = Storage::open_in_memory().unwrap();
+        let active = save_fixture(
+            &storage,
+            "Peña Telera",
+            42.66,
+            -0.35,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
+        let archived = save_fixture(
+            &storage,
+            "Old Closed Trail",
+            42.1,
+            0.1,
+            SpotStatus::Archived,
+            None,
+        )
+        .await;
 
+        storage
+            .create_visit(
+                active,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
+                    rating: Some(Rating::new(4).unwrap()),
+                    notes: "Loved the turquoise ibón at sunrise".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let after = storage.get_spot(active).await.unwrap();
+        assert_eq!(after.spot.status, SpotStatus::Done);
+
+        storage
+            .create_visit(
+                archived,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2025-05-01").unwrap(),
+                    rating: Some(Rating::new(2).unwrap()),
+                    notes: "Trail washed out".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let archived_after = storage.get_spot(archived).await.unwrap();
+        assert_eq!(archived_after.spot.status, SpotStatus::Archived);
+    }
+
+    #[tokio::test]
+    async fn visits_are_newest_first_and_last_rating_ignores_a_newer_unrated_visit() {
+        let storage = Storage::open_in_memory().unwrap();
         let active = storage
             .create_spot(CreateSpotInput {
                 title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
@@ -565,17 +686,6 @@ mod tests {
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
                 status: SpotStatus::WantToGo,
                 summary: Some("Aragón classic".into()),
-            })
-            .await
-            .unwrap();
-
-        let archived = storage
-            .create_spot(CreateSpotInput {
-                title: SpotTitle::parse("Old Closed Trail").unwrap(),
-                location_label: None,
-                coords: Coordinates::new(42.1, 0.1).unwrap(),
-                status: SpotStatus::Archived,
-                summary: None,
             })
             .await
             .unwrap();
@@ -606,47 +716,16 @@ mod tests {
             .unwrap();
 
         let after = storage.get_spot(active.spot.id).await.unwrap();
-        assert_eq!(after.spot.status, SpotStatus::Done);
-        assert_eq!(after.visits.len(), 2);
-        assert_eq!(after.visits[0].id, v2.id);
+        let visit_ids: Vec<_> = after.visits.iter().map(|visit| visit.id).collect();
+        assert_eq!(visit_ids, [v2.id, v1.id]);
 
-        // Archived spot must NOT be unarchived when logging a visit.
-        storage
-            .create_visit(
-                archived.spot.id,
-                CreateVisitInput {
-                    visited_on: VisitDate::parse("2025-05-01").unwrap(),
-                    rating: Some(Rating::new(2).unwrap()),
-                    notes: "Trail washed out".into(),
-                },
-            )
+        let page = storage
+            .list_spots(ListSpotsFilter::default())
             .await
             .unwrap();
-        let archived_after = storage.get_spot(archived.spot.id).await.unwrap();
-        assert_eq!(archived_after.spot.status, SpotStatus::Archived);
-
-        // FTS5 diacritic-insensitive search across both spot title/summary AND visit notes + hyphenated query.
-        let by_visit_note = storage
-            .list_spots(ListSpotsFilter {
-                query: Some("ibon".into()),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        assert_eq!(by_visit_note.items.len(), 1);
-        assert_eq!(by_visit_note.items[0].id, active.spot.id);
-        assert_eq!(by_visit_note.items[0].visit_count, 2);
-        assert_eq!(by_visit_note.items[0].last_rating, Some(4));
-
-        let by_hyphen_and_accent = storage
-            .list_spots(ListSpotsFilter {
-                query: Some("Pena GR-11 Aragon".into()),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        assert_eq!(by_hyphen_and_accent.items.len(), 1);
-        assert_eq!(by_hyphen_and_accent.items[0].id, active.spot.id);
+        assert_eq!(page.items[0].id, active.spot.id);
+        assert_eq!(page.items[0].visit_count, 2);
+        assert_eq!(page.items[0].last_rating, Some(4));
 
         // Clearing rating on v1 via PatchField::Null updates last_rating to None.
         storage
@@ -660,13 +739,58 @@ mod tests {
             .await
             .unwrap();
         let refreshed = storage
+            .list_spots(ListSpotsFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(refreshed.items[0].id, active.spot.id);
+        assert_eq!(refreshed.items[0].last_rating, None);
+    }
+
+    #[tokio::test]
+    async fn fts_matches_diacritics_and_hyphens_in_spot_fields_and_visit_notes() {
+        let storage = Storage::open_in_memory().unwrap();
+        let active = storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
+                location_label: Some("Huesca, Spain".into()),
+                coords: Coordinates::new(42.66, -0.35).unwrap(),
+                status: SpotStatus::WantToGo,
+                summary: Some("Aragón classic".into()),
+            })
+            .await
+            .unwrap();
+
+        storage
+            .create_visit(
+                active.spot.id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
+                    rating: Some(Rating::new(4).unwrap()),
+                    notes: "Loved the turquoise ibón at sunrise".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let by_visit_note = storage
             .list_spots(ListSpotsFilter {
-                query: Some("turquoise".into()),
+                query: Some("ibon".into()),
                 ..Default::default()
             })
             .await
             .unwrap();
-        assert_eq!(refreshed.items[0].last_rating, None);
+        assert_eq!(by_visit_note.items.len(), 1);
+        assert_eq!(by_visit_note.items[0].id, active.spot.id);
+
+        let by_hyphen_and_accent = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("Pena GR-11 Aragon".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(by_hyphen_and_accent.items.len(), 1);
+        assert_eq!(by_hyphen_and_accent.items[0].id, active.spot.id);
     }
 
     #[tokio::test]
@@ -702,42 +826,102 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
     }
 
+    async fn save_fixture(
+        storage: &Storage,
+        title: &str,
+        lat: f64,
+        lng: f64,
+        status: SpotStatus,
+        summary: Option<&str>,
+    ) -> domain::SpotId {
+        storage
+            .create_spot(CreateSpotInput {
+                title: SpotTitle::parse(title).unwrap(),
+                location_label: None,
+                coords: Coordinates::new(lat, lng).unwrap(),
+                status,
+                summary: summary.map(str::to_owned),
+            })
+            .await
+            .unwrap()
+            .spot
+            .id
+    }
+
     #[tokio::test]
-    async fn pagination_antimeridian_fts_cleanup_sorted_lists_and_read_only_backup_errors() {
+    async fn status_filter_returns_only_the_matching_spot() {
+        let db = Storage::open_in_memory().unwrap();
+        let wanted = save_fixture(&db, "Summit", 42.0, 2.0, SpotStatus::Done, None).await;
+        save_fixture(&db, "Lake", 42.0, 2.0, SpotStatus::WantToGo, None).await;
+        save_fixture(&db, "Pass", 42.0, 2.0, SpotStatus::Archived, None).await;
+        let page = db
+            .list_spots(ListSpotsFilter {
+                status: Some(SpotStatus::Done),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ids: Vec<_> = page.items.iter().map(|s| s.id).collect();
+        assert_eq!(ids, [wanted]);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_spot_removes_its_search_rows_and_preserves_others() {
+        let db = Storage::open_in_memory().unwrap();
+        let gone = save_fixture(&db, "Lake", 42.0, 2.0, SpotStatus::Done, None).await;
+        let kept = save_fixture(&db, "Pass", 42.0, 2.0, SpotStatus::Done, None).await;
+        for id in [gone, kept] {
+            db.create_visit(
+                id,
+                CreateVisitInput {
+                    visited_on: VisitDate::parse("2026-03-01").unwrap(),
+                    rating: None,
+                    notes: "orchids".into(),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        db.delete_spot(gone).await.unwrap();
+        for (id, expected) in [(gone, (0, 0)), (kept, (1, 1))] {
+            let counts: (i64, i64) = db
+                .run(move |conn| {
+                    conn.query_row(
+                        "SELECT (SELECT COUNT(*) FROM spots_fts WHERE spot_id = ?1),
+                                (SELECT COUNT(*) FROM visits_fts WHERE spot_id = ?1)",
+                        [id.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .map_err(StorageError::from)
+                })
+                .await
+                .unwrap();
+            assert_eq!(counts, expected, "index rows for {id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_pagination_preserves_descending_id_order_across_pages() {
         let storage = Storage::open_in_memory().unwrap();
-
-        let s1 = storage
-            .create_spot(CreateSpotInput {
-                title: SpotTitle::parse("Fiji East").unwrap(),
-                location_label: None,
-                coords: Coordinates::new(-18.0, 178.0).unwrap(),
-                status: SpotStatus::WantToGo,
-                summary: Some("alpha summary".into()),
-            })
-            .await
-            .unwrap();
-        let s2 = storage
-            .create_spot(CreateSpotInput {
-                title: SpotTitle::parse("Samoa West").unwrap(),
-                location_label: None,
-                coords: Coordinates::new(-14.0, -172.0).unwrap(),
-                status: SpotStatus::WantToGo,
-                summary: None,
-            })
-            .await
-            .unwrap();
-        let s3 = storage
-            .create_spot(CreateSpotInput {
-                title: SpotTitle::parse("Pyrenees").unwrap(),
-                location_label: None,
-                coords: Coordinates::new(42.6, 0.1).unwrap(),
-                status: SpotStatus::WantToGo,
-                summary: None,
-            })
-            .await
-            .unwrap();
-
-        // Cursor pagination traverses all 3 spots without overlap or omission
+        let s1 = save_fixture(
+            &storage,
+            "Fiji East",
+            -18.0,
+            178.0,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
+        let s2 = save_fixture(
+            &storage,
+            "Samoa West",
+            -14.0,
+            -172.0,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
+        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, SpotStatus::WantToGo, None).await;
         let p1 = storage
             .list_spots(ListSpotsFilter {
                 limit: 2,
@@ -758,7 +942,119 @@ mod tests {
         assert_eq!(p2.items.len(), 1);
         assert!(p2.next_cursor.is_none());
 
-        // Wrapped antimeridian bbox includes 178° and -172° while excluding 0.1°
+        let mut expected = [s1, s2, s3];
+        expected.sort_unstable_by(|a, b| b.cmp(a));
+        let actual: Vec<_> = p1
+            .items
+            .iter()
+            .chain(&p2.items)
+            .map(|spot| spot.id)
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    fn statuses() -> impl proptest::strategy::Strategy<Value = SpotStatus> {
+        use proptest::prelude::*;
+        prop_oneof![
+            Just(SpotStatus::WantToGo),
+            Just(SpotStatus::Done),
+            Just(SpotStatus::Archived),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(48))]
+
+        #[test]
+        fn sqlite_pages_match_filtered_and_sorted_reference(
+            points in proptest::collection::vec((-90_i32..=90, -180_i32..=180, statuses()), 0..15),
+            status in proptest::option::of(statuses()),
+            min_lat in -75_i32..=-5,
+            max_lat in 5_i32..=75,
+            west in 90_i32..=170,
+            width in 100_i32..=190,
+            page_size in 2_u32..=10,
+        ) {
+            use proptest::prelude::*;
+
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            rt.block_on(async {
+                let storage = Storage::open_in_memory().unwrap();
+                let mut fixtures = Vec::new();
+                // Include both longitude ranges and latitude boundaries in every run.
+                let anchor_status = status.unwrap_or(SpotStatus::Done);
+                let anchors = [
+                    (min_lat, west, anchor_status),
+                    (max_lat, west + width - 360, anchor_status),
+                    (0, west + 1, anchor_status),
+                    (0, west, SpotStatus::WantToGo),
+                    (0, west, SpotStatus::Archived),
+                    (min_lat - 1, west, anchor_status),
+                ];
+                for (i, (lat, lng, status)) in points.into_iter().chain(anchors).enumerate() {
+                    let id = save_fixture(
+                        &storage, &format!("Peak {i}"), f64::from(lat), f64::from(lng), status, None,
+                    ).await;
+                    fixtures.push((id, lat, lng, status));
+                }
+
+                for (west, width) in [(west, width), (-100, width)] {
+                    let bbox = BBox::parse(&format!("{west},{min_lat},{},{max_lat}", west + width)).unwrap();
+                    let mut expected: Vec<_> = fixtures.iter().filter_map(|&(id, lat, lng, spot_status)| {
+                        let offset = (lng - west).rem_euclid(360);
+                        ((min_lat..=max_lat).contains(&lat) && offset <= width
+                            && status.is_none_or(|required| spot_status == required)).then_some(id)
+                    }).collect();
+                    expected.sort_unstable_by(|a, b| b.cmp(a));
+
+                    for limit in [1, page_size] {
+                        let mut cursor = None;
+                        let mut actual = Vec::new();
+                        for _ in 0..=expected.len() {
+                            let page = storage.list_spots(ListSpotsFilter {
+                                bbox: Some(bbox), status, limit, cursor, ..Default::default()
+                            }).await.unwrap();
+                            prop_assert!(page.items.len() <= limit as usize);
+                            actual.extend(page.items.iter().map(|spot| spot.id));
+                            match page.next_cursor {
+                                Some(next) => cursor = Some(next.parse().unwrap()),
+                                None => {
+                                    cursor = None;
+                                    break;
+                                }
+                            }
+                        }
+                        prop_assert!(cursor.is_none(), "pagination did not terminate for {:?}", bbox);
+                        prop_assert_eq!(&actual, &expected, "bbox {:?}, status {:?}, page size {}", bbox, status, limit);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
+
+    #[tokio::test]
+    async fn wrapped_bbox_includes_both_sides_of_the_antimeridian() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s1 = save_fixture(
+            &storage,
+            "Fiji East",
+            -18.0,
+            178.0,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
+        let s2 = save_fixture(
+            &storage,
+            "Samoa West",
+            -14.0,
+            -172.0,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
+        let s3 = save_fixture(&storage, "Central", -14.0, 0.1, SpotStatus::WantToGo, None).await;
         let pacific = storage
             .list_spots(ListSpotsFilter {
                 bbox: Some(BBox::parse("170,-25,195,-10").unwrap()),
@@ -768,14 +1064,26 @@ mod tests {
             .unwrap();
         let pacific_ids: Vec<_> = pacific.items.iter().map(|s| s.id).collect();
         assert_eq!(pacific_ids.len(), 2);
-        assert!(pacific_ids.contains(&s1.spot.id));
-        assert!(pacific_ids.contains(&s2.spot.id));
-        assert!(!pacific_ids.contains(&s3.spot.id));
+        assert!(pacific_ids.contains(&s1));
+        assert!(pacific_ids.contains(&s2));
+        assert!(!pacific_ids.contains(&s3));
+    }
 
-        // Updating summary replaces FTS5 entry; deleting spot removes both spots_fts & visits_fts
+    #[tokio::test]
+    async fn summary_update_replaces_indexed_terms() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s1 = save_fixture(
+            &storage,
+            "Fiji East",
+            -18.0,
+            178.0,
+            SpotStatus::WantToGo,
+            Some("alpha summary"),
+        )
+        .await;
         storage
             .update_spot(
-                s1.spot.id,
+                s1,
                 UpdateSpotInput {
                     summary: PatchField::Value("beta summary".into()),
                     ..Default::default()
@@ -798,11 +1106,31 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(new_term.items.len(), 1);
+        assert_eq!(
+            new_term
+                .items
+                .iter()
+                .map(|spot| spot.id)
+                .collect::<Vec<_>>(),
+            [s1]
+        );
+    }
 
+    #[tokio::test]
+    async fn deleting_a_visit_removes_its_search_term() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s1 = save_fixture(
+            &storage,
+            "Fiji East",
+            -18.0,
+            178.0,
+            SpotStatus::WantToGo,
+            None,
+        )
+        .await;
         let v = storage
             .create_visit(
-                s1.spot.id,
+                s1,
                 CreateVisitInput {
                     visited_on: VisitDate::parse("2026-08-01").unwrap(),
                     rating: Some(Rating::new(5).unwrap()),
@@ -811,6 +1139,17 @@ mod tests {
             )
             .await
             .unwrap();
+        let indexed = storage
+            .list_spots(ListSpotsFilter {
+                query: Some("uniquevisitword".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            indexed.items.iter().map(|spot| spot.id).collect::<Vec<_>>(),
+            [s1]
+        );
         storage.delete_visit(v.id).await.unwrap();
         let after_del_visit = storage
             .list_spots(ListSpotsFilter {
@@ -820,8 +1159,12 @@ mod tests {
             .await
             .unwrap();
         assert!(after_del_visit.items.is_empty());
+    }
 
-        // set_spot_lists returns list IDs sorted by list name_norm ASC
+    #[tokio::test]
+    async fn set_spot_lists_returns_ids_in_normalized_name_order() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, SpotStatus::WantToGo, None).await;
         let z_list = storage
             .create_list(ListName::parse("Zermatt").unwrap())
             .await
@@ -831,17 +1174,23 @@ mod tests {
             .await
             .unwrap();
         let returned = storage
-            .set_spot_lists(s3.spot.id, vec![z_list.id, a_list.id])
+            .set_spot_lists(s3, vec![z_list.id, a_list.id])
             .await
             .unwrap();
         assert_eq!(returned, vec![a_list.id, z_list.id]);
+    }
 
-        // backup_file_read_only rejects missing source and self-overwrite
+    #[tokio::test]
+    async fn read_only_backup_rejects_missing_source() {
         let missing =
             std::env::temp_dir().join(format!("does-not-exist-{}.db", uuid::Uuid::now_v7()));
         let dest = std::env::temp_dir().join(format!("backup-dest-{}.db", uuid::Uuid::now_v7()));
         assert!(Storage::backup_file_read_only(&missing, &dest).is_err());
+    }
 
+    #[tokio::test]
+    async fn read_only_backup_rejects_source_overwrite_and_copies_to_another_file() {
+        let dest = std::env::temp_dir().join(format!("backup-dest-{}.db", uuid::Uuid::now_v7()));
         let file_db = std::env::temp_dir().join(format!("live-src-{}.db", uuid::Uuid::now_v7()));
         let live = Storage::open_file(&file_db).unwrap();
         let _ = live
