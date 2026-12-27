@@ -8,7 +8,10 @@ COPY web/ ./
 RUN pnpm build
 
 # Stage 2: Build Rust release binary
-FROM rust:1.101.0-bookworm AS rust-builder
+FROM rust:1.100.1-bookworm AS rust-builder
+# The official Bookworm images can lag the compiler release pinned in mise.toml.
+ENV RUSTUP_TOOLCHAIN=1.101.0
+RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
