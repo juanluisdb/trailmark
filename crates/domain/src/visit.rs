@@ -14,17 +14,13 @@ impl VisitDate {
         let trimmed = raw.trim();
         let fmt = time::format_description::well_known::Iso8601::DATE;
         // Strict YYYY-MM-DD check (Iso8601::DATE also accepts ordinal/week forms otherwise).
-        if trimmed.len() != 10
-            || trimmed.as_bytes()[4] != b'-'
-            || trimmed.as_bytes()[7] != b'-'
-        {
+        if trimmed.len() != 10 || trimmed.as_bytes()[4] != b'-' || trimmed.as_bytes()[7] != b'-' {
             return Err(DomainError::Validation(format!(
                 "visited_on must be YYYY-MM-DD, got '{trimmed}'"
             )));
         }
-        let date = Date::parse(trimmed, &fmt).map_err(|_| {
-            DomainError::Validation(format!("invalid calendar date '{trimmed}'"))
-        })?;
+        let date = Date::parse(trimmed, &fmt)
+            .map_err(|_| DomainError::Validation(format!("invalid calendar date '{trimmed}'")))?;
         Ok(Self(date))
     }
 

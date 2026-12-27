@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -14,7 +14,9 @@ use domain::{
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
-use crate::extract::{AppJson, AppQuery, deserialize_non_null_opt};
+use crate::extract::{AppJson, AppPath, AppQuery, deserialize_non_null_opt};
+use storage::spot_repo::SpotCreation;
+use uuid::Uuid;
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -111,15 +113,51 @@ pub async fn create_spot(
     State(state): State<AppState>,
     AppJson(req): AppJson<CreateSpotRequest>,
 ) -> Result<(StatusCode, Json<SpotDetail>), ApiError> {
-    let input = CreateSpotInput {
-        title: SpotTitle::parse(req.title)?,
-        location_label: normalize_location_label(req.location_label)?,
-        coords: Coordinates::new(req.lat, req.lng)?,
-        status: req.status,
-        summary: normalize_summary(req.summary)?,
-    };
-    let created = state.storage.create_spot(input).await?;
+    let created = state.storage.create_spot(req.into_input()?).await?;
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+impl CreateSpotRequest {
+    fn into_input(self) -> Result<CreateSpotInput, ApiError> {
+        Ok(CreateSpotInput {
+            title: SpotTitle::parse(self.title)?,
+            location_label: normalize_location_label(self.location_label)?,
+            coords: Coordinates::new(self.lat, self.lng)?,
+            status: self.status,
+            summary: normalize_summary(self.summary)?,
+        })
+    }
+}
+
+/// Retry the same creation with the same UUID and payload. Replays return the current spot.
+#[utoipa::path(
+    put,
+    path = "/api/v1/spot-creations/{request_id}",
+    params(("request_id" = Uuid, Path, description = "Fresh UUID per intentional save, reused on retry")),
+    request_body = CreateSpotRequest,
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
+    responses(
+        (status = 201, description = "Spot created", body = SpotDetail),
+        (status = 200, description = "Already created", body = SpotDetail),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
+        (status = 409, description = "Different payload or deleted spot", body = ApiErrorBody),
+        (status = 413, description = "Request exceeds 256 KiB", body = ApiErrorBody)
+    )
+)]
+pub async fn create_spot_once(
+    State(state): State<AppState>,
+    AppPath(request_id): AppPath<Uuid>,
+    AppJson(req): AppJson<CreateSpotRequest>,
+) -> Result<(StatusCode, Json<SpotDetail>), ApiError> {
+    let result = state
+        .storage
+        .create_spot_once(request_id, req.into_input()?)
+        .await?;
+    Ok(match result {
+        SpotCreation::Created(spot) => (StatusCode::CREATED, Json(spot)),
+        SpotCreation::Replayed(spot) => (StatusCode::OK, Json(spot)),
+    })
 }
 
 #[utoipa::path(
@@ -129,6 +167,7 @@ pub async fn create_spot(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Spot detail", body = SpotDetail),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
     )
@@ -210,6 +249,7 @@ pub async fn update_spot(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot deleted"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
     )

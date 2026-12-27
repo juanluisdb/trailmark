@@ -1,14 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import * as Popover from '@radix-ui/react-popover';
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  Dialog,
+  DialogTitle,
+} from '@radix-ui/react-dialog';
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenu,
+  DropdownMenuTrigger,
+} from '@radix-ui/react-dropdown-menu';
+import { PopoverContent, PopoverPortal, Popover, PopoverTrigger } from '@radix-ui/react-popover';
 import { Folder, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { api, type List } from '../api/client';
+import { api } from '../api/client';
+import type { List } from '../api/client';
 
 interface ListManagerProps {
-  lists: List[];
+  lists: Array<List>;
   selectedListId: string | null;
   onSelectList: (listId: string | null) => void;
   onChanged: () => Promise<void>;
@@ -38,7 +53,9 @@ export function ListManager({
 
   const updateOverflow = useCallback(() => {
     const el = stripRef.current;
-    if (!el) return;
+    if (!el) {
+      return;
+    }
     setHasLeftOverflow(el.scrollLeft > 4);
     setHasRightOverflow(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
   }, []);
@@ -50,7 +67,9 @@ export function ListManager({
       typeof ResizeObserver !== 'undefined' && el
         ? new ResizeObserver(() => updateOverflow())
         : null;
-    if (observer && el) observer.observe(el);
+    if (observer && el) {
+      observer.observe(el);
+    }
     window.addEventListener('resize', updateOverflow);
     return () => {
       observer?.disconnect();
@@ -60,7 +79,9 @@ export function ListManager({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || creating) return;
+    if (!newName.trim() || creating) {
+      return;
+    }
     setCreating(true);
     try {
       const { error } = await api.POST('/api/v1/lists', {
@@ -87,9 +108,13 @@ export function ListManager({
 
   const handleConfirmRename = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!renameDialogList) return;
+    if (!renameDialogList) {
+      return;
+    }
     const clean = renameDialogName.trim();
-    if (!clean || savingRename) return;
+    if (!clean || savingRename) {
+      return;
+    }
     setSavingRename(true);
     try {
       const { error } = await api.PATCH('/api/v1/lists/{id}', {
@@ -111,7 +136,9 @@ export function ListManager({
   };
 
   const performDelete = async (list: List) => {
-    if (deletingListId) return;
+    if (deletingListId) {
+      return;
+    }
     setDeletingListId(list.id);
     try {
       const { error } = await api.DELETE('/api/v1/lists/{id}', {
@@ -219,8 +246,8 @@ export function ListManager({
       </div>
 
       {activeList && (
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <button
               type="button"
               aria-label={`Actions for list ${activeList.name}`}
@@ -229,33 +256,33 @@ export function ListManager({
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
+          </DropdownMenuTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuContent
               align="end"
               sideOffset={6}
               className="dropdown-animated z-40 min-w-[148px] rounded-xl bg-white p-1"
               style={{ boxShadow: 'var(--shadow-panel)' }}
             >
-              <DropdownMenu.Item
+              <DropdownMenuItem
                 onSelect={() => openRenameDialog(activeList)}
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#18181B] outline-none hover:bg-[#F7F7F5] focus:bg-[#F7F7F5]"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#52525B]" /> Rename list
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 onSelect={() => requestDelete(activeList)}
                 className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#B91C1C] outline-none hover:bg-red-50 focus:bg-red-50"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Delete list
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenuPortal>
+        </DropdownMenu>
       )}
 
-      <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger asChild>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
           <button
             type="button"
             aria-label="Manage lists"
@@ -268,9 +295,9 @@ export function ListManager({
               <SlidersHorizontal className="h-3.5 w-3.5" />
             )}
           </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
             align="end"
             sideOffset={6}
             className="popover-animated z-30 w-72 rounded-xl bg-white p-3"
@@ -279,7 +306,7 @@ export function ListManager({
             <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
               <Folder className="h-3.5 w-3.5 text-[#1F5E3B]" /> Manage lists
             </p>
-            <form onSubmit={handleCreate} className="mb-2.5 flex gap-1.5">
+            <form onSubmit={(event) => void handleCreate(event)} className="mb-2.5 flex gap-1.5">
               <label htmlFor="new-list-name" className="sr-only">
                 New list name
               </label>
@@ -315,8 +342,7 @@ export function ListManager({
                       }}
                       className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-[#18181B] hover:bg-[#F7F7F5]"
                     >
-                      {l.name}{' '}
-                      <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
+                      {l.name} <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
@@ -340,11 +366,11 @@ export function ListManager({
                 ))}
               </ul>
             )}
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
+          </PopoverContent>
+        </PopoverPortal>
+      </Popover>
 
-      <Dialog.Root
+      <Dialog
         open={renameDialogList !== null}
         onOpenChange={(next) => {
           if (!next) {
@@ -353,15 +379,13 @@ export function ListManager({
           }
         }}
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
-          <Dialog.Content
+        <DialogPortal>
+          <DialogOverlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
+          <DialogContent
             className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <Dialog.Title className="text-sm font-semibold text-[#18181B]">
-              Rename list
-            </Dialog.Title>
+            <DialogTitle className="text-sm font-semibold text-[#18181B]">Rename list</DialogTitle>
             <form onSubmit={(e) => void handleConfirmRename(e)} className="mt-3 space-y-3">
               <label htmlFor="rename-list-dialog-input" className="sr-only">
                 List name
@@ -375,14 +399,14 @@ export function ListManager({
                 className="w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
               />
               <div className="flex justify-end gap-2">
-                <Dialog.Close asChild>
+                <DialogClose asChild>
                   <button
                     type="button"
                     className="rounded-lg bg-[#F7F7F5] px-3 py-1.5 text-xs font-medium text-[#18181B] transition-transform active:scale-[0.97]"
                   >
                     Cancel
                   </button>
-                </Dialog.Close>
+                </DialogClose>
                 <button
                   type="submit"
                   disabled={savingRename}
@@ -392,53 +416,57 @@ export function ListManager({
                 </button>
               </div>
             </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
 
-      <Dialog.Root
+      <Dialog
         open={confirmDelete !== null}
         onOpenChange={(next) => {
-          if (!next) setConfirmDelete(null);
+          if (!next) {
+            setConfirmDelete(null);
+          }
         }}
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
-          <Dialog.Content
+        <DialogPortal>
+          <DialogOverlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
+          <DialogContent
             className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <Dialog.Title className="text-sm font-semibold text-[#18181B]">
+            <DialogTitle className="text-sm font-semibold text-[#18181B]">
               Delete list “{confirmDelete?.name}”?
-            </Dialog.Title>
-            <Dialog.Description className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
+            </DialogTitle>
+            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
               This removes the list grouping ({confirmDelete?.spot_count}{' '}
               {confirmDelete?.spot_count === 1 ? 'spot' : 'spots'}). Your saved spots themselves
               will stay on your map.
-            </Dialog.Description>
+            </DialogDescription>
             <div className="mt-4 flex justify-end gap-2">
-              <Dialog.Close asChild>
+              <DialogClose asChild>
                 <button
                   type="button"
                   className="rounded-lg bg-[#F7F7F5] px-3 py-1.5 text-xs font-medium text-[#18181B] transition-transform active:scale-[0.97]"
                 >
                   Cancel
                 </button>
-              </Dialog.Close>
+              </DialogClose>
               <button
                 type="button"
                 disabled={deletingListId !== null}
                 onClick={() => {
-                  if (confirmDelete) void performDelete(confirmDelete);
+                  if (confirmDelete) {
+                    void performDelete(confirmDelete);
+                  }
                 }}
                 className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
               >
                 {deletingListId ? 'Deleting…' : 'Delete list'}
               </button>
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
     </div>
   );
 }

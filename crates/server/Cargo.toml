@@ -2,6 +2,8 @@
 name = "server"
 edition.workspace = true
 version.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "hiking"
@@ -28,4 +30,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
+tempfile = "3.27.0"
 tower.workspace = true

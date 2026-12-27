@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+head=$(git rev-parse HEAD)
+check=false
+android=false
+while read -r ref local_sha remote_ref remote_sha; do
+  [[ "$local_sha" =~ ^0+$ ]] && continue
+  [[ "$remote_ref" == refs/heads/* ]] || continue
+  if [[ "$local_sha" != "$head" ]]; then
+    echo "Check out $ref to verify it before pushing." >&2
+    exit 1
+  fi
+  check=true
+  if [[ "$remote_sha" =~ ^0+$ ]]; then
+    remote_sha=$(git merge-base HEAD refs/remotes/origin/main || git hash-object -t tree /dev/null)
+  fi
+  if ! git diff --quiet "$remote_sha" "$head" -- android crates openapi.json Cargo.toml Cargo.lock scripts/check-android.sh; then
+    android=true
+  fi
+done
+if "$check"; then
+  if ! git diff --quiet HEAD; then
+    echo 'Commit or stash tracked changes so checks run against the outgoing commit.' >&2
+    exit 1
+  fi
+  mise run check
+  if "$android"; then mise run check:android; fi
+fi

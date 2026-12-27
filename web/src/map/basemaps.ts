@@ -17,7 +17,7 @@ export const EOX_SATELLITE_TILES = [
 export const REGIONAL_TOPO_TILES = ['/api/v1/tiles/topo/{z}/{x}/{y}'];
 export const REGIONAL_SATELLITE_TILES = ['/api/v1/tiles/satellite/{z}/{x}/{y}'];
 
-export const MAP_VIEWS: readonly MapViewOption[] = [
+export const MAP_VIEWS: ReadonlyArray<MapViewOption> = [
   { id: 'map', label: 'Map' },
   { id: 'topo', label: 'Topo' },
   { id: 'satellite', label: 'Satellite' },

@@ -1,0 +1,42 @@
+[tools]
+node = "26.15.1"
+pnpm = "12.31.0"
+rust = { version = "1.101.0", components = ["rustfmt", "clippy"] }
+
+[tasks.setup]
+description = "Install locked web dependencies and local Git hooks"
+run = "scripts/setup.sh"
+
+[tasks."setup:android"]
+description = "Install the Android toolchain and resolve debug dependencies"
+run = "scripts/check-android.sh setup"
+
+[tasks.dev]
+description = "Start Vite and a temporary loopback journal"
+run = "cargo build --locked --bin hiking && cd web && node tools/dev.ts"
+
+[tasks.check]
+description = "Run Rust, contract and web checks in parallel"
+run = "scripts/check.sh"
+
+[tasks."check:android"]
+description = "Run JVM tests, Android lint and debug assembly"
+run = "scripts/check-android.sh"
+
+[tasks.e2e]
+description = "Build both halves and run Chromium with disposable journals"
+run = """
+cargo build --locked --bin hiking
+cd web
+pnpm build
+pnpm exec playwright install chromium
+pnpm e2e
+"""
+
+[tasks.generate]
+description = "Regenerate the OpenAPI contract and TS client"
+run = "scripts/api.sh generate"
+
+[tasks.fmt]
+description = "Apply rustfmt and Oxfmt"
+run = "cargo fmt --all && cd web && pnpm fmt"

@@ -162,6 +162,8 @@ fun HomeScreen(
                         DraftSpotSheetContent(
                             draft = sheet.draft,
                             lists = state.lists,
+                            pendingSave = sheet.pendingSave,
+                            saving = sheet.isSaving,
                             onSave = { title, loc, status, summary, listIds, link ->
                                 viewModel.createSpotFromDraft(title, loc, status, summary, listIds, link)
                             },
@@ -183,7 +185,7 @@ fun HomeScreen(
                                     },
                                     onStartMovePin = { viewModel.startMovePin(load.detail) },
                                     onDeleteSpot = { viewModel.deleteSpotWithUndo(load.detail) },
-                                    onSetLists = { listIds -> viewModel.setSpotLists(load.detail.id, listIds) },
+                                    onSetListMembership = { listId, included -> viewModel.setListMembership(load.detail.id, listId, included) },
                                     onAddLink = { url, title, labels ->
                                         viewModel.addLink(load.detail.id, url, title, labels)
                                     },

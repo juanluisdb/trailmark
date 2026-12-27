@@ -21,7 +21,9 @@ where
             Ok(Json(val)) => Ok(Self(val)),
             Err(JsonRejection::BytesRejection(err)) => {
                 if err.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
-                    Err(ApiError::payload_too_large("request body exceeds 256 KiB limit"))
+                    Err(ApiError::payload_too_large(
+                        "request body exceeds 256 KiB limit",
+                    ))
                 } else {
                     Err(ApiError::bad_request(err.body_text()))
                 }

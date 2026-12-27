@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -93,7 +93,11 @@ pub async fn update_visit(
     AppJson(req): AppJson<UpdateVisitRequest>,
 ) -> Result<Json<Visit>, ApiError> {
     let visit_id = VisitId::from_str(&visit_id)?;
-    let visited_on = req.visited_on.as_deref().map(VisitDate::parse).transpose()?;
+    let visited_on = req
+        .visited_on
+        .as_deref()
+        .map(VisitDate::parse)
+        .transpose()?;
     let rating = match req.rating {
         PatchField::Missing => PatchField::Missing,
         PatchField::Null => PatchField::Null,
@@ -121,6 +125,7 @@ pub async fn update_visit(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Visit deleted"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Visit not found", body = ApiErrorBody)
     )

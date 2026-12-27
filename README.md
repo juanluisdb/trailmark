@@ -1,41 +1,48 @@
 # Trailmark
 
-Personal spatial bookmark and private hiking journal — one Rust core + SQLite + OpenAPI 3.1 API + MapLibre web map, deploy-agnostic (local or single-container Docker).
+A personal map and hiking journal with a Rust API, SQLite storage, a MapLibre web app and an Android client.
 
-## Quick Start (Local)
+## Start a disposable journal
 
-```bash
-# 1. Build web UI
-cd web && pnpm install && pnpm build && cd ..
+Install [mise](https://mise.jdx.dev/getting-started.html) (on macOS, `brew install mise`) and a native build toolchain (on macOS, `xcode-select --install`). Review the repository’s mise configuration before trusting it. From the repository root, run
 
-# 2. Start Rust server (serves API + built web UI at http://127.0.0.1:8080)
-cargo run --bin hiking
+```sh
+mise trust
+mise install --locked
+mise run setup
+mise run dev
 ```
 
-For hot-reloading web development, run `cargo run --bin hiking` in one terminal and `cd web && pnpm dev` in another (`http://127.0.0.1:5173`).
+Open the URL Vite prints. Each launch starts a loopback API on an available port with its own empty SQLite file. Ctrl+C removes the temporary journal. The interactive map and geocoder use live providers. Use synthetic data for development.
 
-## Docker
+Setup uses the committed tool versions, installs web dependencies from the lockfile and enables this clone’s Git hooks. It preserves any custom hooks path. The commit hook checks staged whitespace and formatting without modifying the index. The push hook checks the outgoing branch at HEAD with a clean tracked tree. Changes to Android, Rust or the API contract also run the Android checks. Browser tests are always explicit.
 
-```bash
-# Remote / LAN hosting requires API_TOKEN (or ALLOW_UNAUTHENTICATED=true)
-API_TOKEN="your-secret-token" docker compose up --build
+## Verify a change
+
+| Command | Scope |
+| --- | --- |
+| `mise run check` | Parallel Rust formatting, Clippy, tests, API drift, web formatting, lint, types, unit tests and build |
+| `mise exec -- scripts/check.sh test` | One lane. Choose `rust`, `style`, `types`, `test` or `build` |
+| `mise run fmt` | Apply rustfmt and Oxfmt |
+| `mise run generate` | Refresh both OpenAPI artifacts from Rust |
+| `mise run check:android` | JVM tests, Android lint and debug APK |
+| `mise run e2e` | Build both apps, install Playwright Chromium and test disposable journals with local provider fixtures |
+
+For Android, install the Android SDK Command-line Tools through Android Studio. Set `ANDROID_HOME` if the SDK is outside the standard location. Run `mise trust android/mise.toml` and `mise run setup:android` to install the pinned JDK, SDK platform 37.2, build tools and platform tools, and build the app. Accept any SDK license prompts yourself.
+
+For browser failures, open the retained trace with `cd web && mise exec -- pnpm exec playwright show-trace <path-to-trace.zip>`. The browser suite uses the built web app, real API and real SQLite. The fixtures intercept map providers and serve local geocoding responses.
+
+## Use a persistent journal
+
+```sh
+(cd web && mise exec -- pnpm build)
+DB_PATH=./data/hiking.db mise exec -- cargo run --locked --bin hiking
 ```
 
-## Online SQLite Backup
+The server serves the built app at http://127.0.0.1:8080. For Docker, set a private `API_TOKEN` and run `docker compose up --build`. Back up before upgrading the server. SQLite’s online backup works while the journal is open.
 
-Uses SQLite's native Online Backup API (safe while WAL mode is active):
-
-```bash
-DB_PATH=./data/hiking.db cargo run --bin hiking -- backup ./backups/hiking-backup.db
+```sh
+DB_PATH=./data/hiking.db mise exec -- cargo run --locked --bin hiking -- backup ./backups/hiking-backup.db
 ```
 
-## Verification & OpenAPI Codegen
-
-```bash
-# Regenerate openapi.json + TypeScript API client after changing Rust routes/types
-cargo run --quiet --bin hiking -- --print-openapi > openapi.json
-cd web && pnpm gen:api && cd ..
-
-# Run clippy, Rust tests, OpenAPI drift check, TS typecheck, and Vite build
-./scripts/check.sh
-```
+Upgrade the server before installing the updated clients. Older clients can still POST spots. New drafts use a request UUID so retrying the same save after a connection loss recovers the existing spot. The clients retain the pending request in memory for the active draft. If you close the app or discard the draft, check the journal before starting another save.

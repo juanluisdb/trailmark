@@ -55,6 +55,8 @@ import java.util.Locale
 fun DraftSpotSheetContent(
     draft: DraftSpot,
     lists: List<TrailList>,
+    pendingSave: DraftSave?,
+    saving: Boolean,
     onSave: suspend (
         title: String,
         locationLabel: String?,
@@ -66,14 +68,17 @@ fun DraftSpotSheetContent(
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var title by remember(draft.coords) { mutableStateOf(draft.title) }
-    var status by remember(draft.coords) { mutableStateOf(draft.status) }
-    var summary by remember(draft.coords) { mutableStateOf(draft.summary) }
-    var selectedLists by remember(draft.coords) { mutableStateOf(draft.listIds) }
-    var submitting by remember(draft.coords) { mutableStateOf(false) }
+    var title by remember(draft.id) { mutableStateOf(draft.title) }
+    var status by remember(draft.id) { mutableStateOf(draft.status) }
+    var summary by remember(draft.id) { mutableStateOf(draft.summary) }
+    var selectedLists by remember(draft.id) { mutableStateOf(draft.listIds) }
+    var submitting by remember(draft.id) { mutableStateOf(false) }
+
+    val isSubmitting = submitting || saving
+    val canEdit = !isSubmitting && pendingSave == null
 
     LaunchedEffect(draft.title) {
-        if (title.isBlank() && draft.title.isNotBlank()) {
+        if (canEdit && title.isBlank() && draft.title.isNotBlank()) {
             title = draft.title
         }
     }
@@ -100,8 +105,11 @@ fun DraftSpotSheetContent(
                     fontWeight = FontWeight.SemiBold,
                     color = SlateInk,
                 )
-                val subtitle = draft.locationLabel
-                    ?: if (draft.isResolvingPlace) "Looking up place…" else null
+                val subtitle = if (pendingSave != null) {
+                    pendingSave.payload.locationLabel
+                } else {
+                    draft.locationLabel ?: if (draft.isResolvingPlace) "Looking up place…" else null
+                }
                 subtitle?.let {
                     Text(
                         text = it,
@@ -118,7 +126,7 @@ fun DraftSpotSheetContent(
                     color = SlateSubtle,
                 )
             }
-            IconButton(onClick = onCancel) {
+            IconButton(onClick = onCancel, enabled = !isSubmitting) {
                 Icon(imageVector = Icons.Outlined.Close, contentDescription = "Close draft")
             }
         }
@@ -160,7 +168,8 @@ fun DraftSpotSheetContent(
         }
 
         OutlinedTextField(
-            value = title,
+            value = pendingSave?.payload?.title ?: title,
+            enabled = canEdit,
             onValueChange = { title = it },
             label = { Text("Name") },
             placeholder = { Text("e.g. Pedraforca, Estany de Banyoles") },
@@ -174,7 +183,8 @@ fun DraftSpotSheetContent(
         ) {
             SpotStatus.entries.forEach { option ->
                 FilterChip(
-                    selected = status == option,
+                    enabled = canEdit,
+                    selected = (pendingSave?.payload?.status ?: status) == option,
                     onClick = { status = option },
                     label = { Text(option.displayLabel) },
                     colors = FilterChipDefaults.filterChipColors(
@@ -193,8 +203,9 @@ fun DraftSpotSheetContent(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     lists.forEach { list ->
-                        val picked = list.id in selectedLists
+                        val picked = list.id in (pendingSave?.listIds ?: selectedLists)
                         FilterChip(
+                            enabled = canEdit,
                             selected = picked,
                             onClick = {
                                 selectedLists = if (picked) selectedLists - list.id else selectedLists + list.id
@@ -211,7 +222,8 @@ fun DraftSpotSheetContent(
         }
 
         OutlinedTextField(
-            value = summary,
+            value = if (pendingSave == null) summary else pendingSave.payload.summary.orEmpty(),
+            enabled = canEdit,
             onValueChange = { summary = it },
             label = { Text("Note (optional)") },
             placeholder = { Text("Why you saved it, best season, access tips…") },
@@ -228,13 +240,14 @@ fun DraftSpotSheetContent(
         ) {
             OutlinedButton(
                 onClick = onCancel,
+                enabled = !isSubmitting,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Cancel")
             }
             Button(
                 onClick = {
-                    if (submitting) return@Button
+                    if (isSubmitting) return@Button
                     submitting = true
                     scope.launch {
                         try {
@@ -244,10 +257,16 @@ fun DraftSpotSheetContent(
                         }
                     }
                 },
-                enabled = title.isNotBlank() && !submitting,
+                enabled = (title.isNotBlank() || pendingSave != null) && !isSubmitting,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (submitting) "Saving…" else "Save spot")
+                Text(
+                    when {
+                        isSubmitting -> "Saving…"
+                        pendingSave != null -> "Retry save"
+                        else -> "Save spot"
+                    },
+                )
             }
         }
     }

@@ -1,5 +1,6 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@radix-ui/react-popover';
 import {
   Check,
   Layers,
@@ -14,21 +15,22 @@ import {
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 
-import {
-  api,
-  type List,
-  type SpotDetail,
-  type SpotStatus,
-  type SpotSummary,
-} from './api/client';
+import { readAuthStatus } from './api/auth';
+import { api } from './api/client';
+import type { SpotDetail, SpotStatus } from './api/client';
+import { invalidateJournal, listsQuery, spotQuery, spotsQuery } from './api/queries';
+import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './api/saveSpot';
+import type { AttachmentResult, SpotSaveAttempt } from './api/saveSpot';
 import { AuthGate } from './components/AuthGate';
-import { DraftSpotForm, type DraftState } from './components/DraftSpotForm';
+import { DraftSpotForm } from './components/DraftSpotForm';
+import type { DraftState } from './components/DraftSpotForm';
 import { ListManager } from './components/ListManager';
 import { SearchBar } from './components/SearchBar';
 import { SpotDetailDrawer } from './components/SpotDetailDrawer';
-import { defaultLabelsForUrl } from './lib/links';
-import { MAP_VIEWS, type MapViewId } from './map/basemaps';
-import { MapCanvas, type MapPickEvent } from './map/MapCanvas';
+import { MAP_VIEWS } from './map/basemaps';
+import type { MapViewId } from './map/basemaps';
+import { MapCanvas } from './map/MapCanvas';
+import type { MapPickEvent } from './map/MapCanvas';
 
 function cleanLocationLabel(title: string, location: string): string {
   const target = title.trim().toLowerCase();
@@ -37,7 +39,7 @@ function cleanLocationLabel(title: string, location: string): string {
     .map((p) => p.trim())
     .filter(Boolean);
   let i = 0;
-  while (i < parts.length && target && parts[i].toLowerCase() === target) {
+  while (i < parts.length && target && parts[i]?.toLowerCase() === target) {
     i += 1;
   }
   return parts.slice(i).join(', ');
@@ -48,8 +50,8 @@ export function App() {
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
 
-  const [spots, setSpots] = useState<SpotSummary[]>([]);
-  const [lists, setLists] = useState<List[]>([]);
+  const [authError, setAuthError] = useState(false);
+  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<SpotStatus | 'all'>('all');
   const [listFilter, setListFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,7 +61,6 @@ export function App() {
   const [terrain3d, setTerrain3d] = useState(false);
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedSpot, setSelectedSpot] = useState<SpotDetail | null>(null);
   const [movingPin, setMovingPin] = useState<{ lat: number; lng: number } | null>(null);
 
   const [draft, setDraft] = useState<DraftState | null>(null);
@@ -69,35 +70,56 @@ export function App() {
   const [draftLinkUrl, setDraftLinkUrl] = useState('');
   const [draftAttachListId, setDraftAttachListId] = useState<string | null>(null);
   const [creatingSpot, setCreatingSpot] = useState(false);
+  const [saveAttempt, setSaveAttempt] = useState<SpotSaveAttempt | null>(null);
+  const [saveConflict, setSaveConflict] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Record<string, AttachmentResult | 'saving'>
+  >({});
+  const savingRef = useRef(false);
+  const attachmentRequests = useRef(new Map<string, AbortController>());
 
-  const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; seq: number } | null>(
-    null,
-  );
-  const [loading, setLoading] = useState(true);
-
-  const spotsAbortRef = useRef<AbortController | null>(null);
-  const detailAbortRef = useRef<AbortController | null>(null);
+  const [flyTo, setFlyTo] = useState<{
+    lat: number;
+    lng: number;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
   const reverseAbortRef = useRef<AbortController | null>(null);
-  const selectedIdRef = useRef<string | null>(selectedId);
-  selectedIdRef.current = selectedId;
+  const ready = authChecked && (!authRequired || authenticated);
+  const spotResults = useQuery({
+    ...spotsQuery(statusFilter, listFilter, debouncedQuery),
+    enabled: ready,
+  });
+  const listResults = useQuery({ ...listsQuery, enabled: ready });
+  const detail = useQuery({ ...spotQuery(selectedId), enabled: ready && selectedId !== null });
+  const spots = spotResults.data ?? [];
+  const lists = listResults.data ?? [];
+  const selectedSpot = detail.data;
 
   const notifyError = useCallback((msg: string) => {
     toast.error(msg);
   }, []);
 
-  const checkAuth = useCallback(async () => {
-    const { data } = await api.GET('/api/v1/auth/status');
-    if (data) {
+  const checkAuth = useCallback((signal?: AbortSignal) => {
+    void readAuthStatus(signal).then((data) => {
+      if (signal?.aborted) {
+        return;
+      }
+      if (!data) {
+        setAuthError(true);
+        return;
+      }
+      setAuthError(false);
       setAuthRequired(data.auth_required);
       setAuthenticated(data.authenticated);
-    } else {
-      setAuthenticated(true);
-    }
-    setAuthChecked(true);
+      setAuthChecked(true);
+    });
   }, []);
 
   useEffect(() => {
-    void checkAuth();
+    const controller = new AbortController();
+    checkAuth(controller.signal);
+    return () => controller.abort();
   }, [checkAuth]);
 
   useEffect(() => {
@@ -105,113 +127,51 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const loadSpots = useCallback(async () => {
-    spotsAbortRef.current?.abort();
-    const controller = new AbortController();
-    spotsAbortRef.current = controller;
-
-    try {
-      const collected: SpotSummary[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < 25; page += 1) {
-        const { data, error: err } = await api.GET('/api/v1/spots', {
-          params: {
-            query: {
-              status: statusFilter === 'all' ? undefined : statusFilter,
-              list_id: listFilter ?? undefined,
-              q: debouncedQuery || undefined,
-              limit: 2000,
-              cursor,
-            },
-          },
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        if (err || !data) {
-          setLoading(false);
-          notifyError('Could not load spots from the server.');
-          return;
-        }
-        collected.push(...data.items);
-        if (!data.next_cursor) break;
-        cursor = data.next_cursor;
-      }
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        setSpots(collected);
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        notifyError('Could not load spots from the server.');
-      }
+  useEffect(() => {
+    if (spotResults.isError) {
+      notifyError('Could not load spots from the server.');
     }
-  }, [statusFilter, listFilter, debouncedQuery, notifyError]);
-
-  const loadLists = useCallback(async () => {
-    const { data } = await api.GET('/api/v1/lists');
-    if (data) {
-      setLists(data.items);
+    if (listResults.isError) {
+      notifyError('Could not load lists from the server.');
     }
+    if (detail.isError) {
+      notifyError('Could not load this spot from the server.');
+    }
+  }, [spotResults.isError, listResults.isError, detail.isError, notifyError]);
+
+  const abandonDraft = useCallback(() => {
+    reverseAbortRef.current?.abort();
+    setSaveAttempt(null);
+    setSaveConflict(false);
+    setDraft(null);
+    setDraftTitle('');
+    setDraftLocationLabel('');
+    setDraftSummary('');
+    setDraftLinkUrl('');
+    setDraftAttachListId(null);
   }, []);
-
-  const loadSelectedSpot = useCallback(async (id: string) => {
-    detailAbortRef.current?.abort();
-    const controller = new AbortController();
-    detailAbortRef.current = controller;
-    try {
-      const { data } = await api.GET('/api/v1/spots/{id}', {
-        params: { path: { id } },
-        signal: controller.signal,
-      });
-      if (!controller.signal.aborted && data && selectedIdRef.current === id) {
-        setSelectedSpot(data);
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!authChecked || (authRequired && !authenticated)) return;
-    void loadSpots();
-    return () => spotsAbortRef.current?.abort();
-  }, [authChecked, authRequired, authenticated, loadSpots]);
-
-  useEffect(() => {
-    if (!authChecked || (authRequired && !authenticated)) return;
-    void loadLists();
-  }, [authChecked, authRequired, authenticated, loadLists]);
-
-  useEffect(() => {
-    if (!selectedId) {
-      detailAbortRef.current?.abort();
-      setSelectedSpot(null);
-      setMovingPin(null);
-      return;
-    }
-    setMovingPin(null);
-    void loadSelectedSpot(selectedId);
-    return () => detailAbortRef.current?.abort();
-  }, [selectedId, loadSelectedSpot]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][data-state="open"]')) {
+        return;
+      }
       if (movingPin) {
         setMovingPin(null);
       } else if (draft) {
-        reverseAbortRef.current?.abort();
-        setDraft(null);
+        if (!savingRef.current && !saveAttempt) {
+          abandonDraft();
+        }
       } else if (selectedId) {
         setSelectedId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, selectedId, movingPin]);
+  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft]);
 
   const fetchReverseForDraft = useCallback(
     async (lat: number, lng: number, snappedTitle: string | null) => {
@@ -223,7 +183,9 @@ export function App() {
           params: { query: { lat, lng } },
           signal: controller.signal,
         });
-        if (controller.signal.aborted || !data) return;
+        if (controller.signal.aborted || !data) {
+          return;
+        }
         if (data.location_label) {
           const cleaned = cleanLocationLabel(snappedTitle ?? data.title ?? '', data.location_label);
           if (cleaned) {
@@ -242,6 +204,9 @@ export function App() {
 
   const handleMapPick = useCallback(
     (event: MapPickEvent) => {
+      if (savingRef.current || saveAttempt) {
+        return;
+      }
       setSelectedId(null);
       setMovingPin(null);
       const snapped = event.snappedPlace;
@@ -258,7 +223,9 @@ export function App() {
         rawCoords: event.rawCoords,
         snappedCoords: snappedDiffers ? snapped.coords : null,
         snappedTitle: snapped?.title ?? null,
-        snappedElevation: snapped?.elevationMeters,
+        ...(snapped?.elevationMeters !== undefined && {
+          snappedElevation: snapped.elevationMeters,
+        }),
         usingSnapped: snappedDiffers,
         reverseSuggestion: null,
       });
@@ -270,82 +237,146 @@ export function App() {
       setSidebarOpenMobile(true);
       void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
     },
-    [listFilter, fetchReverseForDraft],
+    [listFilter, fetchReverseForDraft, saveAttempt],
   );
+
+  function clearAttachments(id: string) {
+    attachmentRequests.current.get(id)?.abort();
+    attachmentRequests.current.delete(id);
+    setPendingAttachments((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  }
+
+  async function saveAttachments(spot: SpotDetail, attachments: AttachmentResult, retry = false) {
+    const { id } = spot;
+    if (attachmentRequests.current.has(id)) {
+      return;
+    }
+    const controller = new AbortController();
+    attachmentRequests.current.set(id, controller);
+    setPendingAttachments((previous) => ({ ...previous, [id]: 'saving' }));
+    try {
+      const result = retry
+        ? await retrySpotAttachments(id, attachments, controller.signal)
+        : await attachToSpot(spot, attachments, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (result.rejected?.linkUrl) {
+        notifyError('Spot saved. Link rejected. Add a different link in the spot details.');
+      }
+      if (result.rejected?.listId) {
+        notifyError(
+          'Spot saved. The list is unavailable. Choose another list in the spot details.',
+        );
+      }
+      if (result.linkUrl || result.listId) {
+        setPendingAttachments((previous) => ({ ...previous, [id]: result }));
+      } else {
+        clearAttachments(id);
+      }
+      void invalidateJournal(queryClient, id).catch(() =>
+        notifyError('Could not refresh the journal.'),
+      );
+    } catch {
+      if (!controller.signal.aborted) {
+        setPendingAttachments((previous) => ({ ...previous, [id]: attachments }));
+        notifyError('Could not check the saved spot. Try the attachments again once connected.');
+      }
+    } finally {
+      if (attachmentRequests.current.get(id) === controller) {
+        attachmentRequests.current.delete(id);
+      }
+    }
+  }
 
   const handleCreateSpot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft || !draftTitle.trim() || creatingSpot) return;
+    if (!draft || !draftTitle.trim() || savingRef.current || saveConflict) {
+      return;
+    }
+    savingRef.current = true;
     setCreatingSpot(true);
+    reverseAbortRef.current?.abort();
     try {
-      const { data, error: err } = await api.POST('/api/v1/spots', {
-        body: {
-          title: draftTitle.trim(),
-          location_label: draftLocationLabel.trim() || null,
-          lat: draft.lat,
-          lng: draft.lng,
-          status: 'want_to_go',
-          summary: draftSummary.trim() || null,
-        },
-      });
-      if (err || !data) {
-        notifyError('Could not save spot. Check title and coordinates.');
-        return;
-      }
-
-      const linkToAttach = draftLinkUrl.trim();
-      if (linkToAttach) {
-        const { error: linkErr } = await api.POST('/api/v1/spots/{id}/links', {
-          params: { path: { id: data.id } },
-          body: {
-            url: linkToAttach,
-            labels: defaultLabelsForUrl(linkToAttach),
+      const attempt =
+        saveAttempt ??
+        beginSpotSave(
+          {
+            title: draftTitle.trim(),
+            location_label: draftLocationLabel.trim() || null,
+            lat: draft.lat,
+            lng: draft.lng,
+            status: 'want_to_go',
+            summary: draftSummary.trim() || null,
           },
-        });
-        if (linkErr) {
-          notifyError('Spot saved, but the initial link could not be attached.');
-        }
+          { linkUrl: draftLinkUrl.trim() || null, listId: draftAttachListId },
+        );
+
+      const result = await createSpot(attempt);
+      switch (result.kind) {
+        case 'unknown':
+          setSaveAttempt(result.attempt);
+          return;
+        case 'unsupported':
+          notifyError('This server version cannot save spots from this web client.');
+          return;
+        case 'conflict':
+          setSaveAttempt(attempt);
+          setSaveConflict(true);
+          return;
+        case 'too-large':
+          notifyError(
+            saveAttempt
+              ? 'The server rejected the retry. Check the journal before discarding this draft.'
+              : 'This draft is too large. Shorten the title or note and save again.',
+          );
+          return;
+        case 'rejected':
+          notifyError('Could not save spot. Check your session, title and coordinates.');
+          return;
+        case 'saved':
+          break;
       }
 
-      if (draftAttachListId) {
-        const { error: listErr } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
-          params: { path: { list_id: draftAttachListId, spot_id: data.id } },
-        });
-        if (listErr) {
-          notifyError('Spot saved, but could not be added to the selected list.');
-        }
-      }
+      const { spot } = result;
+      abandonDraft();
+      queryClient.setQueryData(spotQuery(spot.id).queryKey, spot);
+      setSelectedId(spot.id);
+      toast.success(`Saved "${spot.title}"`);
 
-      reverseAbortRef.current?.abort();
-      setDraft(null);
-      setDraftTitle('');
-      setDraftLocationLabel('');
-      setDraftSummary('');
-      setDraftLinkUrl('');
-      setDraftAttachListId(null);
-      setSelectedId(data.id);
-      await Promise.all([loadSpots(), loadLists()]);
-      toast.success(`Saved "${data.title}"`);
+      void invalidateJournal(queryClient, spot.id).catch(() =>
+        notifyError('Could not refresh the journal.'),
+      );
+      if (attempt.attachments.linkUrl || attempt.attachments.listId) {
+        void saveAttachments(spot, attempt.attachments);
+      }
     } catch {
-      notifyError('Network error while saving spot. Check that the server is reachable.');
+      notifyError('Could not finish saving. Check your connection and try again.');
     } finally {
+      savingRef.current = false;
       setCreatingSpot(false);
     }
   };
 
   const handleSaveMovePin = async () => {
-    if (!selectedSpot || !movingPin) return;
+    if (!selectedSpot || !movingPin) {
+      return;
+    }
     try {
-      const { error: err } = await api.PATCH('/api/v1/spots/{id}', {
+      const { response } = await api.PATCH('/api/v1/spots/{id}', {
         params: { path: { id: selectedSpot.id } },
         body: { lat: movingPin.lat, lng: movingPin.lng },
       });
-      if (err) {
+      if (!response.ok) {
         notifyError('Could not update pin position.');
         return;
       }
       setMovingPin(null);
-      await Promise.all([loadSpots(), loadSelectedSpot(selectedSpot.id)]);
+      await invalidateJournal(queryClient, selectedSpot.id);
       toast.success('Pin position updated');
     } catch {
       notifyError('Network error while updating pin position.');
@@ -353,45 +384,58 @@ export function App() {
   };
 
   const handleLogout = async () => {
-    spotsAbortRef.current?.abort();
-    detailAbortRef.current?.abort();
+    if (savingRef.current) {
+      return;
+    }
     reverseAbortRef.current?.abort();
     try {
-      await api.POST('/api/v1/auth/logout');
+      const { response } = await api.POST('/api/v1/auth/logout');
+      if (!response.ok) {
+        notifyError('Could not clear the server session; locking locally.');
+      }
     } catch {
       notifyError('Could not reach server to clear session; locking locally.');
     }
+    for (const request of attachmentRequests.current.values()) {
+      request.abort();
+    }
+    attachmentRequests.current.clear();
     setAuthenticated(false);
-    setSpots([]);
-    setLists([]);
+    queryClient.clear();
     setSelectedId(null);
-    setSelectedSpot(null);
     setMovingPin(null);
-    setDraft(null);
-    setDraftTitle('');
-    setDraftLocationLabel('');
-    setDraftSummary('');
-    setDraftLinkUrl('');
-    setDraftAttachListId(null);
+    abandonDraft();
+    setPendingAttachments({});
     setSearchQuery('');
     setDebouncedQuery('');
     setStatusFilter('all');
     setListFilter(null);
   };
 
-  if (!authChecked) {
+  if (authError || !authChecked) {
     return (
       <main className="flex h-full w-full items-center justify-center bg-[#F7F7F5] text-xs text-[#52525B]">
-        Loading Trailmark…
+        {authError ? (
+          <div className="text-center">
+            <p role="alert">Could not reach Trailmark to check your session.</p>
+            <button type="button" className="mt-2 underline" onClick={() => checkAuth()}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          'Loading Trailmark…'
+        )}
       </main>
     );
   }
 
   if (authRequired && !authenticated) {
-    return <AuthGate onAuthenticated={() => void checkAuth()} />;
+    return <AuthGate onAuthenticated={() => checkAuth()} />;
   }
 
   const draftTargetList = lists.find((l) => l.id === draftAttachListId) ?? null;
+
+  const pending = selectedId ? pendingAttachments[selectedId] : undefined;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F7F7F5]">
@@ -406,8 +450,11 @@ export function App() {
         terrain3d={terrain3d}
         flyTo={flyTo}
         onSelectSpot={(id) => {
-          reverseAbortRef.current?.abort();
-          setDraft(null);
+          if (savingRef.current || saveAttempt) {
+            return;
+          }
+          abandonDraft();
+          setMovingPin(null);
           setSelectedId(id);
           setSidebarOpenMobile(true);
         }}
@@ -438,7 +485,10 @@ export function App() {
 
           <SearchBar
             onPickLocation={(picked) => {
-              reverseAbortRef.current?.abort();
+              if (savingRef.current || saveAttempt) {
+                return;
+              }
+              abandonDraft();
               setSelectedId(null);
               setMovingPin(null);
               setDraft({
@@ -506,8 +556,8 @@ export function App() {
 
         {/* Mobile Compact Layers Popover */}
         <div className="pointer-events-auto md:hidden">
-          <Popover.Root>
-            <Popover.Trigger asChild>
+          <Popover>
+            <PopoverTrigger asChild>
               <button
                 type="button"
                 aria-label="Map view options"
@@ -516,9 +566,9 @@ export function App() {
               >
                 <Layers className="h-4 w-4" />
               </button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
+            </PopoverTrigger>
+            <PopoverPortal>
+              <PopoverContent
                 align="end"
                 sideOffset={8}
                 className="popover-animated z-30 w-52 rounded-xl bg-white p-2.5"
@@ -550,9 +600,7 @@ export function App() {
                     onClick={() => setTerrain3d((v) => !v)}
                     aria-pressed={terrain3d}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
-                      terrain3d
-                        ? 'bg-[#18181B] text-white'
-                        : 'bg-[#F7F7F5] text-[#52525B]'
+                      terrain3d ? 'bg-[#18181B] text-white' : 'bg-[#F7F7F5] text-[#52525B]'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -561,9 +609,9 @@ export function App() {
                     <span>{terrain3d ? 'On' : 'Off'}</span>
                   </button>
                 </div>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+              </PopoverContent>
+            </PopoverPortal>
+          </Popover>
         </div>
       </div>
 
@@ -589,35 +637,62 @@ export function App() {
         </div>
 
         {selectedSpot ? (
-          <SpotDetailDrawer
-            key={selectedSpot.id}
-            spot={selectedSpot}
-            allLists={lists}
-            movingPin={movingPin}
-            onStartMovePin={() =>
-              setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })
-            }
-            onCancelMovePin={() => setMovingPin(null)}
-            onSaveMovePin={handleSaveMovePin}
-            onClose={() => {
-              setSelectedId(null);
-              setSelectedSpot(null);
-            }}
-            onChanged={async () => {
-              const targetId = selectedSpot.id;
-              const tasks: Array<Promise<unknown>> = [loadSpots(), loadLists()];
-              if (selectedIdRef.current === targetId) {
-                tasks.push(loadSelectedSpot(targetId));
-              }
-              await Promise.all(tasks);
-            }}
-            onDeleted={async () => {
-              setSelectedId(null);
-              setSelectedSpot(null);
-              await Promise.all([loadSpots(), loadLists()]);
-            }}
-            onError={notifyError}
-          />
+          <>
+            {pending === 'saving' && (
+              <p role="status" className="px-4 py-2 text-xs">
+                Spot saved. Adding attachments…
+              </p>
+            )}
+            {pending && pending !== 'saving' && (
+              <div className="border-b border-[#E5E5E0] px-4 py-2 text-xs">
+                <p role="status">
+                  {pending.linkUrl && pending.listId
+                    ? 'Spot saved. Link and list still pending.'
+                    : pending.linkUrl
+                      ? 'Spot saved. Link still pending.'
+                      : 'Spot saved. List still pending.'}
+                </p>
+                {pending.linkUrl && <p className="break-all">{pending.linkUrl}</p>}
+                <button
+                  type="button"
+                  className="mt-1 font-medium text-[#1F5E3B] underline"
+                  onClick={() => void saveAttachments(selectedSpot, pending, true)}
+                >
+                  Retry attachments
+                </button>
+                <button
+                  type="button"
+                  className="ml-3 underline"
+                  onClick={() => clearAttachments(selectedSpot.id)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+            <SpotDetailDrawer
+              key={selectedSpot.id}
+              spot={selectedSpot}
+              allLists={lists}
+              movingPin={movingPin}
+              onStartMovePin={() => setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })}
+              onCancelMovePin={() => setMovingPin(null)}
+              onSaveMovePin={handleSaveMovePin}
+              onClose={() => {
+                setSelectedId(null);
+                setMovingPin(null);
+              }}
+              onChanged={() => invalidateJournal(queryClient, selectedSpot.id)}
+              onDeleted={async () => {
+                setSelectedId((id) => (id === selectedSpot.id ? null : id));
+                setMovingPin(null);
+                clearAttachments(selectedSpot.id);
+                await queryClient.cancelQueries({ queryKey: spotQuery(selectedSpot.id).queryKey });
+                queryClient.removeQueries({ queryKey: spotQuery(selectedSpot.id).queryKey });
+                await invalidateJournal(queryClient);
+              }}
+              onError={notifyError}
+            />
+          </>
         ) : draft ? (
           <DraftSpotForm
             draft={draft}
@@ -627,13 +702,16 @@ export function App() {
             summary={draftSummary}
             targetList={draftTargetList}
             creating={creatingSpot}
+            recovery={saveConflict ? 'conflict' : saveAttempt ? 'unknown' : null}
             onTitleChange={setDraftTitle}
             onClearLocationLabel={() => setDraftLocationLabel('')}
             onLinkUrlChange={setDraftLinkUrl}
             onSummaryChange={setDraftSummary}
             onToggleSnapped={() => {
               setDraft((prev) => {
-                if (!prev || !prev.snappedCoords) return prev;
+                if (!prev || !prev.snappedCoords) {
+                  return prev;
+                }
                 const nextSnapped = !prev.usingSnapped;
                 return {
                   ...prev,
@@ -644,10 +722,7 @@ export function App() {
               });
             }}
             onClearTargetList={() => setDraftAttachListId(null)}
-            onCancel={() => {
-              reverseAbortRef.current?.abort();
-              setDraft(null);
-            }}
+            onCancel={abandonDraft}
             onSubmit={(e) => void handleCreateSpot(e)}
           />
         ) : (
@@ -726,15 +801,13 @@ export function App() {
                 lists={lists}
                 selectedListId={listFilter}
                 onSelectList={setListFilter}
-                onChanged={async () => {
-                  await Promise.all([loadLists(), loadSpots()]);
-                }}
+                onChanged={() => invalidateJournal(queryClient)}
                 onError={notifyError}
               />
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-              {loading ? (
+              {spotResults.isPending ? (
                 <p className="p-3 text-xs text-[#52525B]">Loading spots…</p>
               ) : spots.length === 0 ? (
                 <div className="px-4 py-6 text-center">
@@ -757,8 +830,11 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          reverseAbortRef.current?.abort();
-                          setDraft(null);
+                          if (savingRef.current || saveAttempt) {
+                            return;
+                          }
+                          abandonDraft();
+                          setMovingPin(null);
                           setSelectedId(s.id);
                           setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
                         }}

@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -41,7 +41,9 @@ pub struct SetSpotListsPayload {
         (status = 401, description = "Unauthorized", body = ApiErrorBody)
     )
 )]
-pub async fn list_lists(State(state): State<AppState>) -> Result<Json<ListListsResponse>, ApiError> {
+pub async fn list_lists(
+    State(state): State<AppState>,
+) -> Result<Json<ListListsResponse>, ApiError> {
     let items = state.storage.list_lists().await?;
     Ok(Json(ListListsResponse { items }))
 }
@@ -99,6 +101,7 @@ pub async fn update_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "List deleted"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "List not found", body = ApiErrorBody)
     )
@@ -120,6 +123,7 @@ pub async fn delete_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 200, description = "Spot list memberships replaced", body = SetSpotListsPayload),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot or list not found", body = ApiErrorBody)
     )
@@ -144,6 +148,7 @@ pub async fn set_spot_lists(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot added to list"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot or list not found", body = ApiErrorBody)
     )
@@ -168,6 +173,7 @@ pub async fn add_spot_to_list(
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
         (status = 204, description = "Spot removed from list"),
+        (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "List not found", body = ApiErrorBody)
     )
@@ -178,6 +184,9 @@ pub async fn remove_spot_from_list(
 ) -> Result<StatusCode, ApiError> {
     let list_id = ListId::from_str(&list_id)?;
     let spot_id = SpotId::from_str(&spot_id)?;
-    state.storage.remove_spot_from_list(list_id, spot_id).await?;
+    state
+        .storage
+        .remove_spot_from_list(list_id, spot_id)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

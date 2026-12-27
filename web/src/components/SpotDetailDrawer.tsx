@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  Dialog,
+  DialogTitle,
+  DialogTrigger,
+} from '@radix-ui/react-dialog';
 import {
   ArrowLeft,
   Check,
@@ -13,14 +22,15 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { api, type List, type SpotDetail, type SpotStatus } from '../api/client';
+import { api } from '../api/client';
+import type { List, SpotDetail, SpotStatus } from '../api/client';
 import { buildExternalMapsUrl } from '../lib/links';
 import { LinkSection } from './LinkSection';
 import { VisitSection } from './VisitSection';
 
 interface SpotDetailDrawerProps {
   spot: SpotDetail;
-  allLists: List[];
+  allLists: Array<List>;
   movingPin: { lat: number; lng: number } | null;
   onStartMovePin: () => void;
   onCancelMovePin: () => void;
@@ -56,7 +66,9 @@ export function SpotDetailDrawer({
 
   const handleSaveHeader = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editTitle.trim() || savingHeader) return;
+    if (!editTitle.trim() || savingHeader) {
+      return;
+    }
     setSavingHeader(true);
     try {
       const { error } = await api.PATCH('/api/v1/spots/{id}', {
@@ -93,7 +105,9 @@ export function SpotDetailDrawer({
   };
 
   const handleConfirmMovePin = async () => {
-    if (savingPin) return;
+    if (savingPin) {
+      return;
+    }
     setSavingPin(true);
     try {
       await onSaveMovePin();
@@ -139,7 +153,9 @@ export function SpotDetailDrawer({
   };
 
   const handleConfirmDeleteSpot = async () => {
-    if (deletingSpot) return;
+    if (deletingSpot) {
+      return;
+    }
     setDeletingSpot(true);
     try {
       const { error } = await api.DELETE('/api/v1/spots/{id}', {
@@ -231,7 +247,7 @@ export function SpotDetailDrawer({
         )}
 
         {editingHeader ? (
-          <form onSubmit={handleSaveHeader} className="space-y-2">
+          <form onSubmit={(event) => void handleSaveHeader(event)} className="space-y-2">
             <label htmlFor="edit-spot-title" className="sr-only">
               Spot title
             </label>
@@ -389,12 +405,7 @@ export function SpotDetailDrawer({
           )}
         </section>
 
-        <LinkSection
-          spotId={spot.id}
-          links={spot.links}
-          onChanged={onChanged}
-          onError={onError}
-        />
+        <LinkSection spotId={spot.id} links={spot.links} onChanged={onChanged} onError={onError} />
 
         <VisitSection
           spotId={spot.id}
@@ -404,37 +415,37 @@ export function SpotDetailDrawer({
         />
 
         <div className="mt-6 border-t border-[#E5E5E0] pt-4">
-          <Dialog.Root open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-            <Dialog.Trigger asChild>
+          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+            <DialogTrigger asChild>
               <button
                 type="button"
                 className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#B91C1C] transition-[transform,background-color] duration-150 hover:bg-red-50 active:scale-[0.97]"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Delete spot
               </button>
-            </Dialog.Trigger>
-            <Dialog.Portal>
-              <Dialog.Overlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
-              <Dialog.Content
+            </DialogTrigger>
+            <DialogPortal>
+              <DialogOverlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
+              <DialogContent
                 className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5"
                 style={{ boxShadow: 'var(--shadow-panel)' }}
               >
-                <Dialog.Title className="text-sm font-semibold text-[#18181B]">
+                <DialogTitle className="text-sm font-semibold text-[#18181B]">
                   Delete “{spot.title}”?
-                </Dialog.Title>
-                <Dialog.Description className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
+                </DialogTitle>
+                <DialogDescription className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
                   This permanently removes the spot along with its attached links and private visit
                   journal entries.
-                </Dialog.Description>
+                </DialogDescription>
                 <div className="mt-4 flex justify-end gap-2">
-                  <Dialog.Close asChild>
+                  <DialogClose asChild>
                     <button
                       type="button"
                       className="rounded-lg bg-[#F7F7F5] px-3 py-1.5 text-xs font-medium text-[#18181B] transition-transform active:scale-[0.97]"
                     >
                       Cancel
                     </button>
-                  </Dialog.Close>
+                  </DialogClose>
                   <button
                     type="button"
                     disabled={deletingSpot}
@@ -444,9 +455,9 @@ export function SpotDetailDrawer({
                     {deletingSpot ? 'Deleting…' : 'Delete spot'}
                   </button>
                 </div>
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
+              </DialogContent>
+            </DialogPortal>
+          </Dialog>
         </div>
       </div>
     </div>
