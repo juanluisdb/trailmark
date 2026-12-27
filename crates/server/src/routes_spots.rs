@@ -141,7 +141,8 @@ impl CreateSpotRequest {
         (status = 200, description = "Already created", body = SpotDetail),
         (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
-        (status = 409, description = "Different payload or deleted spot", body = ApiErrorBody)
+        (status = 409, description = "Different payload or deleted spot", body = ApiErrorBody),
+        (status = 413, description = "Request exceeds 256 KiB", body = ApiErrorBody)
     )
 )]
 pub async fn create_spot_once(

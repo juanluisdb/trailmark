@@ -154,3 +154,29 @@ it('continues past 25 pages and rejects a repeated cursor instead of serving a p
   await expect(client.fetchQuery(all)).rejects.toThrow('cursor');
   expect(client.getQueryData(all.queryKey)).toHaveLength(26);
 });
+
+it('replaces a pending first read after a write even if the old response arrives last', async () => {
+  let deliver: ((result: Response) => void) | undefined;
+  const stale = new Promise<Response>((resolve) => {
+    deliver = resolve;
+  });
+  transport
+    .mockReturnValueOnce(stale)
+    .mockResolvedValueOnce(Response.json({ items: [{ id: 'created' }] }));
+  const client = new QueryClient();
+  const options = spotsQuery('all', null, '');
+  const observer = new QueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+    const refresh = invalidateJournal(client);
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+    await refresh;
+    deliver?.(Response.json({ items: [] }));
+    await stale;
+    expect(transport.mock.calls[0]?.[0].signal.aborted).toBe(true);
+    expect(client.getQueryData(options.queryKey)).toEqual([{ id: 'created' }]);
+  } finally {
+    unsubscribe();
+  }
+});

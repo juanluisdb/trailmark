@@ -130,3 +130,36 @@ async fn invalid_request_id_is_a_documented_validation_error() {
         );
     }
 }
+
+#[tokio::test]
+async fn coordinate_zero_has_one_identity_regardless_of_sign() {
+    let api = app(Storage::open_in_memory().unwrap());
+    let path = format!("/api/v1/spot-creations/{}", Uuid::now_v7());
+    let input = |lat: f64, lng: f64| json!({"title":"Origin", "lat":lat, "lng":lng});
+    let (status, created) = send(&api, Method::PUT, &path, input(-0.0, 0.0)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, replay) = send(&api, Method::PUT, &path, input(0.0, -0.0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["id"], replay["id"]);
+}
+
+#[tokio::test]
+async fn oversized_creation_rejects_before_reserving_the_request_id() {
+    let api = app(Storage::open_in_memory().unwrap());
+    let path = format!("/api/v1/spot-creations/{}", Uuid::now_v7());
+    let mut body = spot();
+    body["summary"] = json!("x".repeat(256 * 1024));
+    let (status, error) = send(&api, Method::PUT, &path, body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(error["code"], "payload_too_large");
+    assert_eq!(
+        send(&api, Method::PUT, &path, spot()).await.0,
+        StatusCode::CREATED
+    );
+    let (_, schema) = send(&api, Method::GET, "/openapi.json", Value::Null).await;
+    assert_eq!(
+        schema["paths"]["/api/v1/spot-creations/{request_id}"]["put"]["responses"]["413"]["content"]
+            ["application/json"]["schema"]["$ref"],
+        "#/components/schemas/ApiErrorBody"
+    );
+}

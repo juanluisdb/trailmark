@@ -20,7 +20,7 @@ export interface SpotSaveAttempt {
 export type SpotCreationResult =
   | { kind: 'saved'; spot: SpotDetail }
   | { kind: 'unknown'; attempt: SpotSaveAttempt }
-  | { kind: 'rejected' | 'conflict' | 'unsupported' };
+  | { kind: 'rejected' | 'conflict' | 'unsupported' | 'too-large' };
 
 export function beginSpotSave(
   body: CreateSpotRequest,
@@ -56,7 +56,10 @@ export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreation
     if (response.status === 409) {
       return { kind: 'conflict' };
     }
-    if (response.status === 400 || response.status === 401 || response.status === 422) {
+    if (response.status === 413) {
+      return { kind: 'too-large' };
+    }
+    if ([400, 401, 422].includes(response.status)) {
       return { kind: 'rejected' };
     }
   } catch {
@@ -65,48 +68,79 @@ export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreation
   return { kind: 'unknown', attempt };
 }
 
-async function attachLink(spot: SpotDetail, url: string): Promise<boolean> {
+type Outcome = 'attached' | 'pending' | 'rejected';
+
+export interface AttachmentResult extends PendingAttachments {
+  rejected?: PendingAttachments;
+}
+
+function classify(response: Response): Outcome {
+  if (response.ok) {
+    return 'attached';
+  }
+  return [400, 404, 413, 422].includes(response.status) ? 'rejected' : 'pending';
+}
+
+async function attachLink(spot: SpotDetail, url: string, signal?: AbortSignal): Promise<Outcome> {
   try {
     if (spot.links.some((link) => link.url === new URL(url).href)) {
-      return true;
+      return 'attached';
     }
     const { response } = await api.POST('/api/v1/spots/{id}/links', {
       params: { path: { id: spot.id } },
       body: { url, labels: defaultLabelsForUrl(url) },
+      ...(signal && { signal }),
     });
-    // The server's conflict response confirms the normalized URL is already attached.
-    return response.ok || response.status === 409;
+    // The server returns 409 when this normalized URL is already attached.
+    return response.status === 409 ? 'attached' : classify(response);
   } catch {
-    return false;
+    return 'pending';
   }
 }
 
-async function attachList(spot: SpotDetail, listId: string): Promise<boolean> {
+async function attachList(
+  spot: SpotDetail,
+  listId: string,
+  signal?: AbortSignal,
+): Promise<Outcome> {
   if (spot.list_ids.includes(listId)) {
-    return true;
+    return 'attached';
   }
   try {
     const { response } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
       params: { path: { list_id: listId, spot_id: spot.id } },
+      ...(signal && { signal }),
     });
-    return response.ok;
+    return classify(response);
   } catch {
-    return false;
+    return 'pending';
   }
 }
 
 export async function attachToSpot(
   spot: SpotDetail,
   { linkUrl, listId }: PendingAttachments,
-): Promise<PendingAttachments> {
-  const [linkAttached, listAttached] = await Promise.all([
-    linkUrl ? attachLink(spot, linkUrl) : true,
-    listId ? attachList(spot, listId) : true,
+  signal?: AbortSignal,
+): Promise<AttachmentResult> {
+  const [link, list] = await Promise.all([
+    linkUrl ? attachLink(spot, linkUrl, signal) : 'attached',
+    listId ? attachList(spot, listId, signal) : 'attached',
   ]);
-  return { linkUrl: linkAttached ? null : linkUrl, listId: listAttached ? null : listId };
+  const matching = (outcome: Outcome) => ({
+    linkUrl: link === outcome ? linkUrl : null,
+    listId: list === outcome ? listId : null,
+  });
+  const result = matching('pending');
+  return link === 'rejected' || list === 'rejected'
+    ? { ...result, rejected: matching('rejected') }
+    : result;
 }
 
-export async function retrySpotAttachments(id: string, pending: PendingAttachments) {
+export async function retrySpotAttachments(
+  id: string,
+  pending: PendingAttachments,
+  signal?: AbortSignal,
+) {
   // Read the saved spot before replaying a write whose response may have been lost.
-  return attachToSpot(await readSpot(id), pending);
+  return attachToSpot(await readSpot(id, signal), pending, signal);
 }

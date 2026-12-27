@@ -280,3 +280,34 @@ test.describe('locked journal', () => {
     await expect(unlock).toHaveCount(0);
   });
 });
+
+test('a slow optional link does not block the saved map or navigation', async ({ page }) => {
+  const title = 'Windy Gap';
+  let release: (() => void) | undefined;
+  const linkGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/v1\/spots\/[^/]+\/links$/, async (route) => {
+    await linkGate;
+    await route.continue();
+  });
+  await page.goto('/');
+  const draft = await dropPin(page, title);
+  const linkUrl = 'https://example.com/windy-gap';
+  await draft.getByLabel('Optional link').fill(linkUrl);
+  const started = page.waitForRequest(/\/api\/v1\/spots\/[^/]+\/links$/);
+  await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
+  await started;
+  try {
+    await page.getByRole('button', { name: 'Spots', exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(title) }).click();
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await expect(page.getByText('Spot saved. Adding attachments…')).toBeVisible();
+  } finally {
+    release?.();
+  }
+  await expect(page.getByRole('link', { name: 'Windy gap', exact: true })).toHaveAttribute(
+    'href',
+    linkUrl,
+  );
+});

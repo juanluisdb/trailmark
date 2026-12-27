@@ -59,11 +59,13 @@ fn insert_spot(
 
 // A stable field order binds a key to the original, normalized request even after edits.
 fn creation_fingerprint(input: &CreateSpotInput) -> Result<[u8; 32], StorageError> {
+    // SQLite round-trips both signs of zero as 0.0.
+    let coordinate = |n: f64| if n == 0.0 { 0.0 } else { n };
     let payload = serde_json::to_vec(&(
         input.title.as_str(),
         &input.location_label,
-        input.coords.lat,
-        input.coords.lng,
+        coordinate(input.coords.lat),
+        coordinate(input.coords.lng),
         input.status.as_str(),
         &input.summary,
     ))

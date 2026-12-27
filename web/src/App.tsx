@@ -17,10 +17,10 @@ import { Toaster, toast } from 'sonner';
 
 import { readAuthStatus } from './api/auth';
 import { api } from './api/client';
-import type { SpotStatus } from './api/client';
+import type { SpotDetail, SpotStatus } from './api/client';
 import { invalidateJournal, listsQuery, spotQuery, spotsQuery } from './api/queries';
 import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './api/saveSpot';
-import type { PendingAttachments, SpotSaveAttempt } from './api/saveSpot';
+import type { AttachmentResult, SpotSaveAttempt } from './api/saveSpot';
 import { AuthGate } from './components/AuthGate';
 import { DraftSpotForm } from './components/DraftSpotForm';
 import type { DraftState } from './components/DraftSpotForm';
@@ -72,10 +72,11 @@ export function App() {
   const [creatingSpot, setCreatingSpot] = useState(false);
   const [saveAttempt, setSaveAttempt] = useState<SpotSaveAttempt | null>(null);
   const [saveConflict, setSaveConflict] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<Record<string, PendingAttachments>>(
-    {},
-  );
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Record<string, AttachmentResult | 'saving'>
+  >({});
   const savingRef = useRef(false);
+  const attachmentRequests = useRef(new Map<string, AbortController>());
 
   const [flyTo, setFlyTo] = useState<{
     lat: number;
@@ -239,16 +240,57 @@ export function App() {
     [listFilter, fetchReverseForDraft, saveAttempt],
   );
 
-  function recordAttachments(id: string, pending: PendingAttachments) {
+  function clearAttachments(id: string) {
+    attachmentRequests.current.get(id)?.abort();
+    attachmentRequests.current.delete(id);
     setPendingAttachments((previous) => {
       const next = { ...previous };
-      if (pending.linkUrl || pending.listId) {
-        next[id] = pending;
-      } else {
-        delete next[id];
-      }
+      delete next[id];
       return next;
     });
+  }
+
+  async function saveAttachments(spot: SpotDetail, attachments: AttachmentResult, retry = false) {
+    const { id } = spot;
+    if (attachmentRequests.current.has(id)) {
+      return;
+    }
+    const controller = new AbortController();
+    attachmentRequests.current.set(id, controller);
+    setPendingAttachments((previous) => ({ ...previous, [id]: 'saving' }));
+    try {
+      const result = retry
+        ? await retrySpotAttachments(id, attachments, controller.signal)
+        : await attachToSpot(spot, attachments, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (result.rejected?.linkUrl) {
+        notifyError('Spot saved. Link rejected. Add a different link in the spot details.');
+      }
+      if (result.rejected?.listId) {
+        notifyError(
+          'Spot saved. The list is unavailable. Choose another list in the spot details.',
+        );
+      }
+      if (result.linkUrl || result.listId) {
+        setPendingAttachments((previous) => ({ ...previous, [id]: result }));
+      } else {
+        clearAttachments(id);
+      }
+      void invalidateJournal(queryClient, id).catch(() =>
+        notifyError('Could not refresh the journal.'),
+      );
+    } catch {
+      if (!controller.signal.aborted) {
+        setPendingAttachments((previous) => ({ ...previous, [id]: attachments }));
+        notifyError('Could not check the saved spot. Try the attachments again once connected.');
+      }
+    } finally {
+      if (attachmentRequests.current.get(id) === controller) {
+        attachmentRequests.current.delete(id);
+      }
+    }
   }
 
   const handleCreateSpot = async (e: React.FormEvent) => {
@@ -286,6 +328,13 @@ export function App() {
           setSaveAttempt(attempt);
           setSaveConflict(true);
           return;
+        case 'too-large':
+          notifyError(
+            saveAttempt
+              ? 'The server rejected the retry. Check the journal before discarding this draft.'
+              : 'This draft is too large. Shorten the title or note and save again.',
+          );
+          return;
         case 'rejected':
           notifyError('Could not save spot. Check your session, title and coordinates.');
           return;
@@ -299,27 +348,14 @@ export function App() {
       setSelectedId(spot.id);
       toast.success(`Saved "${spot.title}"`);
 
-      recordAttachments(spot.id, await attachToSpot(spot, attempt.attachments));
-      await invalidateJournal(queryClient, spot.id);
+      void invalidateJournal(queryClient, spot.id).catch(() =>
+        notifyError('Could not refresh the journal.'),
+      );
+      if (attempt.attachments.linkUrl || attempt.attachments.listId) {
+        void saveAttachments(spot, attempt.attachments);
+      }
     } catch {
       notifyError('Could not finish saving. Check your connection and try again.');
-    } finally {
-      savingRef.current = false;
-      setCreatingSpot(false);
-    }
-  };
-
-  const handleRetryAttachments = async (id: string, pending: PendingAttachments) => {
-    if (savingRef.current) {
-      return;
-    }
-    savingRef.current = true;
-    setCreatingSpot(true);
-    try {
-      recordAttachments(id, await retrySpotAttachments(id, pending));
-      await invalidateJournal(queryClient, id);
-    } catch {
-      notifyError('Could not check the saved spot. Try the attachments again once connected.');
     } finally {
       savingRef.current = false;
       setCreatingSpot(false);
@@ -360,6 +396,10 @@ export function App() {
     } catch {
       notifyError('Could not reach server to clear session; locking locally.');
     }
+    for (const request of attachmentRequests.current.values()) {
+      request.abort();
+    }
+    attachmentRequests.current.clear();
     setAuthenticated(false);
     queryClient.clear();
     setSelectedId(null);
@@ -598,7 +638,12 @@ export function App() {
 
         {selectedSpot ? (
           <>
-            {pending && (
+            {pending === 'saving' && (
+              <p role="status" className="px-4 py-2 text-xs">
+                Spot saved. Adding attachments…
+              </p>
+            )}
+            {pending && pending !== 'saving' && (
               <div className="border-b border-[#E5E5E0] px-4 py-2 text-xs">
                 <p role="status">
                   {pending.linkUrl && pending.listId
@@ -610,11 +655,17 @@ export function App() {
                 {pending.linkUrl && <p className="break-all">{pending.linkUrl}</p>}
                 <button
                   type="button"
-                  disabled={creatingSpot}
                   className="mt-1 font-medium text-[#1F5E3B] underline"
-                  onClick={() => void handleRetryAttachments(selectedSpot.id, pending)}
+                  onClick={() => void saveAttachments(selectedSpot, pending, true)}
                 >
                   Retry attachments
+                </button>
+                <button
+                  type="button"
+                  className="ml-3 underline"
+                  onClick={() => clearAttachments(selectedSpot.id)}
+                >
+                  Dismiss
                 </button>
               </div>
             )}
@@ -634,7 +685,7 @@ export function App() {
               onDeleted={async () => {
                 setSelectedId((id) => (id === selectedSpot.id ? null : id));
                 setMovingPin(null);
-                recordAttachments(selectedSpot.id, { linkUrl: null, listId: null });
+                clearAttachments(selectedSpot.id);
                 await queryClient.cancelQueries({ queryKey: spotQuery(selectedSpot.id).queryKey });
                 queryClient.removeQueries({ queryKey: spotQuery(selectedSpot.id).queryKey });
                 await invalidateJournal(queryClient);

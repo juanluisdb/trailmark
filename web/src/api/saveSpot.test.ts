@@ -147,3 +147,24 @@ describe('attachments for a saved spot', () => {
     expect(transport.mock.calls[0]?.[0].method).toBe('GET');
   });
 });
+
+it('lets the user shorten an oversized draft', async () => {
+  const attempt = beginSpotSave(
+    { title: 'Ridge', lat: 42, lng: 1 },
+    { linkUrl: null, listId: null },
+  );
+  transport.mockResolvedValueOnce(Response.json({ code: 'payload_too_large' }, { status: 413 }));
+  expect(await createSpot(attempt)).toEqual({ kind: 'too-large' });
+});
+
+it('separates rejected attachments from requests worth retrying', async () => {
+  const attachments = { linkUrl: 'ftp://example.com/route', listId: 'deleted' };
+  transport
+    .mockResolvedValueOnce(Response.json({}, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  expect(await attachToSpot(spot, attachments)).toEqual({
+    linkUrl: null,
+    listId: null,
+    rejected: attachments,
+  });
+});

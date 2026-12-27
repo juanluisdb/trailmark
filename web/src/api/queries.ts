@@ -81,9 +81,12 @@ export const listsQuery = queryOptions({
 });
 
 export async function invalidateJournal(client: QueryClient, id?: string) {
-  await Promise.all([
-    client.invalidateQueries({ queryKey: spotsKey }),
-    client.invalidateQueries({ queryKey: listsKey }),
-    client.invalidateQueries({ queryKey: id === undefined ? detailKey : spotQuery(id).queryKey }),
-  ]);
+  // A cold query can otherwise reuse an in-flight response from before the write.
+  const keys = [spotsKey, listsKey, id === undefined ? detailKey : spotQuery(id).queryKey];
+  await Promise.all(
+    keys.map(async (queryKey) => {
+      await client.cancelQueries({ queryKey });
+      await client.invalidateQueries({ queryKey });
+    }),
+  );
 }
