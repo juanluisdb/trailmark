@@ -10,6 +10,7 @@ use domain::DomainError;
 pub mod link_repo;
 pub mod list_repo;
 pub mod spot_repo;
+pub mod track_repo;
 pub mod visit_repo;
 
 #[derive(Debug, Error)]
@@ -57,6 +58,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 4,
         name: "004_spot_creations",
         sql: include_str!("../migrations/004_spot_creations.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "005_spot_tracks",
+        sql: include_str!("../migrations/005_spot_tracks.sql"),
     },
 ];
 

@@ -13,6 +13,7 @@ use domain::{
 
 use crate::link_repo::fetch_links_for_spot;
 use crate::list_repo::{fetch_list_ids_for_spot, fetch_list_ids_for_spots};
+use crate::track_repo::{fetch_track_summaries_for_spots, fetch_tracks_for_spot};
 use crate::visit_repo::{fetch_visit_aggregates_for_spots, fetch_visits_for_spot};
 use crate::{Storage, StorageError, format_rfc3339, parse_rfc3339};
 
@@ -231,12 +232,14 @@ impl Storage {
             let spot_ids: Vec<SpotId> = spots.iter().map(|s| s.id).collect();
             let mut list_map = fetch_list_ids_for_spots(conn, &spot_ids)?;
             let visit_map = fetch_visit_aggregates_for_spots(conn, &spot_ids)?;
+            let mut track_map = fetch_track_summaries_for_spots(conn, &spot_ids)?;
 
             let items = spots
                 .into_iter()
                 .map(|spot| {
                     let list_ids = list_map.remove(&spot.id).unwrap_or_default();
                     let agg = visit_map.get(&spot.id).copied().unwrap_or_default();
+                    let track_agg = track_map.remove(&spot.id).unwrap_or_default();
                     SpotSummary {
                         id: spot.id,
                         title: spot.title,
@@ -248,6 +251,11 @@ impl Storage {
                         list_ids,
                         visit_count: agg.count,
                         last_rating: agg.last_rating,
+                        track_count: track_agg.count,
+                        primary_distance_m: track_agg.primary_distance_m,
+                        primary_elevation_gain_m: track_agg.primary_elevation_gain_m,
+                        primary_is_loop: track_agg.primary_is_loop,
+                        primary_preview_coords: track_agg.primary_preview_coords,
                         created_at: spot.created_at,
                         updated_at: spot.updated_at,
                     }
@@ -366,11 +374,13 @@ fn fetch_spot_detail(conn: &Connection, id: SpotId) -> Result<Option<SpotDetail>
     let list_ids = fetch_list_ids_for_spot(conn, id)?;
     let links = fetch_links_for_spot(conn, id)?;
     let visits = fetch_visits_for_spot(conn, id)?;
+    let tracks = fetch_tracks_for_spot(conn, id)?;
     Ok(Some(SpotDetail {
         spot,
         list_ids,
         links,
         visits,
+        tracks,
     }))
 }
 

@@ -85,6 +85,7 @@ it('invalidates cached spot filters, lists and the affected detail together', as
     updated_at: '2026-03-01T10:16:00Z',
     links: [],
     list_ids: [],
+    tracks: [],
     visits: [],
   };
   client.setQueryData(all, []);
@@ -115,6 +116,7 @@ it('retains the saved detail when a refresh fails after a write', async () => {
     updated_at: '2026-03-01T10:16:00Z',
     links: [],
     list_ids: [],
+    tracks: [],
     visits: [],
   };
   client.setQueryData(selected.queryKey, saved);

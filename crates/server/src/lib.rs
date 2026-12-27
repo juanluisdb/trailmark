@@ -23,6 +23,7 @@ pub mod resolve_url;
 pub mod routes_links;
 pub mod routes_lists;
 pub mod routes_spots;
+pub mod routes_tracks;
 pub mod routes_visits;
 pub mod tiles;
 
@@ -152,14 +153,25 @@ fn router_parts() -> (Router<AppState>, Router<AppState>, utoipa::openapi::OpenA
             routes_visits::update_visit,
             routes_visits::delete_visit
         ))
+        .routes(routes!(
+            routes_tracks::update_track,
+            routes_tracks::delete_track
+        ))
+        .routes(routes!(routes_tracks::download_track_gpx))
         .routes(routes!(resolve_url::resolve_url))
         .routes(routes!(geocode::geocode))
         .routes(routes!(geocode::reverse_geocode))
         .routes(routes!(tiles::get_tile));
 
+    let track_upload_api = OpenApiRouter::new().routes(routes!(routes_tracks::create_track));
+
     let (public_router, mut openapi) = public_api.split_for_parts();
     let (protected_router, protected_doc) = protected_api.split_for_parts();
+    let (track_upload_router, track_upload_doc) = track_upload_api.split_for_parts();
+    let protected_router = protected_router
+        .merge(track_upload_router.layer(DefaultBodyLimit::max(domain::MAX_GPX_BYTES)));
     openapi.merge(protected_doc);
+    openapi.merge(track_upload_doc);
     (public_router, protected_router, openapi)
 }
 

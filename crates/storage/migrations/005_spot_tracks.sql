@@ -1,0 +1,31 @@
+CREATE TABLE spot_tracks (
+    id TEXT PRIMARY KEY NOT NULL,
+    spot_id TEXT NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    sha256 BLOB NOT NULL,
+    distance_m REAL NOT NULL,
+    elevation_gain_m REAL,
+    elevation_loss_m REAL,
+    min_ele_m REAL,
+    max_ele_m REAL,
+    start_lat REAL NOT NULL,
+    start_lng REAL NOT NULL,
+    end_lat REAL NOT NULL,
+    end_lng REAL NOT NULL,
+    min_lat REAL NOT NULL,
+    max_lat REAL NOT NULL,
+    min_lng REAL NOT NULL,
+    max_lng REAL NOT NULL,
+    is_loop INTEGER NOT NULL,
+    point_count INTEGER NOT NULL,
+    preview_coords_json TEXT NOT NULL,
+    detail_points_json TEXT NOT NULL,
+    waypoints_json TEXT NOT NULL,
+    gpx_gzip BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(spot_id, sha256)
+);
+
+CREATE INDEX idx_spot_tracks_spot_id ON spot_tracks(spot_id, created_at, id);

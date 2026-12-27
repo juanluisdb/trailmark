@@ -23,15 +23,19 @@ import {
 import { toast } from 'sonner';
 
 import { api } from '../api/client';
-import type { List, SpotDetail, SpotStatus } from '../api/client';
+import type { List, SpotDetail, SpotStatus, TrackPoint } from '../api/client';
 import { buildExternalMapsUrl } from '../lib/links';
 import { LinkSection } from './LinkSection';
+import { TrackSection } from './TrackSection';
 import { VisitSection } from './VisitSection';
 
 interface SpotDetailDrawerProps {
   spot: SpotDetail;
   allLists: Array<List>;
   movingPin: { lat: number; lng: number } | null;
+  activeTrackId: string | null;
+  onSelectTrack: (trackId: string) => void;
+  onHoverTrackPoint: (point: TrackPoint | null) => void;
   onStartMovePin: () => void;
   onCancelMovePin: () => void;
   onSaveMovePin: () => Promise<void>;
@@ -45,6 +49,9 @@ export function SpotDetailDrawer({
   spot,
   allLists,
   movingPin,
+  activeTrackId,
+  onSelectTrack,
+  onHoverTrackPoint,
   onStartMovePin,
   onCancelMovePin,
   onSaveMovePin,
@@ -372,6 +379,16 @@ export function SpotDetailDrawer({
           </div>
         )}
 
+        <TrackSection
+          spotId={spot.id}
+          tracks={spot.tracks}
+          activeTrackId={activeTrackId}
+          onSelectTrack={onSelectTrack}
+          onHoverPoint={onHoverTrackPoint}
+          onChanged={onChanged}
+          onError={onError}
+        />
+
         <section className="mt-5 border-t border-[#E5E5E0] pt-4" aria-label="Lists">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
             <FolderPlus className="h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
@@ -434,8 +451,8 @@ export function SpotDetailDrawer({
                   Delete “{spot.title}”?
                 </DialogTitle>
                 <DialogDescription className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
-                  This permanently removes the spot along with its attached links and private visit
-                  journal entries.
+                  This permanently removes the spot along with its attached GPX routes, links, and
+                  private visit journal entries.
                 </DialogDescription>
                 <div className="mt-4 flex justify-end gap-2">
                   <DialogClose asChild>

@@ -1,14 +1,21 @@
 import { defaultLabelsForUrl } from '../lib/links';
-import { api } from './client';
+import { api, uploadTrackGpx } from './client';
 import type { SpotDetail } from './client';
 import type { components } from './generated';
 import { readSpot } from './queries';
 
 type CreateSpotRequest = components['schemas']['CreateSpotRequest'];
 
+export interface PendingGpxAttachment {
+  content: Blob | string;
+  filename: string;
+  name?: string | null;
+}
+
 export interface PendingAttachments {
   linkUrl: string | null;
   listId: string | null;
+  gpx?: PendingGpxAttachment | null;
 }
 
 export interface SpotSaveAttempt {
@@ -38,7 +45,15 @@ export function beginSpotSave(
     hex.slice(16, 20),
     hex.slice(20),
   ].join('-');
-  return { requestId, body: { ...body }, attachments: { ...attachments } };
+  return {
+    requestId,
+    body: { ...body },
+    attachments: {
+      linkUrl: attachments.linkUrl,
+      listId: attachments.listId,
+      gpx: attachments.gpx ?? null,
+    },
+  };
 }
 
 export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreationResult> {
@@ -117,21 +132,41 @@ async function attachList(
   }
 }
 
+async function attachGpx(
+  spot: SpotDetail,
+  gpx: PendingGpxAttachment,
+  signal?: AbortSignal,
+): Promise<Outcome> {
+  try {
+    const { response } = await uploadTrackGpx(spot.id, gpx.content, {
+      name: gpx.name ?? null,
+      filename: gpx.filename,
+      ...(signal && { signal }),
+    });
+    // The server returns 409 when the identical GPX bytes (sha256) are already attached.
+    return response.status === 409 ? 'attached' : classify(response);
+  } catch {
+    return 'pending';
+  }
+}
+
 export async function attachToSpot(
   spot: SpotDetail,
-  { linkUrl, listId }: PendingAttachments,
+  { linkUrl, listId, gpx = null }: PendingAttachments,
   signal?: AbortSignal,
 ): Promise<AttachmentResult> {
-  const [link, list] = await Promise.all([
+  const [link, list, track] = await Promise.all([
     linkUrl ? attachLink(spot, linkUrl, signal) : 'attached',
     listId ? attachList(spot, listId, signal) : 'attached',
+    gpx ? attachGpx(spot, gpx, signal) : 'attached',
   ]);
-  const matching = (outcome: Outcome) => ({
+  const matching = (outcome: Outcome): PendingAttachments => ({
     linkUrl: link === outcome ? linkUrl : null,
     listId: list === outcome ? listId : null,
+    gpx: track === outcome ? gpx : null,
   });
   const result = matching('pending');
-  return link === 'rejected' || list === 'rejected'
+  return link === 'rejected' || list === 'rejected' || track === 'rejected'
     ? { ...result, rejected: matching('rejected') }
     : result;
 }

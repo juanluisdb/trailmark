@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::{BBox, DomainError, ListId, PatchField, SpotId, SpotLink, Visit};
+use crate::{BBox, DomainError, ListId, PatchField, SpotId, SpotLink, SpotTrack, Visit};
 
 pub const MAX_TITLE_LEN: usize = 200;
 pub const MAX_LOCATION_LABEL_LEN: usize = 200;
@@ -143,6 +143,11 @@ pub struct SpotSummary {
     pub visit_count: u32,
     #[schema(minimum = 1, maximum = 5)]
     pub last_rating: Option<u8>,
+    pub track_count: u32,
+    pub primary_distance_m: Option<f64>,
+    pub primary_elevation_gain_m: Option<f64>,
+    pub primary_is_loop: Option<bool>,
+    pub primary_preview_coords: Option<Vec<[f64; 2]>>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -156,6 +161,7 @@ pub struct SpotDetail {
     pub list_ids: Vec<ListId>,
     pub links: Vec<SpotLink>,
     pub visits: Vec<Visit>,
+    pub tracks: Vec<SpotTrack>,
 }
 
 #[derive(Debug, Clone)]
