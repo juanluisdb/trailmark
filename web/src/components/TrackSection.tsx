@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { api, trackDownloadUrl, uploadTrackGpx } from '../api/client';
+import { api, downloadTrackGpxBlob, trackDownloadUrl, uploadTrackGpx } from '../api/client';
 import type { SpotTrack, TrackPoint } from '../api/client';
 import { formatDistance, formatElevation, MAX_GPX_UPLOAD_BYTES } from '../lib/gpx';
 import { ElevationChart } from './ElevationChart';
@@ -106,10 +106,7 @@ export function TrackSection({
     try {
       let backupBlob: Blob | null = null;
       try {
-        const dl = await fetch(trackDownloadUrl(track.id), { credentials: 'same-origin' });
-        if (dl.ok) {
-          backupBlob = await dl.blob();
-        }
+        backupBlob = await downloadTrackGpxBlob(track.id);
       } catch {
         // Best-effort undo buffer.
       }
@@ -126,17 +123,18 @@ export function TrackSection({
 
       if (backupBlob) {
         const blobToRestore = backupBlob;
-        toast(`Removed "${track.name}"`, {
+        const undoToastId = toast(`Removed "${track.name}"`, {
           action: {
             label: 'Undo',
             onClick: () => {
+              toast.dismiss(undoToastId);
               void (async () => {
                 try {
                   const { data, response } = await uploadTrackGpx(spotId, blobToRestore, {
                     name: track.name,
                     filename: track.filename,
                   });
-                  if (!response.ok) {
+                  if (!response.ok && response.status !== 409) {
                     onError('Could not restore GPX track.');
                     return;
                   }
@@ -182,13 +180,13 @@ export function TrackSection({
           type="button"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#D4D4CE] bg-[#F7F7F5]/70 px-3 py-2 text-xs font-medium text-[#52525B] transition-colors hover:border-[#1F5E3B]/40 hover:bg-[#EBF3EE]/50 hover:text-[#1F5E3B] disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#D4D4CE] bg-[#F7F7F5]/70 px-3 py-2 text-xs font-medium text-[#52525B] transition-[transform,border-color,background-color,color] duration-150 ease-[var(--ease-out)] hover:border-[#1F5E3B]/40 hover:bg-[#EBF3EE]/50 hover:text-[#1F5E3B] active:scale-[0.98] disabled:opacity-60"
         >
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
           {uploading ? 'Uploading GPX…' : 'Attach GPX route'}
         </button>
       ) : (
-        <div className="rounded-xl border border-[#1F5E3B]/15 bg-[#F4F8F5] p-3">
+        <div className="card-enter-animated rounded-xl border border-[#1F5E3B]/15 bg-[#F4F8F5] p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-[#14532D]">
               <Route className="h-3.5 w-3.5" aria-hidden="true" />
@@ -198,14 +196,18 @@ export function TrackSection({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#1F5E3B] hover:bg-white/80 disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white/80 active:scale-[0.97] disabled:opacity-60"
             >
               <Plus className="h-3 w-3" /> {uploading ? 'Uploading…' : 'Add GPX'}
             </button>
           </div>
 
           {tracks.length > 1 && (
-            <div className="mt-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Track variants">
+            <div
+              className="scrollbar-none mask-fade-r mt-2 flex gap-1.5 overflow-x-auto pb-0.5 pr-5"
+              role="tablist"
+              aria-label="Track variants"
+            >
               {tracks.map((track) => {
                 const selected = track.id === activeTrack.id;
                 return (
@@ -219,7 +221,7 @@ export function TrackSection({
                       onHoverPoint(null);
                       onSelectTrack(track.id);
                     }}
-                    className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
                       selected
                         ? 'bg-[#1F5E3B] text-white'
                         : 'bg-white text-[#52525B] hover:text-[#18181B]'
@@ -254,14 +256,14 @@ export function TrackSection({
               <button
                 type="submit"
                 disabled={savingName}
-                className="rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60"
+                className="rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => setEditingId(null)}
-                className="rounded-lg bg-white px-2 py-1 text-xs text-[#52525B]"
+                className="rounded-lg bg-white px-2 py-1 text-xs text-[#52525B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97]"
               >
                 Cancel
               </button>
@@ -282,7 +284,7 @@ export function TrackSection({
                   download={activeTrack.filename}
                   title="Download original .gpx"
                   aria-label={`Download ${activeTrack.filename}`}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[#1F5E3B] hover:bg-white"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white active:scale-[0.95]"
                 >
                   <Download className="h-3.5 w-3.5" />
                 </a>
@@ -294,7 +296,7 @@ export function TrackSection({
                     setEditName(activeTrack.name);
                     setEditingId(activeTrack.id);
                   }}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[#52525B] hover:bg-white hover:text-[#18181B]"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#52525B] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-white hover:text-[#18181B] active:scale-[0.95]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
@@ -304,7 +306,7 @@ export function TrackSection({
                   title="Remove track"
                   aria-label={`Remove ${activeTrack.name}`}
                   onClick={() => void handleDelete(activeTrack)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[#B91C1C] hover:bg-white disabled:opacity-50"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#B91C1C] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white active:scale-[0.95] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -353,7 +355,11 @@ export function TrackSection({
           </div>
 
           <div className="mt-2">
-            <ElevationChart points={activeTrack.detail_points} onHoverPoint={onHoverPoint} />
+            <ElevationChart
+              key={activeTrack.id}
+              points={activeTrack.detail_points}
+              onHoverPoint={onHoverPoint}
+            />
           </div>
         </div>
       )}

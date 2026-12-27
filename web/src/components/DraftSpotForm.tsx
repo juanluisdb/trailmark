@@ -93,7 +93,7 @@ export function DraftSpotForm({
       </div>
 
       {gpx && (
-        <div className="mb-3 rounded-xl border border-[#1F5E3B]/20 bg-[#EBF3EE] p-3">
+        <div className="card-enter-animated mb-3 rounded-xl border border-[#1F5E3B]/20 bg-[#EBF3EE] p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-semibold text-[#14532D]">{gpx.filename}</span>
             <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-medium text-[#1F5E3B]">
@@ -128,7 +128,7 @@ export function DraftSpotForm({
                     type="button"
                     disabled={busy}
                     onClick={() => onAttachGpxToExisting(spot.id)}
-                    className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F5E3B] shadow-xs transition-transform hover:bg-[#1F5E3B] hover:text-white active:scale-[0.97] disabled:opacity-60"
+                    className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-[#1F5E3B] shadow-xs transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-[#1F5E3B] hover:text-white active:scale-[0.97] disabled:opacity-60"
                   >
                     <span className="truncate">Attach to “{spot.title}”</span>
                     <span className="shrink-0 font-mono text-[10px] opacity-75">

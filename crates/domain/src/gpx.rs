@@ -579,7 +579,10 @@ fn round6(v: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_GPX_BYTES, decompress_gpx, parse_gpx, sanitize_gpx_filename};
+    use super::{
+        MAX_DETAIL_POINTS, MAX_GPX_BYTES, MAX_PREVIEW_POINTS, compress_gpx, decompress_gpx,
+        parse_gpx, sanitize_gpx_filename,
+    };
 
     #[test]
     fn parses_trk_with_multi_segments_and_waypoints() {
@@ -695,5 +698,32 @@ mod tests {
             "My_Trail_2026.gpx"
         );
         assert_eq!(sanitize_gpx_filename("///"), "track.gpx");
+    }
+
+    #[test]
+    fn simplifies_large_tracks_and_guards_decompression() {
+        let mut xml = String::from(r#"<gpx version="1.1"><trk><name>Long Ridge</name><trkseg>"#);
+        for i in 0..1_200 {
+            let lat = 42.10 + (i as f64) * 0.0001;
+            let lng = 1.70 + ((i as f64) * 0.05).sin() * 0.002;
+            let ele = 1000.0 + ((i % 100) as f64) * 5.0;
+            xml.push_str(&format!(
+                "<trkpt lat=\"{lat:.6}\" lon=\"{lng:.6}\"><ele>{ele:.1}</ele></trkpt>"
+            ));
+        }
+        xml.push_str("</trkseg></trk></gpx>");
+
+        let parsed = parse_gpx(xml.as_bytes(), None, Some("long.gpx")).unwrap();
+        assert_eq!(parsed.point_count, 1_200);
+        assert!(parsed.preview_coords.len() <= MAX_PREVIEW_POINTS);
+        assert!(parsed.preview_coords.len() >= 2);
+        assert_eq!(parsed.detail_points.len(), MAX_DETAIL_POINTS);
+
+        assert!(decompress_gpx(b"not-valid-gzip").is_err());
+
+        // Highly compressible bomb exceeding MAX_GPX_BYTES must be rejected.
+        let bomb = compress_gpx(&vec![b'0'; MAX_GPX_BYTES + 1024]).unwrap();
+        assert!(bomb.len() < 64 * 1024);
+        assert!(decompress_gpx(&bomb).is_err());
     }
 }

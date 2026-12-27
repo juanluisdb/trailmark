@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 
 import type { TrackPoint } from '../api/client';
 import { formatDistance, formatElevation } from '../lib/gpx';
@@ -22,7 +22,9 @@ const PAD_TOP = 10;
 const PAD_BOTTOM = 20;
 
 export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
+  const gradientId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const series = useMemo<Array<ElePoint>>(() => {
@@ -79,6 +81,13 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
     );
   }
 
+  const selectIndex = (idx: number) => {
+    const clamped = Math.max(0, Math.min(series.length - 1, idx));
+    const chosen = series[clamped];
+    setHoverIdx(clamped);
+    onHoverPoint?.(chosen ? chosen.point : null);
+  };
+
   const updateHover = (clientX: number) => {
     const svg = svgRef.current;
     if (!svg) {
@@ -105,14 +114,32 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
         bestIdx = i;
       }
     }
-    const chosen = series[bestIdx];
-    setHoverIdx(bestIdx);
-    onHoverPoint?.(chosen ? chosen.point : null);
+    selectIndex(bestIdx);
   };
 
   const clearHover = () => {
+    activePointerIdRef.current = null;
     setHoverIdx(null);
     onHoverPoint?.(null);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = Math.max(1, Math.round(series.length / 25));
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      selectIndex(hoverIdx === null ? 0 : hoverIdx + step);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      selectIndex(hoverIdx === null ? series.length - 1 : hoverIdx - step);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      selectIndex(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      selectIndex(series.length - 1);
+    } else if (e.key === 'Escape') {
+      clearHover();
+    }
   };
 
   const hovered = hoverIdx !== null ? series[hoverIdx] : null;
@@ -153,16 +180,54 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
       <svg
         ref={svgRef}
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-        className="h-24 w-full touch-none"
+        className="h-24 w-full cursor-crosshair touch-none rounded-md focus-visible:outline-2 focus-visible:outline-[#1F5E3B]"
         role="img"
+        tabIndex={0}
         aria-label="Route elevation profile"
-        onPointerMove={(e) => updateHover(e.clientX)}
-        onPointerDown={(e) => updateHover(e.clientX)}
-        onPointerLeave={clearHover}
-        onPointerCancel={clearHover}
+        onKeyDown={handleKeyDown}
+        onBlur={clearHover}
+        onPointerDown={(e) => {
+          if (activePointerIdRef.current !== null) {
+            return;
+          }
+          activePointerIdRef.current = e.pointerId;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateHover(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (activePointerIdRef.current !== null) {
+            if (e.pointerId !== activePointerIdRef.current) {
+              return;
+            }
+            updateHover(e.clientX);
+          } else if (e.pointerType === 'mouse') {
+            updateHover(e.clientX);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (activePointerIdRef.current === e.pointerId) {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            activePointerIdRef.current = null;
+            if (e.pointerType !== 'mouse') {
+              clearHover();
+            }
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (activePointerIdRef.current === null && e.pointerType === 'mouse') {
+            clearHover();
+          }
+        }}
+        onPointerCancel={(e) => {
+          if (activePointerIdRef.current === e.pointerId) {
+            clearHover();
+          }
+        }}
       >
         <defs>
-          <linearGradient id="trailmark-ele-fill" x1="0" x2="0" y1="0" y2="1">
+          <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
             <stop offset="0%" stopColor="#1F5E3B" stopOpacity="0.26" />
             <stop offset="100%" stopColor="#1F5E3B" stopOpacity="0.03" />
           </linearGradient>
@@ -227,7 +292,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           {formatDistance(geometry.maxDist)}
         </text>
 
-        <path d={geometry.areaPath} fill="url(#trailmark-ele-fill)" />
+        <path d={geometry.areaPath} fill={`url(#${gradientId})`} />
         <path
           d={geometry.linePath}
           fill="none"

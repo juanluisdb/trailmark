@@ -100,7 +100,12 @@ function decodeXmlEntities(raw: string): string {
         const code = entity.startsWith('#x')
           ? Number.parseInt(entity.slice(2), 16)
           : Number.parseInt(entity.slice(1), 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+        const validCodePoint =
+          Number.isInteger(code) &&
+          code >= 0 &&
+          code <= 0x10_ff_ff &&
+          !(code >= 0xd8_00 && code <= 0xdf_ff);
+        return validCodePoint ? String.fromCodePoint(code) : '';
       }
     }
   });
@@ -122,6 +127,23 @@ function parseXmlAttributes(raw: string): Record<string, string> {
     }
   }
   return attrs;
+}
+
+function findTagEnd(input: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
 }
 
 function parseXmlDocument(xmlText: string): XmlNode {
@@ -180,7 +202,7 @@ function parseXmlDocument(xmlText: string): XmlNode {
       throw new Error('This file is not valid GPX XML.');
     }
 
-    const gt = input.indexOf('>', lt + 1);
+    const gt = findTagEnd(input, lt + 1);
     if (gt === -1) {
       throw new Error('This file is not valid GPX XML.');
     }
@@ -241,9 +263,14 @@ function directChildText(parent: XmlNode, localName: string): string | null {
   return null;
 }
 
-function parsePointElement(el: XmlNode): { lat: number; lng: number; eleM: number | null } | null {
-  const lat = Number(el.attrs.lat);
-  const lng = Number(el.attrs.lon);
+function parsePointElement(el: XmlNode): { lat: number; lng: number; eleM: number | null } {
+  const latStr = el.attrs.lat?.trim() ?? '';
+  const lngStr = el.attrs.lon?.trim() ?? '';
+  if (!latStr || !lngStr) {
+    throw new Error('GPX point is missing lat or lon coordinates.');
+  }
+  const lat = Number(latStr);
+  const lng = Number(lngStr);
   if (
     !Number.isFinite(lat) ||
     !Number.isFinite(lng) ||
@@ -252,7 +279,7 @@ function parsePointElement(el: XmlNode): { lat: number; lng: number; eleM: numbe
     lng < -180 ||
     lng > 180
   ) {
-    return null;
+    throw new Error('GPX contains invalid coordinates.');
   }
   const eleRaw = directChildText(el, 'ele');
   const eleParsed = eleRaw !== null ? Number(eleRaw) : Number.NaN;
@@ -277,10 +304,7 @@ export function parseGpxPreview(xmlText: string, filename = 'track.gpx'): Parsed
     for (const seg of trk.children.filter((el) => el.name === 'trkseg')) {
       const pts: Array<{ lat: number; lng: number; eleM: number | null }> = [];
       for (const pt of seg.children.filter((el) => el.name === 'trkpt')) {
-        const parsed = parsePointElement(pt);
-        if (parsed) {
-          pts.push(parsed);
-        }
+        pts.push(parsePointElement(pt));
       }
       if (pts.length > 0) {
         segments.push(pts);
@@ -297,10 +321,7 @@ export function parseGpxPreview(xmlText: string, filename = 'track.gpx'): Parsed
       }
       const pts: Array<{ lat: number; lng: number; eleM: number | null }> = [];
       for (const pt of rte.children.filter((el) => el.name === 'rtept')) {
-        const parsed = parsePointElement(pt);
-        if (parsed) {
-          pts.push(parsed);
-        }
+        pts.push(parsePointElement(pt));
       }
       if (pts.length > 0) {
         segments.push(pts);
@@ -324,7 +345,7 @@ export function parseGpxPreview(xmlText: string, filename = 'track.gpx'): Parsed
   for (const wpt of root.children.filter((el) => el.name === 'wpt').slice(0, 200)) {
     const parsed = parsePointElement(wpt);
     const wptName = directChildText(wpt, 'name');
-    if (!parsed || !wptName) {
+    if (!wptName) {
       continue;
     }
     const desc = directChildText(wpt, 'desc') ?? directChildText(wpt, 'cmt');

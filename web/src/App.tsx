@@ -178,6 +178,13 @@ export function App() {
     setDraftAttachListId(null);
   }, []);
 
+  const clearSpotSelection = useCallback(() => {
+    setSelectedId(null);
+    setActiveTrackId(null);
+    setScrubPoint(null);
+    setMovingPin(null);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) {
@@ -193,14 +200,12 @@ export function App() {
           abandonDraft();
         }
       } else if (selectedId) {
-        setSelectedId(null);
-        setActiveTrackId(null);
-        setScrubPoint(null);
+        clearSpotSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft]);
+  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft, clearSpotSelection]);
 
   const fetchReverseForDraft = useCallback(
     async (lat: number, lng: number, snappedTitle: string | null) => {
@@ -236,10 +241,7 @@ export function App() {
       if (savingRef.current || saveAttempt) {
         return;
       }
-      setSelectedId(null);
-      setActiveTrackId(null);
-      setScrubPoint(null);
-      setMovingPin(null);
+      clearSpotSelection();
       const snapped = event.snappedPlace;
       const activeCoords = snapped ? snapped.coords : event.rawCoords;
       const snappedDiffers =
@@ -268,7 +270,7 @@ export function App() {
       setSidebarOpenMobile(true);
       void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
     },
-    [listFilter, fetchReverseForDraft, saveAttempt],
+    [listFilter, fetchReverseForDraft, saveAttempt, clearSpotSelection],
   );
 
   function clearAttachments(id: string) {
@@ -339,12 +341,12 @@ export function App() {
       try {
         const xmlText = await file.text();
         const preview = parseGpxPreview(xmlText, file.name);
-        const nearbyMatches = findNearbySpots(preview.start, spots);
+        const allSpots =
+          queryClient.getQueryData<Array<SpotSummary>>(spotsQuery('all', null, '').queryKey) ??
+          spots;
+        const nearbyMatches = findNearbySpots(preview.start, allSpots);
         abandonDraft();
-        setSelectedId(null);
-        setActiveTrackId(null);
-        setScrubPoint(null);
-        setMovingPin(null);
+        clearSpotSelection();
         setDraft({
           lat: preview.start.lat,
           lng: preview.start.lng,
@@ -369,7 +371,17 @@ export function App() {
         notifyError(error instanceof Error ? error.message : 'Could not parse GPX file.');
       }
     },
-    [abandonDraft, attachingGpx, fetchReverseForDraft, listFilter, notifyError, saveAttempt, spots],
+    [
+      abandonDraft,
+      attachingGpx,
+      clearSpotSelection,
+      fetchReverseForDraft,
+      listFilter,
+      notifyError,
+      queryClient,
+      saveAttempt,
+      spots,
+    ],
   );
 
   const handleAttachDraftGpxToExisting = async (spotId: string) => {
@@ -614,7 +626,13 @@ export function App() {
         }
       }}
     >
-      <Toaster position="bottom-center" richColors closeButton />
+      <Toaster
+        position="bottom-center"
+        offset={{ bottom: 44 }}
+        mobileOffset={{ bottom: 56 }}
+        richColors
+        closeButton
+      />
 
       <input
         ref={gpxInputRef}
@@ -636,7 +654,7 @@ export function App() {
           role="status"
           aria-live="polite"
         >
-          <div className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-[#1F5E3B] bg-white/95 px-8 py-6 text-center shadow-xl">
+          <div className="drop-overlay-animated flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-[#1F5E3B] bg-white/95 px-8 py-6 text-center shadow-xl">
             <Route className="h-7 w-7 text-[#1F5E3B]" />
             <p className="text-sm font-semibold text-[#18181B]">Drop GPX file to import route</p>
             <p className="text-xs text-[#52525B]">
@@ -672,6 +690,14 @@ export function App() {
           setSelectedId(id);
           setSidebarOpenMobile(true);
         }}
+        onSelectTrack={(trackId) => {
+          setActiveTrackId(trackId);
+          setScrubPoint(null);
+          const chosen = selectedSpotTracks.find((t) => t.id === trackId);
+          if (chosen) {
+            setFitBounds({ bbox: chosen.bbox, seq: Date.now() });
+          }
+        }}
         onHoverSpot={setHoveredSpotId}
         onPickPoint={handleMapPick}
         onMovePinCoords={(coords) => setMovingPin(coords)}
@@ -704,8 +730,7 @@ export function App() {
                 return;
               }
               abandonDraft();
-              setSelectedId(null);
-              setMovingPin(null);
+              clearSpotSelection();
               setDraft({
                 lat: picked.lat,
                 lng: picked.lng,
@@ -925,12 +950,7 @@ export function App() {
               onStartMovePin={() => setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })}
               onCancelMovePin={() => setMovingPin(null)}
               onSaveMovePin={handleSaveMovePin}
-              onClose={() => {
-                setSelectedId(null);
-                setActiveTrackId(null);
-                setScrubPoint(null);
-                setMovingPin(null);
-              }}
+              onClose={clearSpotSelection}
               onChanged={() => invalidateJournal(queryClient, selectedSpot.id)}
               onDeleted={async () => {
                 setSelectedId((id) => (id === selectedSpot.id ? null : id));

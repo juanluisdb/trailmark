@@ -1747,8 +1747,8 @@ export interface operations {
     create_track: {
         parameters: {
             query?: {
-                name?: string | null;
-                filename?: string | null;
+                name?: string;
+                filename?: string;
             };
             header?: never;
             path: {

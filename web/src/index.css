@@ -144,6 +144,14 @@ button,
   animation: sheet-up 220ms var(--ease-drawer);
 }
 
+.drop-overlay-animated {
+  animation: popover-in 160ms var(--ease-out);
+}
+
+.card-enter-animated {
+  animation: popover-in 160ms var(--ease-out);
+}
+
 .trailmark-pin-tooltip .maplibregl-popup-content {
   border-radius: 10px;
   padding: 6px 10px;
@@ -156,11 +164,20 @@ button,
   border-top-color: rgb(255 255 255 / 0.96);
 }
 
+@media (min-width: 768px) {
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+    box-sizing: border-box;
+    max-width: calc(100vw - 432px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .popover-animated,
   .dropdown-animated,
   .dialog-content-animated,
-  .mobile-sheet-animated {
+  .mobile-sheet-animated,
+  .drop-overlay-animated,
+  .card-enter-animated {
     animation: overlay-in 140ms ease;
   }
 }

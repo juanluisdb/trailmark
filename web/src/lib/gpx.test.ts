@@ -61,8 +61,24 @@ describe('client GPX preview parser', () => {
     expect(formatDistance(parsed.distanceM)).toMatch(/km$/);
   });
 
-  it('rejects malformed XML and non-GPX roots', () => {
+  it('rejects malformed XML, invalid coordinates, empty lat/lon, and handles quoted > and bad entities', () => {
     expect(() => parseGpxPreview('<html><body>nope</body></html>')).toThrow(/<gpx>/);
     expect(() => parseGpxPreview('<gpx><trk></gpx>')).toThrow(/valid GPX XML/);
+    expect(() =>
+      parseGpxPreview(
+        '<gpx><trk><trkseg><trkpt lat="" lon=""/><trkpt lat="42.1" lon="1.7"/></trkseg></trk></gpx>',
+      ),
+    ).toThrow(/missing lat or lon/);
+    expect(() =>
+      parseGpxPreview(
+        '<gpx><trk><trkseg><trkpt lat="999" lon="1.7"/><trkpt lat="42.1" lon="1.7"/><trkpt lat="42.2" lon="1.8"/></trkseg></trk></gpx>',
+      ),
+    ).toThrow(/invalid coordinates/);
+
+    const quoted = parseGpxPreview(
+      '<gpx><trk><name>A&#x110000;B</name><trkseg><trkpt desc="a > b" lat="42.1" lon="1.7"/><trkpt lat="42.2" lon="1.8"/></trkseg></trk></gpx>',
+    );
+    expect(quoted.name).toBe('AB');
+    expect(quoted.pointCount).toBe(2);
   });
 });

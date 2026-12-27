@@ -146,21 +146,28 @@ impl Storage {
     }
 
     pub async fn get_track_gpx(&self, id: TrackId) -> Result<(String, Vec<u8>), StorageError> {
-        self.run(move |conn| {
-            let row = conn
-                .query_row(
-                    "SELECT filename, gpx_gzip FROM spot_tracks WHERE id = ?1",
-                    [id.to_string()],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-                )
-                .optional()?;
-            let Some((filename, gzip)) = row else {
-                return Err(DomainError::NotFound(format!("track {id}")).into());
-            };
-            let raw = decompress_gpx(&gzip)?;
-            Ok((filename, raw))
-        })
-        .await
+        let (filename, gzip) = self
+            .run(move |conn| {
+                let row = conn
+                    .query_row(
+                        "SELECT filename, gpx_gzip FROM spot_tracks WHERE id = ?1",
+                        [id.to_string()],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+                    )
+                    .optional()?;
+                let Some((filename, gzip)) = row else {
+                    return Err(DomainError::NotFound(format!("track {id}")).into());
+                };
+                Ok((filename, gzip))
+            })
+            .await?;
+
+        let raw = tokio::task::spawn_blocking(move || decompress_gpx(&gzip))
+            .await
+            .map_err(|e| StorageError::Internal(format!("gpx decompress worker failed: {e}")))?
+            .map_err(|e| StorageError::Internal(format!("corrupt stored gpx payload: {e}")))?;
+
+        Ok((filename, raw))
     }
 }
 
@@ -390,7 +397,41 @@ mod tests {
         assert_eq!(detail.tracks.len(), 1);
         assert_eq!(detail.tracks[0].name, "Normal Circular");
 
-        // Deleting spot cascades to tracks.
+        // Second distinct track increments track_count while keeping earliest track as primary.
+        let variant_gpx = r#"<gpx version="1.1"><trk><name>Short Variant</name><trkseg>
+            <trkpt lat="42.2400" lon="1.7030"><ele>1650</ele></trkpt>
+            <trkpt lat="42.2550" lon="1.7150"><ele>2450</ele></trkpt>
+        </trkseg></trk></gpx>"#;
+        let variant = storage
+            .create_track(
+                spot.spot.id,
+                parse_gpx(variant_gpx.as_bytes(), None, Some("variant.gpx")).unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let listed_two = storage
+            .list_spots(ListSpotsFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(listed_two.items[0].track_count, 2);
+        assert_eq!(
+            listed_two.items[0].primary_distance_m,
+            Some(track.distance_m)
+        );
+        assert_eq!(listed_two.items[0].primary_elevation_gain_m, Some(500.0));
+
+        // Direct delete_track removes only the targeted track.
+        storage.delete_track(variant.id).await.unwrap();
+        assert!(matches!(
+            storage.delete_track(variant.id).await,
+            Err(StorageError::Domain(DomainError::NotFound(_)))
+        ));
+        let detail_after_delete = storage.get_spot(spot.spot.id).await.unwrap();
+        assert_eq!(detail_after_delete.tracks.len(), 1);
+        assert_eq!(detail_after_delete.tracks[0].id, track.id);
+
+        // Deleting spot cascades to remaining tracks.
         storage.delete_spot(spot.spot.id).await.unwrap();
         assert!(matches!(
             storage.get_track_gpx(track.id).await,

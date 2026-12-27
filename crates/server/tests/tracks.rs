@@ -166,4 +166,53 @@ async fn tracks_http_lifecycle_auth_limit_and_download_headers() {
         app.clone().oneshot(del).await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
+
+    // Deleting or downloading missing track returns JSON 404
+    let missing_dl = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/v1/tracks/{track_id}/gpx"))
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(missing_dl).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_body(resp).await["code"].as_str(), Some("not_found"));
+
+    // Uploading > 10 MiB GPX returns JSON 413 ApiErrorBody
+    let oversized_gpx = vec![b' '; domain::MAX_GPX_BYTES + 1];
+    let too_large = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/spots/{spot_id}/tracks"))
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .header(CONTENT_TYPE, "application/gpx+xml")
+        .body(Body::from(oversized_gpx))
+        .unwrap();
+    let resp = app.clone().oneshot(too_large).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(
+        resp.headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+    assert_eq!(
+        json_body(resp).await["code"].as_str(),
+        Some("payload_too_large")
+    );
+
+    // Uploading to non-existent spot returns JSON 404
+    let missing_spot = domain::SpotId::new();
+    let upload_missing = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/spots/{missing_spot}/tracks"))
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .body(Body::from(
+            r#"<gpx version="1.1"><trk><trkseg><trkpt lat="42.0" lon="1.0"/><trkpt lat="42.1" lon="1.1"/></trkseg></trk></gpx>"#,
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(upload_missing).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_body(resp).await["code"].as_str(), Some("not_found"));
 }

@@ -1,8 +1,7 @@
 use std::str::FromStr;
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HeaderName};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -13,9 +12,10 @@ use domain::{SpotId, SpotTrack, TrackId, TrackName, parse_gpx, sanitize_gpx_file
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
-use crate::extract::AppJson;
+use crate::extract::{AppBytes, AppJson, AppQuery};
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct UploadTrackQuery {
     pub name: Option<String>,
     pub filename: Option<String>,
@@ -47,11 +47,15 @@ pub struct UpdateTrackRequest {
 pub async fn create_track(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(query): Query<UploadTrackQuery>,
-    body: Bytes,
+    AppQuery(query): AppQuery<UploadTrackQuery>,
+    AppBytes(body): AppBytes,
 ) -> Result<(StatusCode, Json<SpotTrack>), ApiError> {
     let spot_id = SpotId::from_str(&id)?;
-    let parsed = parse_gpx(&body, query.name.as_deref(), query.filename.as_deref())?;
+    let parsed = tokio::task::spawn_blocking(move || {
+        parse_gpx(&body, query.name.as_deref(), query.filename.as_deref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("GPX parse worker failed: {e}")))??;
     let created = state.storage.create_track(spot_id, parsed).await?;
     Ok((StatusCode::CREATED, Json(created)))
 }

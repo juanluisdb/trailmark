@@ -26,6 +26,14 @@ export function trackDownloadUrl(trackId: string): string {
   return `/api/v1/tracks/${encodeURIComponent(trackId)}/gpx`;
 }
 
+export async function downloadTrackGpxBlob(trackId: string): Promise<Blob | null> {
+  const response = await fetch(trackDownloadUrl(trackId), { credentials: 'same-origin' });
+  if (!response.ok) {
+    return null;
+  }
+  return response.blob();
+}
+
 function isSpotTrack(value: unknown): value is SpotTrack {
   return (
     typeof value === 'object' &&
