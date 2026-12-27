@@ -14,3 +14,6 @@
 /android/.idea
 /android/*.iml
 /android/app/*.iml
+/web/test-results
+/web/playwright-report
+/android/.kotlin

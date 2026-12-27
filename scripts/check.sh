@@ -1,30 +1,62 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+rust() {
+  cargo fmt --all -- --check
+  cargo clippy --locked --workspace --all-targets -- -D warnings
+  cargo clippy --locked --workspace --lib --bins -- -D clippy::unwrap_used -D clippy::dbg_macro -D clippy::todo -D unsafe_code
+  cargo test --locked --workspace --quiet
+  scripts/api.sh check
+}
 
-echo "==> Rust clippy"
-cargo clippy --workspace --all-targets -- -D warnings
+web() {
+  cd web
+  export PATH="$PWD/node_modules/.bin:$PATH"
+  case "$1" in
+    style) oxfmt --check . && oxlint src tests tools *.config.ts ;;
+    types) tsc --noEmit ;;
+    test) vitest run src ;;
+    build) vite build ;;
+  esac
+}
 
-echo "==> Rust tests"
-cargo test --workspace
+lanes=(rust style types test build)
+lane() {
+  case "$1" in
+    rust) rust ;;
+    style|types|test|build) web "$1" ;;
+    *) echo "Expected one of: ${lanes[*]}" >&2; exit 2 ;;
+  esac
+}
 
-if [[ -f "$ROOT/openapi.json" ]]; then
-  echo "==> Checking OpenAPI spec drift"
-  TMP_SPEC="$(mktemp)"
-  TMP_GEN="$(mktemp)"
-  trap 'rm -f "$TMP_SPEC" "$TMP_GEN"' EXIT
-  cargo run --quiet --bin hiking -- --print-openapi > "$TMP_SPEC"
-  diff -u "$ROOT/openapi.json" "$TMP_SPEC"
-
-  echo "==> Checking generated TypeScript API drift"
-  "$ROOT/web/node_modules/.bin/openapi-typescript" "$ROOT/openapi.json" -o "$TMP_GEN"
-  diff -u "$ROOT/web/src/api/generated.ts" "$TMP_GEN"
+if [[ $# -gt 0 ]]; then
+  lane "$1"
+  exit
+fi
+if [[ ! -x web/node_modules/.bin/oxlint ]]; then
+  echo "Missing web dependencies. Run mise run setup." >&2
+  exit 1
 fi
 
-echo "==> Web typecheck, tests, and build"
-cd "$ROOT/web"
-./node_modules/.bin/tsc --noEmit
-./node_modules/.bin/vitest run
-./node_modules/.bin/vite build
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+pids=()
+for name in "${lanes[@]}"; do
+  (
+    if scripts/check.sh "$name" >"$logs/$name" 2>&1; then
+      echo "✓ $name"
+    else
+      cat "$logs/$name" >&2
+      echo "Failed: mise exec -- scripts/check.sh $name" >&2
+      exit 1
+    fi
+  ) &
+  pids+=("$!")
+done
+
+status=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || status=1
+done
+exit "$status"

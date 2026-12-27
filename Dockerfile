@@ -1,18 +1,18 @@
 # Stage 1: Build static web UI
-FROM node:24-alpine AS web-builder
+FROM node:26.15.1-bookworm-slim AS web-builder
 WORKDIR /app/web
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN npm install --global "$(node -p "require('./package.json').packageManager")"
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
 # Stage 2: Build Rust release binary
-FROM rust:1.93-bookworm AS rust-builder
+FROM rust:1.101.0-bookworm AS rust-builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
-RUN cargo build --release --bin hiking && mkdir -p /data && chown 65532:65532 /data
+RUN cargo build --locked --release --bin hiking && mkdir -p /data && chown 65532:65532 /data
 
 # Stage 3: Minimal runtime (~35-45 MB, includes glibc + ca-certificates)
 FROM gcr.io/distroless/cc-debian12:nonroot
