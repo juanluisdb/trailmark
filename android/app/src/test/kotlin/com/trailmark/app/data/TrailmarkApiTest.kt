@@ -1,11 +1,12 @@
 package com.trailmark.app.data
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import java.util.UUID
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,8 +80,10 @@ class TrailmarkApiTest {
                 UpdateVisitRequest(visitedOn = "2026-12-20", rating = PatchField.Null, notes = "ok"),
             )
             assertTrue(visitRes is ApiResult.Success)
-            val visitBody = server.takeRequest().body.readUtf8()
-            assertTrue("Expected explicit null rating in $visitBody", visitBody.contains("\"rating\":null"))
+            assertEquals(
+                Json.parseToJsonElement("""{"visited_on":"2026-12-20","rating":null,"notes":"ok"}"""),
+                Json.parseToJsonElement(server.takeRequest().body.readUtf8()),
+            )
 
             server.enqueue(
                 MockResponse()
@@ -94,8 +97,10 @@ class TrailmarkApiTest {
                 UpdateLinkRequest(url = "https://wikiloc.com/a", title = PatchField.Null, labels = listOf("route")),
             )
             assertTrue(linkRes is ApiResult.Success)
-            val linkBody = server.takeRequest().body.readUtf8()
-            assertTrue("Expected explicit null title in $linkBody", linkBody.contains("\"title\":null"))
+            assertEquals(
+                Json.parseToJsonElement("""{"url":"https://wikiloc.com/a","title":null,"labels":["route"]}"""),
+                Json.parseToJsonElement(server.takeRequest().body.readUtf8()),
+            )
 
             server.enqueue(
                 MockResponse()
@@ -106,12 +111,71 @@ class TrailmarkApiTest {
             )
             val spotRes = api.updateSpot("s1", UpdateSpotRequest(status = SpotStatus.DONE))
             assertTrue(spotRes is ApiResult.Success)
-            val spotBody = server.takeRequest().body.readUtf8()
-            assertTrue(spotBody.contains("\"status\":\"done\""))
-            assertFalse("Missing location_label must be omitted: $spotBody", spotBody.contains("location_label"))
-            assertFalse("Missing summary must be omitted: $spotBody", spotBody.contains("summary"))
+            assertEquals(
+                Json.parseToJsonElement("""{"status":"done"}"""),
+                Json.parseToJsonElement(server.takeRequest().body.readUtf8()),
+            )
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun keyedCreation_putsTheSamePayloadForCreatedReplayAndConflict() = runTest {
+        MockWebServer().use { server ->
+            val config = ServerConfig(server.url("/").toString(), "configured-token")
+            val client = OkHttpClient.Builder()
+                .addInterceptor(ScopedAuthInterceptor { config.copy(apiToken = "other-token") })
+                .build()
+            val api = TrailmarkApi(client) { config }
+            val key = UUID.fromString("6f932cec-31ea-4dc9-b558-f550b9a404a7")
+            val payload = CreateSpotRequest("Ridgeline", "Saldes", 42.24, 1.7, SpotStatus.DONE, "North approach")
+            val detail = """{"id":"spot_42","title":"Ridgeline","lat":42.24,"lng":1.7,"status":"done","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":["walks"],"links":[],"visits":[]}"""
+            server.enqueue(MockResponse().setResponseCode(201).setBody(detail))
+            server.enqueue(MockResponse().setResponseCode(200).setBody(detail))
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Spot has been deleted"}"""))
+
+            val created = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Success
+            val replay = api.createSpot(key, payload, config.parsedBaseUrl!!)
+            val conflict = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Failure
+            assertEquals("spot_42", created.data.id)
+            assertEquals(listOf("walks"), created.data.listIds)
+            assertEquals(created, replay)
+            assertEquals(409, conflict.statusCode)
+            assertEquals("Spot has been deleted", conflict.message)
+            assertEquals(3, server.requestCount)
+            repeat(3) {
+                val request = server.takeRequest()
+                assertEquals("PUT", request.method)
+                assertEquals("Bearer configured-token", request.getHeader("Authorization"))
+                assertEquals("/api/v1/spot-creations/6f932cec-31ea-4dc9-b558-f550b9a404a7", request.path)
+                assertEquals(
+                    Json.parseToJsonElement("""{"title":"Ridgeline","location_label":"Saldes","lat":42.24,"lng":1.7,"status":"done","summary":"North approach"}"""),
+                    Json.parseToJsonElement(request.body.readUtf8()),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun keyedCreation_doesNotFollowRedirectsOrFallBackToPost() = runTest {
+        MockWebServer().use { configured ->
+            MockWebServer().use { redirectTarget ->
+                val config = ServerConfig(configured.url("/").toString())
+                val api = TrailmarkApi(OkHttpClient()) { config }
+                val key = UUID.fromString("6f932cec-31ea-4dc9-b558-f550b9a404a7")
+                redirectTarget.enqueue(MockResponse().setResponseCode(418))
+                configured.enqueue(
+                    MockResponse().setResponseCode(307).addHeader("Location", redirectTarget.url("/spot")),
+                )
+                val payload = CreateSpotRequest(title = "Ridge", lat = 42.24, lng = 1.7)
+                val result = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Failure
+
+                assertEquals(307, result.statusCode)
+                assertEquals(1, configured.requestCount)
+                assertEquals("PUT", configured.takeRequest().method)
+                assertEquals(0, redirectTarget.requestCount)
+            }
         }
     }
 

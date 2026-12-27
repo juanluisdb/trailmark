@@ -162,6 +162,8 @@ fun HomeScreen(
                         DraftSpotSheetContent(
                             draft = sheet.draft,
                             lists = state.lists,
+                            pendingSave = sheet.pendingSave,
+                            saving = sheet.isSaving,
                             onSave = { title, loc, status, summary, listIds, link ->
                                 viewModel.createSpotFromDraft(title, loc, status, summary, listIds, link)
                             },

@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
+import java.util.UUID
 
 data class DraftLinkSeed(
     val url: String,
@@ -56,6 +58,15 @@ data class DraftSpot(
     val listIds: Set<String> = emptySet(),
     val initialLink: DraftLinkSeed? = null,
     val isResolvingPlace: Boolean = false,
+    val id: UUID = UUID.randomUUID(),
+)
+
+data class DraftSave(
+    val requestId: UUID,
+    val server: HttpUrl,
+    val payload: CreateSpotRequest,
+    val listIds: List<String>,
+    val link: CreateLinkRequest?,
 )
 
 data class PendingShareLink(
@@ -86,7 +97,11 @@ sealed class DetailLoadState {
 sealed class SheetState {
     data object SpotList : SheetState()
     data class Detail(val spotId: String, val loadState: DetailLoadState) : SheetState()
-    data class Draft(val draft: DraftSpot) : SheetState()
+    data class Draft(
+        val draft: DraftSpot,
+        val pendingSave: DraftSave? = null,
+        val isSaving: Boolean = false,
+    ) : SheetState()
     data class MovePin(val detail: SpotDetail, val coords: LatLng) : SheetState()
 }
 
@@ -173,6 +188,7 @@ class TrailmarkViewModel(
     private var geocodeJob: Job? = null
     private var detailJob: Job? = null
     private var noteSearchJob: Job? = null
+    private var noteSearchRevision = 0L
 
     init {
         viewModelScope.launch {
@@ -180,7 +196,7 @@ class TrailmarkViewModel(
                 val changed = config != _state.value.serverConfig
                 _state.update {
                     if (changed) {
-                        it.copy(serverConfig = config, serverFilteredSpots = null)
+                        it.copy(serverConfig = config, serverFilteredSpots = null, isLoading = true)
                     } else {
                         it.copy(serverConfig = config)
                     }
@@ -194,9 +210,12 @@ class TrailmarkViewModel(
 
     fun refreshAll(reloadActiveDetail: Boolean = true) {
         refreshJob?.cancel()
+        noteSearchJob?.cancel()
+        val activeQuery = _state.value.spotFilterQuery.trim()
+        val activeServer = _state.value.serverConfig
+        val searchRevision = ++noteSearchRevision
         refreshJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true) }
-            val activeQuery = _state.value.spotFilterQuery.trim()
             val (spotsRes, listsRes, filteredRes) = coroutineScope {
                 val spotsDeferred = async { api.listSpots() }
                 val listsDeferred = async { api.listLists() }
@@ -210,6 +229,9 @@ class TrailmarkViewModel(
                     listsDeferred.await(),
                     filteredDeferred?.await(),
                 )
+            }
+            if (isCurrentNoteSearch(searchRevision, activeServer)) {
+                _state.update { it.copy(serverFilteredSpots = (filteredRes as? ApiResult.Success)?.data) }
             }
             when {
                 spotsRes is ApiResult.Failure && spotsRes.isUnauthorized -> {
@@ -236,16 +258,9 @@ class TrailmarkViewModel(
                             _state.value.lists
                         }
                     }
-                    val nextFiltered = when {
-                        activeQuery.isEmpty() -> null
-                        _state.value.spotFilterQuery.trim() != activeQuery -> _state.value.serverFilteredSpots
-                        filteredRes is ApiResult.Success -> filteredRes.data
-                        else -> null
-                    }
                     _state.update {
                         it.copy(
                             spots = spotsRes.data,
-                            serverFilteredSpots = nextFiltered,
                             lists = lists,
                             isLoading = false,
                             connectionBanner = ConnectionBanner.Hidden,
@@ -279,29 +294,25 @@ class TrailmarkViewModel(
     }
 
     fun setSpotFilterQuery(query: String) {
-        _state.update { it.copy(spotFilterQuery = query) }
+        val revision = ++noteSearchRevision
+        val server = _state.value.serverConfig
+        _state.update { it.copy(spotFilterQuery = query, serverFilteredSpots = null) }
         noteSearchJob?.cancel()
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            _state.update { it.copy(serverFilteredSpots = null) }
-            return
-        }
+        if (trimmed.isEmpty()) return
         noteSearchJob = viewModelScope.launch {
             delay(250)
-            when (val res = api.listSpots(query = trimmed)) {
-                is ApiResult.Success -> {
-                    if (_state.value.spotFilterQuery.trim() == trimmed) {
-                        _state.update { it.copy(serverFilteredSpots = res.data) }
-                    }
-                }
-                is ApiResult.Failure -> {
-                    if (_state.value.spotFilterQuery.trim() == trimmed) {
-                        _state.update { it.copy(serverFilteredSpots = null) }
-                    }
-                }
+            val result = api.listSpots(query = trimmed)
+            if (isCurrentNoteSearch(revision, server)) {
+                _state.update { it.copy(serverFilteredSpots = (result as? ApiResult.Success)?.data) }
             }
         }
     }
+
+    private fun isCurrentNoteSearch(revision: Long, server: ServerConfig): Boolean =
+        noteSearchRevision == revision &&
+            _state.value.serverConfig == server &&
+            settingsStore.current.value == server
 
     fun openSettings() = _state.update { it.copy(showSettings = true) }
     fun closeSettings() = _state.update { it.copy(showSettings = false) }
@@ -432,12 +443,13 @@ class TrailmarkViewModel(
         viewModelScope.launch {
             val rev = api.reverseGeocode(coords.lat, coords.lng)
             _state.update { current ->
-                val draft = (current.sheetState as? SheetState.Draft)?.draft ?: return@update current
+                val sheet = current.sheetState as? SheetState.Draft ?: return@update current
+                val draft = sheet.draft
                 if (draft.coords != coords) return@update current
                 val data = (rev as? ApiResult.Success)?.data
                 current.copy(
-                    sheetState = SheetState.Draft(
-                        draft.copy(
+                    sheetState = sheet.copy(
+                        draft = draft.copy(
                             title = draft.title.ifBlank { data?.title.orEmpty() },
                             locationLabel = data?.locationLabel ?: draft.locationLabel,
                             isResolvingPlace = false,
@@ -460,54 +472,104 @@ class TrailmarkViewModel(
         listIds: Set<String>,
         initialLink: DraftLinkSeed?,
     ): Boolean {
-        val draft = (_state.value.sheetState as? SheetState.Draft)?.draft ?: return false
-        val cleanedTitle = title.trim()
-        if (cleanedTitle.isEmpty()) return false
+        val draftId = (_state.value.sheetState as? SheetState.Draft)?.draft?.id ?: return false
+        val server = settingsStore.awaitLoaded().parsedBaseUrl
+        if (server == null) {
+            showNotice("Server URL is not configured")
+            return false
+        }
 
-        val created = api.createSpot(
-            CreateSpotRequest(
-                title = cleanedTitle,
-                locationLabel = locationLabel?.trim()?.takeIf { it.isNotEmpty() },
-                lat = draft.coords.lat,
-                lng = draft.coords.lng,
-                status = status,
-                summary = summary.trim().takeIf { it.isNotEmpty() },
-            ),
-        )
-        return when (created) {
-            is ApiResult.Failure -> {
-                showNotice(created.message)
-                false
-            }
-            is ApiResult.Success -> {
-                val spot = created.data
-                val warnings = mutableListOf<String>()
-                if (listIds.isNotEmpty()) {
-                    val listRes = api.setSpotLists(spot.id, listIds.toList())
-                    if (listRes is ApiResult.Failure) warnings += "lists (${listRes.message})"
-                }
-                if (initialLink != null) {
-                    val linkRes = api.createLink(
-                        spot.id,
-                        CreateLinkRequest(
-                            url = initialLink.url,
-                            title = initialLink.title?.trim()?.takeIf { it.isNotEmpty() },
-                            labels = initialLink.labels.takeIf { it.isNotEmpty() },
-                        ),
+        val sheet = (_state.value.sheetState as? SheetState.Draft)
+            ?.takeIf { it.draft.id == draftId && !it.isSaving } ?: return false
+        val save = sheet.pendingSave ?: run {
+            val cleanedTitle = title.trim()
+            if (cleanedTitle.isEmpty()) return false
+            DraftSave(
+                requestId = UUID.randomUUID(),
+                server = server,
+                payload = CreateSpotRequest(
+                    title = cleanedTitle,
+                    locationLabel = locationLabel?.trim()?.takeIf { it.isNotEmpty() },
+                    lat = sheet.draft.coords.lat,
+                    lng = sheet.draft.coords.lng,
+                    status = status,
+                    summary = summary.trim().takeIf { it.isNotEmpty() },
+                ),
+                listIds = listIds.toList(),
+                link = initialLink?.let {
+                    CreateLinkRequest(
+                        url = it.url,
+                        title = it.title?.trim()?.takeIf { title -> title.isNotEmpty() },
+                        labels = it.labels.toList().takeIf { labels -> labels.isNotEmpty() },
                     )
-                    if (linkRes is ApiResult.Failure) warnings += "link (${linkRes.message})"
+                },
+            )
+        }
+        _state.update { it.copy(sheetState = sheet.copy(pendingSave = save, isSaving = true)) }
+
+        try {
+            return when (val created = api.createSpot(save.requestId, save.payload, save.server)) {
+                is ApiResult.Failure -> {
+                    if (activeDraftSave(save)) {
+                        showNotice(created.message)
+                        if (sheet.pendingSave == null && (created.statusCode == 400 || created.statusCode == 422)) {
+                            _state.update {
+                                val active = it.sheetState as SheetState.Draft
+                                it.copy(sheetState = active.copy(pendingSave = null))
+                            }
+                        }
+                    }
+                    false
                 }
-                _state.update {
-                    it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loading))
+                is ApiResult.Success -> {
+                    finishDraftSave(save, created.data)
+                    true
                 }
-                refreshAll(reloadActiveDetail = false)
-                loadSpotDetail(spot.id)
-                if (warnings.isEmpty()) {
-                    showNotice("Saved \"${spot.title}\"")
+            }
+        } finally {
+            _state.update { current ->
+                val active = current.sheetState as? SheetState.Draft
+                if (active?.draft?.id == draftId && active.isSaving) {
+                    current.copy(sheetState = active.copy(isSaving = false))
                 } else {
-                    showNotice("Saved spot, but failed to attach ${warnings.joinToString(" and ")}")
+                    current
                 }
-                true
+            }
+        }
+    }
+
+    private fun activeDraftSave(save: DraftSave): Boolean =
+        (_state.value.sheetState as? SheetState.Draft)?.pendingSave?.requestId == save.requestId
+
+    private fun finishDraftSave(save: DraftSave, spot: SpotDetail) {
+        if (!activeDraftSave(save)) return
+        if (settingsStore.current.value.parsedBaseUrl != save.server) {
+            dismissDraft()
+            showNotice("Saved \"${spot.title}\" on the original server")
+            return
+        }
+
+        _state.update { it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(spot))) }
+        viewModelScope.launch {
+            val warnings = mutableListOf<String>()
+            if (save.listIds.isNotEmpty()) {
+                val result = api.setSpotLists(spot.id, save.listIds, expectedBase = save.server)
+                if (result is ApiResult.Failure) warnings += "lists (${result.message})"
+            }
+            if (save.link != null) {
+                val result = api.createLink(spot.id, save.link, expectedBase = save.server)
+                if (result is ApiResult.Failure) warnings += "link (${result.message})"
+            }
+            if (settingsStore.current.value.parsedBaseUrl == save.server) {
+                refreshAll(reloadActiveDetail = false)
+                if ((save.listIds.isNotEmpty() || save.link != null) && _state.value.selectedSpotId == spot.id) {
+                    loadSpotDetail(spot.id)
+                }
+            }
+            if (warnings.isEmpty()) {
+                showNotice("Saved \"${spot.title}\"")
+            } else {
+                showNotice("Saved spot, but failed to attach ${warnings.joinToString(" and ")}")
             }
         }
     }
@@ -989,11 +1051,12 @@ class TrailmarkViewModel(
         viewModelScope.launch {
             val rev = (api.reverseGeocode(payload.coords.lat, payload.coords.lng) as? ApiResult.Success)?.data
             _state.update { current ->
-                val draft = (current.sheetState as? SheetState.Draft)?.draft ?: return@update current
+                val sheet = current.sheetState as? SheetState.Draft ?: return@update current
+                val draft = sheet.draft
                 if (draft.coords != payload.coords) return@update current
                 current.copy(
-                    sheetState = SheetState.Draft(
-                        draft.copy(
+                    sheetState = sheet.copy(
+                        draft = draft.copy(
                             title = draft.title.ifBlank { rev?.title.orEmpty() },
                             locationLabel = rev?.locationLabel,
                             isResolvingPlace = false,

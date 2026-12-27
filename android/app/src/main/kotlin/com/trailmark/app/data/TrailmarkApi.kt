@@ -22,6 +22,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -46,6 +47,8 @@ class TrailmarkApi(
     private val httpClient: OkHttpClient,
     private val configProvider: suspend () -> ServerConfig,
 ) {
+    private val pinnedClient = httpClient.newBuilder().followRedirects(false).build()
+
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -149,6 +152,19 @@ class TrailmarkApi(
         parse = { json.decodeFromString<Spot>(it) },
     )
 
+    suspend fun createSpot(
+        requestId: UUID,
+        req: CreateSpotRequest,
+        expectedBase: HttpUrl,
+    ): ApiResult<SpotDetail> = executeRequest(
+        buildUrl = {
+            it.newBuilder().addPathSegments("api/v1/spot-creations").addPathSegment(requestId.toString()).build()
+        },
+        buildRequest = { it.put(json.encodeToString(req).toRequestBody(jsonMediaType)) },
+        parse = { json.decodeFromString<SpotDetail>(it) },
+        expectedBase = expectedBase,
+    )
+
     suspend fun updateSpot(id: String, req: UpdateSpotRequest): ApiResult<Spot> {
         val payload = buildJsonObject {
             req.title?.let { put("title", it) }
@@ -170,7 +186,11 @@ class TrailmarkApi(
         buildRequest = { it.delete() },
     )
 
-    suspend fun createLink(spotId: String, req: CreateLinkRequest): ApiResult<SpotLink> =
+    suspend fun createLink(
+        spotId: String,
+        req: CreateLinkRequest,
+        expectedBase: HttpUrl? = null,
+    ): ApiResult<SpotLink> =
         executeRequest(
             buildUrl = {
                 it.newBuilder()
@@ -181,6 +201,7 @@ class TrailmarkApi(
             },
             buildRequest = { it.post(json.encodeToString(req).toRequestBody(jsonMediaType)) },
             parse = { json.decodeFromString<SpotLink>(it) },
+            expectedBase = expectedBase,
         )
 
     suspend fun updateLink(linkId: String, req: UpdateLinkRequest): ApiResult<SpotLink> {
@@ -234,7 +255,11 @@ class TrailmarkApi(
         buildRequest = { it.delete() },
     )
 
-    suspend fun setSpotLists(spotId: String, listIds: List<String>): ApiResult<Unit> =
+    suspend fun setSpotLists(
+        spotId: String,
+        listIds: List<String>,
+        expectedBase: HttpUrl? = null,
+    ): ApiResult<Unit> =
         executeEmptyRequest(
             buildUrl = {
                 it.newBuilder()
@@ -246,6 +271,7 @@ class TrailmarkApi(
             buildRequest = {
                 it.put(json.encodeToString(SetSpotListsPayload(listIds)).toRequestBody(jsonMediaType))
             },
+            expectedBase = expectedBase,
         )
 
     suspend fun createVisit(spotId: String, req: CreateVisitRequest): ApiResult<Visit> =
@@ -326,12 +352,23 @@ class TrailmarkApi(
         buildUrl: (HttpUrl) -> HttpUrl,
         buildRequest: (Request.Builder) -> Request.Builder,
         parse: (String) -> T,
+        expectedBase: HttpUrl? = null,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
-        val base = configProvider().parsedBaseUrl
+        val config = configProvider()
+        val base = config.parsedBaseUrl
             ?: return@withContext ApiResult.Failure("Server URL is not configured", isNetworkError = true)
-        val request = buildRequest(Request.Builder().url(buildUrl(base))).build()
+        if (expectedBase != null && base != expectedBase) {
+            return@withContext ApiResult.Failure("Switch back to the original server to finish saving this spot")
+        }
+        val url = buildUrl(base)
+        val request = buildRequest(Request.Builder().url(url)).apply {
+            if (expectedBase != null) {
+                tag(SkipScopedAuth::class.java, SkipScopedAuth)
+                config.authHeaderForUrl(url)?.let { header("Authorization", it) }
+            }
+        }.build()
         try {
-            awaitResponse(request).use { resp ->
+            awaitResponse(request, if (expectedBase == null) httpClient else pinnedClient).use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext parseFailure(resp.code, body)
@@ -353,15 +390,17 @@ class TrailmarkApi(
     private suspend fun executeEmptyRequest(
         buildUrl: (HttpUrl) -> HttpUrl,
         buildRequest: (Request.Builder) -> Request.Builder,
+        expectedBase: HttpUrl? = null,
     ): ApiResult<Unit> = executeRequest(
         buildUrl = buildUrl,
         buildRequest = buildRequest,
-        parse = { Unit },
+        parse = {},
+        expectedBase = expectedBase,
     )
 
-    private suspend fun awaitResponse(request: Request): Response =
+    private suspend fun awaitResponse(request: Request, client: OkHttpClient = httpClient): Response =
         suspendCancellableCoroutine { cont ->
-            val call = httpClient.newCall(request)
+            val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
