@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { Link2, Loader2, MapPin, Search, X } from 'lucide-react';
 
-import { api, type GeocodeResult } from '../api/client';
+import { api } from '../api/client';
+import type { GeocodeResult } from '../api/client';
 import { looksLikeGoogleMapsUrl, normalizeGoogleMapsUrl } from '../lib/url';
 
 interface SearchBarProps {
@@ -17,13 +18,12 @@ interface SearchBarProps {
 
 export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
   const [input, setInput] = useState('');
-  const [results, setResults] = useState<GeocodeResult[]>([]);
+  const [results, setResults] = useState<Array<GeocodeResult>>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
+  const reportSearchError = useEffectEvent(onError);
   const listboxId = useId();
 
   const isUrl = looksLikeGoogleMapsUrl(input);
@@ -31,10 +31,6 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
   useEffect(() => {
     const trimmed = input.trim();
     if (trimmed.length < 2 || looksLikeGoogleMapsUrl(trimmed)) {
-      setResults([]);
-      setActiveIndex(-1);
-      setOpen(false);
-      setLoading(false);
       return;
     }
 
@@ -47,13 +43,15 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
             params: { query: { q: trimmed, limit: 6 } },
             signal: controller.signal,
           });
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) {
+            return;
+          }
           setLoading(false);
           if (error || !data) {
             setResults([]);
             setActiveIndex(-1);
             setOpen(false);
-            onErrorRef.current(
+            reportSearchError(
               'Place search is temporarily unavailable. Click the map to drop a pin.',
             );
             return;
@@ -61,11 +59,13 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           setResults(data.items);
           setActiveIndex(data.items.length > 0 ? 0 : -1);
           setOpen(data.items.length > 0);
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            return;
+          }
           if (!controller.signal.aborted) {
             setLoading(false);
-            onErrorRef.current('Place search failed. Check your connection or click the map.');
+            reportSearchError('Place search failed. Check your connection or click the map.');
           }
         }
       })();
@@ -79,7 +79,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
 
   useEffect(() => {
     const onOutsideClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (containerRef.current && !e.composedPath().includes(containerRef.current)) {
         setOpen(false);
       }
     };
@@ -87,22 +87,31 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     return () => document.removeEventListener('mousedown', onOutsideClick);
   }, []);
 
+  const updateInput = (value: string) => {
+    setInput(value);
+    if (value.trim().length < 2 || looksLikeGoogleMapsUrl(value)) {
+      setResults([]);
+      setActiveIndex(-1);
+      setOpen(false);
+      setLoading(false);
+    }
+  };
+
   const selectResult = (r: GeocodeResult) => {
-    setInput('');
-    setResults([]);
-    setActiveIndex(-1);
-    setOpen(false);
+    updateInput('');
     onPickLocation({
       lat: r.lat,
       lng: r.lng,
       suggestedTitle: r.title,
-      locationLabel: r.subtitle ?? undefined,
+      ...(typeof r.subtitle === 'string' && { locationLabel: r.subtitle }),
     });
   };
 
   const handleResolveUrl = async () => {
     const url = normalizeGoogleMapsUrl(input);
-    if (!url || loading) return;
+    if (!url || loading) {
+      return;
+    }
     setLoading(true);
     try {
       const { data, error } = await api.POST('/api/v1/resolve-url', {
@@ -119,8 +128,8 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
       onPickLocation({
         lat: data.lat,
         lng: data.lng,
-        suggestedTitle: data.suggested_title ?? undefined,
-        locationLabel: data.location_label ?? undefined,
+        ...(typeof data.suggested_title === 'string' && { suggestedTitle: data.suggested_title }),
+        ...(typeof data.location_label === 'string' && { locationLabel: data.location_label }),
         attachedUrl: data.resolved_url,
       });
     } catch {
@@ -136,7 +145,9 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
       void handleResolveUrl();
     } else if (results.length > 0) {
       const picked = results[activeIndex >= 0 ? activeIndex : 0];
-      if (picked) selectResult(picked);
+      if (picked) {
+        selectResult(picked);
+      }
     }
   };
 
@@ -155,9 +166,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
       if (open) {
         setOpen(false);
       } else if (input) {
-        setInput('');
-        setResults([]);
-        setActiveIndex(-1);
+        updateInput('');
       }
     }
   };
@@ -192,10 +201,12 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           aria-autocomplete="list"
           enterKeyHint="search"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => updateInput(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={() => {
-            if (results.length > 0) setOpen(true);
+            if (results.length > 0) {
+              setOpen(true);
+            }
           }}
           placeholder="Search place or Maps URL…"
           className="min-w-0 flex-1 bg-transparent text-sm text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
@@ -214,12 +225,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         {input && (
           <button
             type="button"
-            onClick={() => {
-              setInput('');
-              setResults([]);
-              setActiveIndex(-1);
-              setOpen(false);
-            }}
+            onClick={() => updateInput('')}
             aria-label="Clear place search"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#52525B] transition-[transform,background-color] duration-150 hover:bg-[#F7F7F5] active:scale-[0.95]"
           >

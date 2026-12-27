@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mlcontour from 'maplibre-contour';
@@ -6,13 +6,14 @@ import mlcontour from 'maplibre-contour';
 import type { SpotSummary } from '../api/client';
 import {
   EOX_SATELLITE_TILES,
-  type MapViewId,
   OPENFREEMAP_STYLE_URL,
   REGIONAL_SATELLITE_TILES,
   REGIONAL_TOPO_TILES,
   TERRARIUM_DEM_TILES,
 } from './basemaps';
-import { type RenderedFeatureLike, type SnappedPlaceHit, pickBestPlaceFeature } from './placeHit';
+import type { MapViewId } from './basemaps';
+import { extractPointCoords, pickBestPlaceFeature } from './placeHit';
+import type { RenderedFeatureLike, SnappedPlaceHit } from './placeHit';
 
 const SPOTS_SOURCE_ID = 'trailmark-spots';
 const DRAFT_SOURCE_ID = 'trailmark-draft';
@@ -66,7 +67,7 @@ export interface MapPickEvent {
 }
 
 export interface MapCanvasProps {
-  spots: SpotSummary[];
+  spots: Array<SpotSummary>;
   selectedSpotId: string | null;
   draftPoint: { lat: number; lng: number } | null;
   movingPin: { lat: number; lng: number } | null;
@@ -87,7 +88,7 @@ type PointFeatureCollection = {
   }>;
 };
 
-function spotsToGeoJson(spots: SpotSummary[]): PointFeatureCollection {
+function spotsToGeoJson(spots: Array<SpotSummary>): PointFeatureCollection {
   return {
     type: 'FeatureCollection',
     features: spots.map((s) => ({
@@ -490,16 +491,20 @@ export function MapCanvas({
   const selectedRef = useRef(selectedSpotId);
   const callbacksRef = useRef({ onSelectSpot, onPickPoint, onMovePinCoords });
 
-  spotsRef.current = spots;
-  draftRef.current = draftPoint;
-  movingPinRef.current = movingPin;
-  viewRef.current = mapView;
-  terrainRef.current = terrain3d;
-  selectedRef.current = selectedSpotId;
-  callbacksRef.current = { onSelectSpot, onPickPoint, onMovePinCoords };
+  useLayoutEffect(() => {
+    spotsRef.current = spots;
+    draftRef.current = draftPoint;
+    movingPinRef.current = movingPin;
+    viewRef.current = mapView;
+    terrainRef.current = terrain3d;
+    selectedRef.current = selectedSpotId;
+    callbacksRef.current = { onSelectSpot, onPickPoint, onMovePinCoords };
+  });
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!containerRef.current) {
+      return;
+    }
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -528,9 +533,9 @@ export function MapCanvas({
         syncTerrain3d(map, true);
       }
 
-      const src = map.getSource(SPOTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
       src?.setData(spotsToGeoJson(spotsRef.current));
-      const draftSrc = map.getSource(DRAFT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      const draftSrc = map.getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID);
       draftSrc?.setData(draftToGeoJson(draftRef.current));
 
       if (map.getLayer('trailmark-pin-selected')) {
@@ -538,28 +543,35 @@ export function MapCanvas({
       }
     });
 
-    map.on('click', 'trailmark-clusters', async (e) => {
-      if (movingPinRef.current) return;
-      const feature = e.features?.[0];
-      const clusterId = feature?.properties?.cluster_id as number | undefined;
-      if (clusterId === undefined) return;
-      const src = map.getSource(SPOTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-      if (!src) return;
-      try {
-        const zoom = await src.getClusterExpansionZoom(clusterId);
-        const geom = feature?.geometry;
-        if (!geom || geom.type !== 'Point') return;
-        const coords = geom.coordinates as [number, number];
-        map.easeTo({ center: coords, zoom });
-      } catch {
-        // Ignore transient cluster expansion races while data refreshes.
+    map.on('click', 'trailmark-clusters', (e) => {
+      if (movingPinRef.current) {
+        return;
       }
+      const feature = e.features?.[0];
+      const clusterId: unknown = feature?.properties.cluster_id;
+      const center = extractPointCoords(feature?.geometry);
+      const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
+      if (typeof clusterId !== 'number' || !center || !src) {
+        return;
+      }
+      src
+        .getClusterExpansionZoom(clusterId)
+        .then((zoom) => {
+          if (mapRef.current === map) {
+            map.easeTo({ center, zoom });
+          }
+        })
+        .catch(() => {
+          // A refresh can remove a cluster before its expansion zoom resolves.
+        });
     });
 
     map.on('click', 'trailmark-pins', (e) => {
-      if (movingPinRef.current) return;
-      const id = e.features?.[0]?.properties?.id as string | undefined;
-      if (id) {
+      if (movingPinRef.current) {
+        return;
+      }
+      const id: unknown = e.features?.[0]?.properties.id;
+      if (typeof id === 'string' && id) {
         hoverPopup.remove();
         callbacksRef.current.onSelectSpot(id);
       }
@@ -591,7 +603,7 @@ export function MapCanvas({
         [e.point.x - 12, e.point.y - 12],
         [e.point.x + 12, e.point.y + 12],
       ];
-      const nearby: RenderedFeatureLike[] = map.queryRenderedFeatures(bbox);
+      const nearby: Array<RenderedFeatureLike> = map.queryRenderedFeatures(bbox);
       const snappedPlace = pickBestPlaceFeature(nearby);
 
       callbacksRef.current.onPickPoint({ rawCoords, snappedPlace });
@@ -603,30 +615,34 @@ export function MapCanvas({
 
     map.on('mouseenter', 'trailmark-pins', (e) => {
       map.getCanvas().style.cursor = movingPinRef.current ? 'crosshair' : 'pointer';
-      if (!isFinePointer() || movingPinRef.current) return;
+      if (!isFinePointer() || movingPinRef.current) {
+        return;
+      }
       const feat = e.features?.[0];
-      if (!feat || feat.geometry.type !== 'Point') return;
+      const center = extractPointCoords(feat?.geometry);
+      if (!feat || !center) {
+        return;
+      }
       const title = String(feat.properties?.title ?? '');
       const loc = String(feat.properties?.location_label ?? '');
-      if (!title) return;
+      if (!title) {
+        return;
+      }
 
       const wrap = document.createElement('div');
       wrap.className = 'text-xs leading-snug';
       const strong = document.createElement('div');
       strong.className = 'font-semibold text-[#18181B]';
       strong.textContent = title;
-      wrap.appendChild(strong);
+      wrap.append(strong);
       if (loc) {
         const sub = document.createElement('div');
         sub.className = 'text-[11px] text-[#52525B]';
         sub.textContent = loc;
-        wrap.appendChild(sub);
+        wrap.append(sub);
       }
 
-      hoverPopup
-        .setLngLat(feat.geometry.coordinates as [number, number])
-        .setDOMContent(wrap)
-        .addTo(map);
+      hoverPopup.setLngLat(center).setDOMContent(wrap).addTo(map);
     });
 
     map.on('mouseleave', 'trailmark-pins', () => {
@@ -647,11 +663,13 @@ export function MapCanvas({
         map.getCanvas().style.cursor = 'crosshair';
         return;
       }
-      if (!isFinePointer() || hoverRaf) return;
+      if (!isFinePointer() || hoverRaf) {
+        return;
+      }
       const point = e.point;
       hoverRaf = window.requestAnimationFrame(() => {
         hoverRaf = 0;
-        const hits: RenderedFeatureLike[] = map.queryRenderedFeatures(point);
+        const hits: Array<RenderedFeatureLike> = map.queryRenderedFeatures(point);
         const overSpot = hits.some(
           (f) => f.layer?.id === 'trailmark-pins' || f.layer?.id === 'trailmark-clusters',
         );
@@ -661,7 +679,9 @@ export function MapCanvas({
     });
 
     return () => {
-      if (hoverRaf) window.cancelAnimationFrame(hoverRaf);
+      if (hoverRaf) {
+        window.cancelAnimationFrame(hoverRaf);
+      }
       hoverPopup.remove();
       moveMarkerRef.current?.remove();
       moveMarkerRef.current = null;
@@ -673,21 +693,27 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current) return;
-    const src = map.getSource(SPOTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
     src?.setData(spotsToGeoJson(spots));
   }, [spots]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current) return;
-    const src = map.getSource(DRAFT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    const src = map.getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID);
     src?.setData(draftToGeoJson(draftPoint));
   }, [draftPoint]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map) {
+      return;
+    }
 
     if (!movingPin) {
       moveMarkerRef.current?.remove();
@@ -716,7 +742,9 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current) return;
+    if (!map || !readyRef.current) {
+      return;
+    }
     if (map.getLayer('trailmark-pin-selected')) {
       map.setFilter('trailmark-pin-selected', ['==', ['get', 'id'], selectedSpotId ?? '']);
     }
@@ -724,19 +752,25 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current) return;
+    if (!map || !readyRef.current) {
+      return;
+    }
     syncMapViewLayers(map, mapView);
   }, [mapView]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current) return;
+    if (!map || !readyRef.current) {
+      return;
+    }
     syncTerrain3d(map, terrain3d);
   }, [terrain3d]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !flyTo) return;
+    if (!map || !flyTo) {
+      return;
+    }
     map.easeTo({
       center: [flyTo.lng, flyTo.lat],
       zoom: flyTo.zoom ?? Math.max(map.getZoom(), 11),

@@ -9,9 +9,11 @@ export const LINK_PRESETS = [
 
 export type LinkPresetId = (typeof LINK_PRESETS)[number]['id'];
 
-export function defaultLabelsForUrl(rawUrl: string): string[] {
+export function defaultLabelsForUrl(rawUrl: string): Array<string> {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return [];
+  if (!trimmed) {
+    return [];
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -53,8 +55,8 @@ export function formatLinkDisplay(
   rawUrl: string,
   title?: string | null,
 ): { primary: string; host: string } {
-  let host = rawUrl;
-  let path = '';
+  let host: string;
+  let path: string;
   try {
     const parsed = new URL(rawUrl);
     host = parsed.hostname.replace(/^www\./i, '');
@@ -73,8 +75,8 @@ export function formatLinkDisplay(
     .reverse()
     .find((seg) => seg.length > 2 && !/^\d+$/.test(seg) && seg !== 'place' && seg !== 'video');
   if (meaningful) {
-    const cleaned = safeDecodeUriComponent(meaningful.replace(/\+/g, ' '))
-      .replace(/[-_]+/g, ' ')
+    const cleaned = safeDecodeUriComponent(meaningful.replaceAll('+', ' '))
+      .replaceAll(/[-_]+/g, ' ')
       .replace(/\s+\d{4,}$/, '')
       .trim();
     if (cleaned.length >= 3) {

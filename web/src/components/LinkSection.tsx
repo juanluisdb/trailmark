@@ -2,7 +2,8 @@ import { useId, useState } from 'react';
 import { ExternalLink, Link2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { api, type LinkKind, type SpotLink } from '../api/client';
+import { api } from '../api/client';
+import type { LinkKind, SpotLink } from '../api/client';
 import {
   LINK_PRESETS,
   defaultLabelsForUrl,
@@ -18,7 +19,7 @@ const LINK_KIND_BADGE: Record<LinkKind, { label: string; style: string }> = {
   web: { label: 'Web', style: 'bg-stone-100 text-stone-700 border-stone-200' },
 };
 
-function toggleLabel(current: string[], tag: string): string[] {
+function toggleLabel(current: Array<string>, tag: string): Array<string> {
   const exists = current.some((l) => l.toLowerCase() === tag.toLowerCase());
   if (exists) {
     return current.filter((l) => l.toLowerCase() !== tag.toLowerCase());
@@ -29,12 +30,16 @@ function toggleLabel(current: string[], tag: string): string[] {
 interface LinkFormProps {
   initialUrl?: string;
   initialTitle?: string;
-  initialLabels?: string[];
+  initialLabels?: Array<string>;
   autoPresetFromUrl?: boolean;
   submitLabel: string;
   submittingLabel: string;
   autoFocus?: boolean;
-  onSubmit: (values: { url: string; title: string | null; labels: string[] }) => Promise<boolean>;
+  onSubmit: (values: {
+    url: string;
+    title: string | null;
+    labels: Array<string>;
+  }) => Promise<boolean>;
   onCancel: () => void;
 }
 
@@ -51,7 +56,7 @@ function LinkForm({
 }: LinkFormProps) {
   const [url, setUrl] = useState(initialUrl);
   const [title, setTitle] = useState(initialTitle);
-  const [labels, setLabels] = useState<string[]>(initialLabels);
+  const [labels, setLabels] = useState<Array<string>>(initialLabels);
   const [labelsTouched, setLabelsTouched] = useState(!autoPresetFromUrl);
   const [submitting, setSubmitting] = useState(false);
 
@@ -72,7 +77,9 @@ function LinkForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUrl = url.trim();
-    if (!cleanUrl || submitting) return;
+    if (!cleanUrl || submitting) {
+      return;
+    }
     setSubmitting(true);
     try {
       const ok = await onSubmit({
@@ -180,7 +187,7 @@ function LinkForm({
 
 interface LinkSectionProps {
   spotId: string;
-  links: SpotLink[];
+  links: Array<SpotLink>;
   onChanged: () => Promise<void>;
   onError: (msg: string) => void;
 }
@@ -189,7 +196,11 @@ export function LinkSection({ spotId, links, onChanged, onError }: LinkSectionPr
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const handleAdd = async (values: { url: string; title: string | null; labels: string[] }) => {
+  const handleAdd = async (values: {
+    url: string;
+    title: string | null;
+    labels: Array<string>;
+  }) => {
     try {
       const { error } = await api.POST('/api/v1/spots/{id}/links', {
         params: { path: { id: spotId } },
@@ -210,7 +221,7 @@ export function LinkSection({ spotId, links, onChanged, onError }: LinkSectionPr
 
   const handleEdit = async (
     linkId: string,
-    values: { url: string; title: string | null; labels: string[] },
+    values: { url: string; title: string | null; labels: Array<string> },
   ) => {
     try {
       const { error } = await api.PATCH('/api/v1/links/{link_id}', {

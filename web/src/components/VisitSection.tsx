@@ -2,7 +2,8 @@ import { useId, useState } from 'react';
 import { Calendar, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { api, type Visit } from '../api/client';
+import { api } from '../api/client';
+import type { Visit } from '../api/client';
 
 function todayIso(): string {
   const now = new Date();
@@ -45,7 +46,9 @@ function VisitForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting) {
+      return;
+    }
     setSubmitting(true);
     try {
       await onSubmit({
@@ -135,7 +138,7 @@ function VisitForm({
 
 interface VisitSectionProps {
   spotId: string;
-  visits: Visit[];
+  visits: Array<Visit>;
   onChanged: () => Promise<void>;
   onError: (msg: string) => void;
 }

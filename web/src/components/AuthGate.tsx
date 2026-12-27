@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
 
-import { api } from '../api/client';
+import { login } from '../api/auth';
 
 interface AuthGateProps {
   onAuthenticated: () => void;
@@ -14,27 +14,29 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token.trim()) return;
+    if (!token.trim() || submitting) {
+      return;
+    }
     setSubmitting(true);
     setError(null);
 
-    const { error: err } = await api.POST('/api/v1/auth/session', {
-      body: { token: token.trim() },
-    });
-    setSubmitting(false);
-
-    if (err) {
-      setError('Invalid access token. Check your API_TOKEN and try again.');
-      return;
+    try {
+      const message = await login(token.trim());
+      if (message) {
+        setError(message);
+        return;
+      }
+      setToken('');
+      onAuthenticated();
+    } finally {
+      setSubmitting(false);
     }
-    setToken('');
-    onAuthenticated();
   };
 
   return (
     <main className="flex h-full w-full items-center justify-center bg-[#F7F7F5] p-6">
       <form
-        onSubmit={handleSubmit}
+        onSubmit={(e) => void handleSubmit(e)}
         className="w-full max-w-sm rounded-2xl bg-white p-6"
         style={{ boxShadow: 'var(--shadow-panel)' }}
       >

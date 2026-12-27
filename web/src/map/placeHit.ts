@@ -1,8 +1,16 @@
+interface PlaceProperties {
+  name?: unknown;
+  'name:latin'?: unknown;
+  'name:en'?: unknown;
+  class?: unknown;
+  ele?: unknown;
+}
+
 export interface RenderedFeatureLike {
   sourceLayer?: string;
   layer?: { id?: string; 'source-layer'?: string };
   geometry?: { type?: string; coordinates?: unknown };
-  properties?: Record<string, unknown> | null;
+  properties?: PlaceProperties | null;
 }
 
 export interface SnappedPlaceHit {
@@ -27,10 +35,11 @@ function getSourceLayer(feature: RenderedFeatureLike): string | undefined {
   return feature.sourceLayer ?? feature.layer?.['source-layer'];
 }
 
-function extractFeatureName(props: Record<string, unknown> | null | undefined): string | null {
-  if (!props) return null;
-  for (const key of ['name', 'name:latin', 'name:en']) {
-    const val = props[key];
+function extractFeatureName(props: PlaceProperties | null | undefined): string | null {
+  if (!props) {
+    return null;
+  }
+  for (const val of [props.name, props['name:latin'], props['name:en']]) {
     if (typeof val === 'string' && val.trim().length > 0) {
       return val.trim();
     }
@@ -38,13 +47,19 @@ function extractFeatureName(props: Record<string, unknown> | null | undefined): 
   return null;
 }
 
-function extractPointCoords(
-  geometry: RenderedFeatureLike['geometry'],
-): { lat: number; lng: number } | null {
-  if (!geometry || geometry.type !== 'Point' || !Array.isArray(geometry.coordinates)) {
+export function extractPointCoords(geometry: unknown): { lat: number; lng: number } | null {
+  if (
+    typeof geometry !== 'object' ||
+    geometry === null ||
+    !('type' in geometry) ||
+    geometry.type !== 'Point' ||
+    !('coordinates' in geometry) ||
+    !Array.isArray(geometry.coordinates)
+  ) {
     return null;
   }
-  const [lng, lat] = geometry.coordinates;
+  const values: ReadonlyArray<unknown> = geometry.coordinates;
+  const [lng, lat] = values;
   if (
     typeof lat !== 'number' ||
     typeof lng !== 'number' ||
@@ -60,22 +75,30 @@ function extractPointCoords(
 }
 
 export function pickBestPlaceFeature(
-  features: readonly RenderedFeatureLike[],
+  features: ReadonlyArray<RenderedFeatureLike>,
 ): SnappedPlaceHit | null {
   let best: { rank: number; hit: SnappedPlaceHit } | null = null;
 
   for (const feature of features) {
     const sourceLayer = getSourceLayer(feature);
-    if (!sourceLayer) continue;
+    if (!sourceLayer) {
+      continue;
+    }
     const meta = SOURCE_LAYER_PRIORITY[sourceLayer];
-    if (!meta) continue;
+    if (!meta) {
+      continue;
+    }
 
     // Require Point geometry so polygon fills (e.g. national park areas) never hijack clicks/hovers.
     const coords = extractPointCoords(feature.geometry);
-    if (!coords) continue;
+    if (!coords) {
+      continue;
+    }
 
     const title = extractFeatureName(feature.properties);
-    if (!title) continue;
+    if (!title) {
+      continue;
+    }
 
     if (
       sourceLayer === 'place' &&
@@ -99,7 +122,7 @@ export function pickBestPlaceFeature(
         hit: {
           title,
           coords,
-          elevationMeters,
+          ...(elevationMeters !== undefined && { elevationMeters }),
           category: meta.category,
         },
       };
