@@ -15,18 +15,6 @@ sealed class PatchField<out T> {
 }
 
 @Serializable
-enum class SpotStatus(val apiValue: String, val displayLabel: String) {
-    @SerialName("want_to_go")
-    WANT_TO_GO("want_to_go", "Want"),
-
-    @SerialName("done")
-    DONE("done", "Done"),
-
-    @SerialName("archived")
-    ARCHIVED("archived", "Archived"),
-}
-
-@Serializable
 enum class LinkKind(val displayLabel: String) {
     @SerialName("wikiloc")
     WIKILOC("Wikiloc"),
@@ -57,17 +45,72 @@ data class AuthStatusResponse(
 )
 
 @Serializable
+data class TrackBBox(
+    @SerialName("min_lat") val minLat: Double,
+    @SerialName("max_lat") val maxLat: Double,
+    @SerialName("min_lng") val minLng: Double,
+    @SerialName("max_lng") val maxLng: Double,
+)
+
+@Serializable
+data class TrackPoint(
+    val lat: Double,
+    val lng: Double,
+    @SerialName("ele_m") val eleM: Double? = null,
+    @SerialName("dist_m") val distM: Double,
+)
+
+@Serializable
+data class TrackWaypoint(
+    val name: String,
+    val desc: String? = null,
+    val lat: Double,
+    val lng: Double,
+    @SerialName("ele_m") val eleM: Double? = null,
+)
+
+@Serializable
+data class SpotTrack(
+    val id: String,
+    @SerialName("spot_id") val spotId: String,
+    val name: String,
+    val filename: String,
+    @SerialName("distance_m") val distanceM: Double,
+    @SerialName("elevation_gain_m") val elevationGainM: Double? = null,
+    @SerialName("elevation_loss_m") val elevationLossM: Double? = null,
+    @SerialName("min_ele_m") val minEleM: Double? = null,
+    @SerialName("max_ele_m") val maxEleM: Double? = null,
+    @SerialName("start_lat") val startLat: Double,
+    @SerialName("start_lng") val startLng: Double,
+    @SerialName("end_lat") val endLat: Double,
+    @SerialName("end_lng") val endLng: Double,
+    val bbox: TrackBBox,
+    @SerialName("is_loop") val isLoop: Boolean,
+    @SerialName("point_count") val pointCount: Int,
+    @SerialName("preview_coords") val previewCoords: List<List<Double>> = emptyList(),
+    @SerialName("detail_points") val detailPoints: List<TrackPoint> = emptyList(),
+    val waypoints: List<TrackWaypoint> = emptyList(),
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+@Serializable
 data class SpotSummary(
     val id: String,
     val title: String,
     @SerialName("location_label") val locationLabel: String? = null,
     val lat: Double,
     val lng: Double,
-    val status: SpotStatus,
     val summary: String? = null,
     @SerialName("list_ids") val listIds: List<String> = emptyList(),
     @SerialName("visit_count") val visitCount: Int = 0,
+    @SerialName("last_visited_on") val lastVisitedOn: String? = null,
     @SerialName("last_rating") val lastRating: Int? = null,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("primary_distance_m") val primaryDistanceM: Double? = null,
+    @SerialName("primary_elevation_gain_m") val primaryElevationGainM: Double? = null,
+    @SerialName("primary_is_loop") val primaryIsLoop: Boolean? = null,
+    @SerialName("primary_preview_coords") val primaryPreviewCoords: List<List<Double>>? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
 )
@@ -85,7 +128,6 @@ data class Spot(
     @SerialName("location_label") val locationLabel: String? = null,
     val lat: Double,
     val lng: Double,
-    val status: SpotStatus,
     val summary: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
@@ -107,7 +149,8 @@ data class SpotLink(
 data class Visit(
     val id: String,
     @SerialName("spot_id") val spotId: String,
-    @SerialName("visited_on") val visitedOn: String,
+    @SerialName("track_id") val trackId: String? = null,
+    @SerialName("visited_on") val visitedOn: String? = null,
     val rating: Int? = null,
     val notes: String = "",
     @SerialName("created_at") val createdAt: String,
@@ -121,13 +164,13 @@ data class SpotDetail(
     @SerialName("location_label") val locationLabel: String? = null,
     val lat: Double,
     val lng: Double,
-    val status: SpotStatus,
     val summary: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("list_ids") val listIds: List<String> = emptyList(),
     val links: List<SpotLink> = emptyList(),
     val visits: List<Visit> = emptyList(),
+    val tracks: List<SpotTrack> = emptyList(),
 )
 
 @Serializable
@@ -150,7 +193,6 @@ data class CreateSpotRequest(
     @SerialName("location_label") val locationLabel: String? = null,
     val lat: Double,
     val lng: Double,
-    val status: SpotStatus? = null,
     val summary: String? = null,
 )
 
@@ -159,7 +201,6 @@ data class UpdateSpotRequest(
     val locationLabel: PatchField<String> = PatchField.Missing,
     val lat: Double? = null,
     val lng: Double? = null,
-    val status: SpotStatus? = null,
     val summary: PatchField<String> = PatchField.Missing,
 )
 
@@ -178,15 +219,22 @@ data class UpdateLinkRequest(
 
 @Serializable
 data class CreateVisitRequest(
-    @SerialName("visited_on") val visitedOn: String,
+    @SerialName("visited_on") val visitedOn: String? = null,
+    @SerialName("track_id") val trackId: String? = null,
     val rating: Int? = null,
     val notes: String? = null,
 )
 
 data class UpdateVisitRequest(
-    val visitedOn: String? = null,
+    val visitedOn: PatchField<String> = PatchField.Missing,
+    val trackId: PatchField<String> = PatchField.Missing,
     val rating: PatchField<Int> = PatchField.Missing,
     val notes: String? = null,
+)
+
+@Serializable
+data class UpdateTrackRequest(
+    val name: String,
 )
 
 @Serializable

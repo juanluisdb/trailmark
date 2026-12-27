@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.domain.LinkHelpers
 import com.trailmark.app.ui.theme.ForestGreen
@@ -60,7 +59,6 @@ fun DraftSpotSheetContent(
     onSave: suspend (
         title: String,
         locationLabel: String?,
-        status: SpotStatus,
         summary: String,
         listIds: Set<String>,
         initialLink: DraftLinkSeed?,
@@ -69,7 +67,6 @@ fun DraftSpotSheetContent(
 ) {
     val scope = rememberCoroutineScope()
     var title by remember(draft.id) { mutableStateOf(draft.title) }
-    var status by remember(draft.id) { mutableStateOf(draft.status) }
     var summary by remember(draft.id) { mutableStateOf(draft.summary) }
     var selectedLists by remember(draft.id) { mutableStateOf(draft.listIds) }
     var submitting by remember(draft.id) { mutableStateOf(false) }
@@ -177,24 +174,6 @@ fun DraftSpotSheetContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-        ) {
-            SpotStatus.entries.forEach { option ->
-                FilterChip(
-                    enabled = canEdit,
-                    selected = (pendingSave?.payload?.status ?: status) == option,
-                    onClick = { status = option },
-                    label = { Text(option.displayLabel) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ForestGreen,
-                        selectedLabelColor = Color.White,
-                    ),
-                )
-            }
-        }
-
         if (lists.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Lists", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
@@ -251,7 +230,7 @@ fun DraftSpotSheetContent(
                     submitting = true
                     scope.launch {
                         try {
-                            onSave(title, draft.locationLabel, status, summary, selectedLists, draft.initialLink)
+                            onSave(title, draft.locationLabel, summary, selectedLists, draft.initialLink)
                         } finally {
                             submitting = false
                         }

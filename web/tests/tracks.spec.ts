@@ -84,12 +84,12 @@ test('imports a GPX route as a new hike, persists across reload, and downloads l
   expect(await downloaded.text()).toBe(SYNTHETIC_LOOP_GPX);
 });
 
-test('suggests a nearby spot on GPX import, attaches multiple variants, and renames a track', async ({
+test('suggests a nearby spot on GPX import, attaches multiple variants, renames, and logs route-linked visits', async ({
   page,
   request,
 }) => {
   const createResp = await request.post('/api/v1/spots', {
-    data: { title: 'Pedraforca Base', lat: 42.2405, lng: 1.7034, status: 'want_to_go' },
+    data: { title: 'Pedraforca Base', lat: 42.2405, lng: 1.7034 },
   });
   expect(createResp.status()).toBe(201);
   const seeded: SpotDetail = await createResp.json();
@@ -142,7 +142,48 @@ test('suggests a nearby spot on GPX import, attaches multiple variants, and rena
   await routesRegion.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(tabs.getByRole('tab', { name: /East Ridge Express/ })).toBeVisible();
 
+  // Log a visit specifically on East Ridge Express and verify only that route shows Hiked.
+  const journal = page.getByRole('region', { name: 'Visit journal' });
+  await journal.getByRole('button', { name: 'Log visit' }).click();
+  await expect(
+    journal
+      .getByRole('group', { name: 'Route hiked' })
+      .getByRole('button', { name: 'East Ridge Express' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await journal.getByLabel('Private journal notes').fill('Crisp morning ridge');
+  await journal.getByRole('button', { name: 'Save visit' }).click();
+  await expect(routesRegion.getByText(/· Hiked/)).toBeVisible();
+  await expect(journal.getByRole('button', { name: 'East Ridge Express' })).toBeVisible();
+
   const detailResp = await request.get(`/api/v1/spots/${seeded.id}`);
   const detail: SpotDetail = await detailResp.json();
-  expect(detail.tracks.map((t) => t.name)).toContain('East Ridge Express');
+  const eastTrack = detail.tracks.find((t) => t.name === 'East Ridge Express');
+  expect(eastTrack).toBeDefined();
+  expect(detail.visits).toHaveLength(1);
+  expect(detail.visits[0]?.track_id).toBe(eastTrack?.id);
+});
+
+test('marks a spot visited in one tap with Been here', async ({ page, request }) => {
+  const createResp = await request.post('/api/v1/spots', {
+    data: { title: 'Banyoles Lake', lat: 42.126, lng: 2.755 },
+  });
+  expect(createResp.status()).toBe(201);
+  const seeded: SpotDetail = await createResp.json();
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /Banyoles Lake/ }).click();
+  await page.getByRole('button', { name: 'Been here' }).click();
+  await expect(page.getByText('Visited', { exact: true }).first()).toBeVisible();
+
+  const detailResp = await request.get(`/api/v1/spots/${seeded.id}`);
+  const detail: SpotDetail = await detailResp.json();
+  expect(detail.visits).toHaveLength(1);
+  expect(detail.visits[0]?.visited_on).toBeNull();
+
+  // Undo reverts the spot to unvisited
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: 'Been here' })).toBeVisible();
+  const afterUndoResp = await request.get(`/api/v1/spots/${seeded.id}`);
+  const afterUndo: SpotDetail = await afterUndoResp.json();
+  expect(afterUndo.visits).toHaveLength(0);
 });

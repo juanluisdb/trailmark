@@ -26,8 +26,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
@@ -53,10 +53,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.SpotSummary
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.ui.theme.BorderLight
@@ -65,9 +65,8 @@ import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
-import com.trailmark.app.ui.theme.StatusArchived
-import com.trailmark.app.ui.theme.StatusDone
-import com.trailmark.app.ui.theme.StatusWant
+import com.trailmark.app.ui.theme.SpotUnvisited
+import com.trailmark.app.ui.theme.SpotVisited
 import com.trailmark.app.ui.theme.SurfaceMuted
 
 @Composable
@@ -75,11 +74,11 @@ fun SpotListSheetContent(
     spots: List<SpotSummary>,
     totalCount: Int,
     lists: List<TrailList>,
-    statusFilter: SpotStatus?,
+    visitFilter: VisitFilter,
     listFilterId: String?,
     filterQuery: String,
     isLoading: Boolean,
-    onStatusFilterChange: (SpotStatus?) -> Unit,
+    onVisitFilterChange: (VisitFilter) -> Unit,
     onListFilterChange: (String?) -> Unit,
     onFilterQueryChange: (String) -> Unit,
     onSelectSpot: (String) -> Unit,
@@ -147,16 +146,15 @@ fun SpotListSheetContent(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StatusChip(
-                label = "All",
-                selected = statusFilter == null,
-                onClick = { onStatusFilterChange(null) },
-            )
-            SpotStatus.entries.forEach { status ->
-                StatusChip(
-                    label = status.displayLabel,
-                    selected = statusFilter == status,
-                    onClick = { onStatusFilterChange(if (statusFilter == status) null else status) },
+            VisitFilter.entries.forEach { option ->
+                FilterChip(
+                    selected = visitFilter == option,
+                    onClick = { onVisitFilterChange(option) },
+                    label = { Text(option.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ForestGreen,
+                        selectedLabelColor = Color.White,
+                    ),
                 )
             }
         }
@@ -263,31 +261,16 @@ fun SpotListSheetContent(
 }
 
 @Composable
-private fun StatusChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = ForestGreen,
-            selectedLabelColor = Color.White,
-        ),
-    )
-}
-
-@Composable
 private fun SpotRow(
     spot: SpotSummary,
     onClick: () -> Unit,
 ) {
-    val (bg, icon) = when (spot.status) {
-        SpotStatus.WANT_TO_GO -> StatusWant to Icons.Outlined.Place
-        SpotStatus.DONE -> StatusDone to Icons.Outlined.Check
-        SpotStatus.ARCHIVED -> StatusArchived to Icons.Outlined.Inventory2
+    val visited = spot.visitCount > 0
+    val bg = if (visited) SpotVisited else SpotUnvisited
+    val icon = when {
+        visited -> Icons.Outlined.Check
+        spot.trackCount > 0 -> Icons.Outlined.Route
+        else -> Icons.Outlined.Place
     }
 
     Row(
@@ -307,7 +290,7 @@ private fun SpotRow(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = spot.status.displayLabel,
+                contentDescription = if (visited) "Visited" else "To explore",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp),
             )
@@ -351,6 +334,26 @@ private fun SpotRow(
                     text = loc,
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateSubtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (spot.trackCount > 0 && spot.primaryDistanceM != null) {
+                val statsText = buildString {
+                    append(formatTrackDistance(spot.primaryDistanceM))
+                    spot.primaryElevationGainM?.let { gain ->
+                        append(" · +${formatTrackElevation(gain)}")
+                    }
+                    if (spot.trackCount > 1) {
+                        append(" · ${spot.trackCount} tracks")
+                    }
+                }
+                Text(
+                    text = statsText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = ForestGreen,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

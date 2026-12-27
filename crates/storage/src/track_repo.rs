@@ -315,8 +315,7 @@ fn row_to_track(row: &Row<'_>) -> Result<SpotTrack, rusqlite::Error> {
 #[cfg(test)]
 mod tests {
     use domain::{
-        Coordinates, CreateSpotInput, DomainError, ListSpotsFilter, SpotStatus, SpotTitle,
-        TrackName, parse_gpx,
+        Coordinates, CreateSpotInput, DomainError, ListSpotsFilter, SpotTitle, TrackName, parse_gpx,
     };
 
     use crate::{Storage, StorageError};
@@ -342,7 +341,6 @@ mod tests {
                 title: SpotTitle::parse("Pedraforca").unwrap(),
                 location_label: Some("Saldes, Spain".into()),
                 coords: Coordinates::new(42.2400, 1.7030).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await
@@ -484,7 +482,6 @@ mod tests {
                 title: SpotTitle::parse("Legacy Spot").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.1, 2.7).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await

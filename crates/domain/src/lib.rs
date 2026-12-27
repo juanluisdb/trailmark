@@ -31,8 +31,8 @@ pub use pagination::Paginated;
 pub use patch::PatchField;
 pub use search::build_fts_query;
 pub use spot::{
-    Coordinates, CreateSpotInput, ListSpotsFilter, Spot, SpotDetail, SpotStatus, SpotSummary,
-    SpotTitle, UpdateSpotInput, normalize_location_label,
+    Coordinates, CreateSpotInput, ListSpotsFilter, Spot, SpotDetail, SpotSummary, SpotTitle,
+    UpdateSpotInput, normalize_location_label,
 };
 pub use visit::{
     CreateVisitInput, Rating, UpdateVisitInput, Visit, VisitDate, normalize_visit_notes,

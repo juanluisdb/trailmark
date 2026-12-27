@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Check,
   Download,
   Mountain,
   Pencil,
@@ -13,13 +14,14 @@ import {
 import { toast } from 'sonner';
 
 import { api, downloadTrackGpxBlob, trackDownloadUrl, uploadTrackGpx } from '../api/client';
-import type { SpotTrack, TrackPoint } from '../api/client';
+import type { SpotTrack, TrackPoint, Visit } from '../api/client';
 import { formatDistance, formatElevation, MAX_GPX_UPLOAD_BYTES } from '../lib/gpx';
 import { ElevationChart } from './ElevationChart';
 
 interface TrackSectionProps {
   spotId: string;
   tracks: ReadonlyArray<SpotTrack>;
+  visits: ReadonlyArray<Visit>;
   activeTrackId: string | null;
   onSelectTrack: (trackId: string) => void;
   onHoverPoint: (point: TrackPoint | null) => void;
@@ -30,6 +32,7 @@ interface TrackSectionProps {
 export function TrackSection({
   spotId,
   tracks,
+  visits,
   activeTrackId,
   onSelectTrack,
   onHoverPoint,
@@ -44,6 +47,13 @@ export function TrackSection({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const activeTrack = tracks.find((t) => t.id === activeTrackId) ?? tracks[0] ?? null;
+  const visitCountByTrack = new Map<string, number>();
+  for (const visit of visits) {
+    if (visit.track_id) {
+      visitCountByTrack.set(visit.track_id, (visitCountByTrack.get(visit.track_id) ?? 0) + 1);
+    }
+  }
+  const activeTrackVisits = activeTrack ? (visitCountByTrack.get(activeTrack.id) ?? 0) : 0;
 
   const handleUploadFile = async (file: File) => {
     if (uploading) {
@@ -123,11 +133,10 @@ export function TrackSection({
 
       if (backupBlob) {
         const blobToRestore = backupBlob;
-        const undoToastId = toast(`Removed "${track.name}"`, {
+        toast(`Removed "${track.name}"`, {
           action: {
             label: 'Undo',
             onClick: () => {
-              toast.dismiss(undoToastId);
               void (async () => {
                 try {
                   const { data, response } = await uploadTrackGpx(spotId, blobToRestore, {
@@ -203,13 +212,10 @@ export function TrackSection({
           </div>
 
           {tracks.length > 1 && (
-            <div
-              className="scrollbar-none mask-fade-r mt-2 flex gap-1.5 overflow-x-auto pb-0.5 pr-5"
-              role="tablist"
-              aria-label="Track variants"
-            >
+            <div className="mt-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Track variants">
               {tracks.map((track) => {
                 const selected = track.id === activeTrack.id;
+                const trackVisits = visitCountByTrack.get(track.id) ?? 0;
                 return (
                   <button
                     key={track.id}
@@ -221,14 +227,20 @@ export function TrackSection({
                       onHoverPoint(null);
                       onSelectTrack(track.id);
                     }}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                    className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
                       selected
                         ? 'bg-[#1F5E3B] text-white'
                         : 'bg-white text-[#52525B] hover:text-[#18181B]'
                     }`}
                   >
-                    <span className="max-w-[140px] truncate">{track.name}</span>
-                    <span className="font-mono text-[10px] tabular-nums opacity-80">
+                    {trackVisits > 0 && (
+                      <Check
+                        className={`h-3 w-3 shrink-0 ${selected ? 'text-white' : 'text-[#1F5E3B]'}`}
+                        aria-label={trackVisits === 1 ? 'Hiked' : `Hiked ${trackVisits} times`}
+                      />
+                    )}
+                    <span className="max-w-[170px] truncate">{track.name}</span>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-80">
                       {formatDistance(track.distance_m)}
                     </span>
                   </button>
@@ -276,6 +288,11 @@ export function TrackSection({
                   {activeTrack.is_loop ? 'Loop' : 'Point-to-point'}
                   {activeTrack.waypoints.length > 0 &&
                     ` · ${activeTrack.waypoints.length} ${activeTrack.waypoints.length === 1 ? 'waypoint' : 'waypoints'}`}
+                  {activeTrackVisits > 0 && (
+                    <span className="font-medium text-[#1F5E3B]">
+                      {activeTrackVisits === 1 ? ' · Hiked' : ` · Hiked ${activeTrackVisits}×`}
+                    </span>
+                  )}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">

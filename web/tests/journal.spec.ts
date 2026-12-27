@@ -40,7 +40,7 @@ async function getSpots(
   return result.items;
 }
 
-test('logs a visit on a map pin and finds the same Done spot by its private note after reload', async ({
+test('logs a visit on a map pin and finds the same Visited spot by its private note after reload', async ({
   page,
   request,
 }) => {
@@ -69,22 +69,29 @@ test('logs a visit on a map pin and finds the same Done spot by its private note
   await expect(journal.getByText(note, { exact: true })).toBeVisible();
 
   const unrelated = await request.post(spotsPath, {
-    data: { title: unrelatedTitle, lat: 41.5, lng: 2.25, status: 'done' },
+    data: { title: unrelatedTitle, lat: 41.5, lng: 2.25 },
   });
   expect(unrelated.status()).toBe(201);
+  const unrelatedSpot: SpotDetail = await unrelated.json();
+  const unrelatedVisit = await request.post(`${spotsPath}/${unrelatedSpot.id}/visits`, {
+    data: {},
+  });
+  expect(unrelatedVisit.status()).toBe(201);
 
   await page.reload();
   const panel = page.getByRole('complementary', { name: 'Saved hiking spots' });
-  const doneFilter = panel.getByRole('group', { name: 'Filter by status' }).getByRole('button', {
-    name: 'Done',
-    exact: true,
-  });
+  const visitedFilter = panel
+    .getByRole('group', { name: 'Filter by visit status' })
+    .getByRole('button', {
+      name: 'Visited',
+      exact: true,
+    });
   const savedSpot = panel.getByRole('button', { name: new RegExp(title) });
-  const unrelatedSpot = panel.getByRole('button', { name: new RegExp(unrelatedTitle) });
-  await doneFilter.click();
-  await expect(doneFilter).toHaveAttribute('aria-pressed', 'true');
+  const unrelatedSpotBtn = panel.getByRole('button', { name: new RegExp(unrelatedTitle) });
+  await visitedFilter.click();
+  await expect(visitedFilter).toHaveAttribute('aria-pressed', 'true');
   await expect(savedSpot).toBeVisible();
-  await expect(unrelatedSpot).toBeVisible();
+  await expect(unrelatedSpotBtn).toBeVisible();
 
   const filterResponse = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -92,13 +99,13 @@ test('logs a visit on a map pin and finds the same Done spot by its private note
       response.request().method() === 'GET' &&
       url.pathname === spotsPath &&
       url.searchParams.get('q') === 'waxcap' &&
-      url.searchParams.get('status') === 'done'
+      url.searchParams.get('visited') === 'true'
     );
   });
   await panel.getByLabel('Filter saved spots, regions, and visit notes').fill('waxcap');
   expect((await filterResponse).status()).toBe(200);
   await expect(savedSpot).toBeVisible();
-  await expect(unrelatedSpot).toHaveCount(0);
+  await expect(unrelatedSpotBtn).toHaveCount(0);
 
   const detailResponse = page.waitForResponse(
     (response) =>
@@ -108,17 +115,15 @@ test('logs a visit on a map pin and finds the same Done spot by its private note
   await savedSpot.click();
   expect((await detailResponse).status()).toBe(200);
   await expect(panel.getByRole('heading', { name: title })).toBeVisible();
-  await expect(
-    panel.getByRole('group', { name: 'Spot status' }).getByRole('button', { name: 'Done' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByText('Visited', { exact: true })).toBeVisible();
   await expect(journal.getByText(note, { exact: true })).toBeVisible();
 
   const persisted = await getSpot(request, id);
-  expect(persisted).toMatchObject({ id, title, status: 'done' });
+  expect(persisted).toMatchObject({ id, title });
   expect(persisted.visits).toEqual([
     expect.objectContaining({ spot_id: id, visited_on: visitedOn, rating: 4, notes: note }),
   ]);
-  const matching = await getSpots(request, { status: 'done', q: 'waxcap' });
+  const matching = await getSpots(request, { visited: 'true', q: 'waxcap' });
   expect(matching.map((spot) => spot.id)).toEqual([id]);
 });
 

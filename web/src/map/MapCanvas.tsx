@@ -119,7 +119,7 @@ function spotsToGeoJson(spots: Array<SpotSummary>): PointFeatureCollection {
         id: s.id,
         title: s.title,
         location_label: s.location_label ?? '',
-        status: s.status,
+        visited: s.visit_count > 0,
         has_track: s.track_count > 0,
         track_count: s.track_count,
         primary_distance_m: s.primary_distance_m ?? null,
@@ -414,15 +414,7 @@ function ensureSpotLayers(map: maplibregl.Map) {
         'circle-color': 'rgba(31, 94, 59, 0)',
         'circle-radius': 12.5,
         'circle-stroke-width': 1.75,
-        'circle-stroke-color': [
-          'match',
-          ['get', 'status'],
-          'done',
-          '#334155',
-          'archived',
-          '#71717A',
-          '#1F5E3B',
-        ],
+        'circle-stroke-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
       },
     });
   }
@@ -448,15 +440,7 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       paint: {
-        'circle-color': [
-          'match',
-          ['get', 'status'],
-          'done',
-          '#334155',
-          'archived',
-          '#71717A',
-          '#1F5E3B',
-        ],
+        'circle-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
         'circle-radius': 8.5,
         'circle-stroke-width': 2.5,
         'circle-stroke-color': '#FFFFFF',
@@ -471,7 +455,7 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       layout: {
-        'text-field': ['match', ['get', 'status'], 'done', '✓', 'archived', '–', '•'],
+        'text-field': ['case', ['==', ['get', 'visited'], true], '✓', '•'],
         'text-size': 10,
         'text-font': ['Noto Sans Bold'],
         'text-allow-overlap': true,

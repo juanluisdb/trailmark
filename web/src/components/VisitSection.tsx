@@ -1,9 +1,9 @@
 import { useId, useState } from 'react';
-import { Calendar, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { Calendar, Check, Pencil, Plus, Route, Star, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '../api/client';
-import type { Visit } from '../api/client';
+import type { SpotTrack, Visit } from '../api/client';
 
 function todayIso(): string {
   const now = new Date();
@@ -13,22 +13,29 @@ function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+interface VisitFormValues {
+  visited_on: string | null;
+  track_id: string | null;
+  rating: number | null;
+  notes: string;
+}
+
 interface VisitFormProps {
-  initialDate?: string;
+  tracks: ReadonlyArray<SpotTrack>;
+  initialDate?: string | null;
+  initialTrackId?: string | null;
   initialRating?: number | null;
   initialNotes?: string;
   submitLabel: string;
   submittingLabel: string;
-  onSubmit: (values: {
-    visited_on: string;
-    rating: number | null;
-    notes: string;
-  }) => Promise<boolean>;
+  onSubmit: (values: VisitFormValues) => Promise<boolean>;
   onCancel: () => void;
 }
 
 function VisitForm({
+  tracks,
   initialDate = todayIso(),
+  initialTrackId = null,
   initialRating = null,
   initialNotes = '',
   submitLabel,
@@ -36,13 +43,15 @@ function VisitForm({
   onSubmit,
   onCancel,
 }: VisitFormProps) {
-  const [visitedOn, setVisitedOn] = useState(initialDate);
+  const [visitedOn, setVisitedOn] = useState(initialDate ?? '');
+  const [trackId, setTrackId] = useState<string | null>(initialTrackId);
   const [rating, setRating] = useState<number | null>(initialRating);
   const [notes, setNotes] = useState(initialNotes);
   const [submitting, setSubmitting] = useState(false);
 
   const dateId = useId();
   const notesId = useId();
+  const singleTrack = tracks.length === 1 ? (tracks[0] ?? null) : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +61,8 @@ function VisitForm({
     setSubmitting(true);
     try {
       await onSubmit({
-        visited_on: visitedOn,
+        visited_on: visitedOn.trim() || null,
+        track_id: trackId,
         rating,
         notes: notes.trim(),
       });
@@ -64,21 +74,101 @@ function VisitForm({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="space-y-2.5 rounded-xl bg-[#F7F7F5] p-3"
+      className="card-enter-animated space-y-2.5 rounded-xl bg-[#F7F7F5] p-3"
     >
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={dateId} className="text-xs font-medium text-[#52525B]">
           Date
         </label>
-        <input
-          id={dateId}
-          type="date"
-          required
-          value={visitedOn}
-          onChange={(e) => setVisitedOn(e.target.value)}
-          className="rounded-lg border border-[#E5E5E0] bg-white px-2 py-1 text-xs tabular-nums text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
-        />
+        <div className="flex items-center gap-1.5">
+          <input
+            id={dateId}
+            type="date"
+            value={visitedOn}
+            onChange={(e) => setVisitedOn(e.target.value)}
+            className="rounded-lg border border-[#E5E5E0] bg-white px-2 py-1 text-xs tabular-nums text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+          />
+          {visitedOn ? (
+            <button
+              type="button"
+              onClick={() => setVisitedOn('')}
+              title="Clear date"
+              aria-label="Clear date"
+              className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white hover:text-[#18181B]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setVisitedOn(todayIso())}
+              className="rounded-md bg-white px-2 py-1 text-[11px] font-medium text-[#52525B] transition-transform hover:text-[#18181B] active:scale-[0.97]"
+            >
+              Today
+            </button>
+          )}
+        </div>
       </div>
+
+      {singleTrack && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[#52525B]">Route</span>
+          <button
+            type="button"
+            onClick={() => setTrackId((cur) => (cur ? null : singleTrack.id))}
+            aria-pressed={trackId === singleTrack.id}
+            className={`inline-flex max-w-[210px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+              trackId === singleTrack.id
+                ? 'bg-[#1F5E3B] text-white'
+                : 'border border-[#E5E5E0] bg-white text-[#52525B]'
+            }`}
+          >
+            <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {trackId === singleTrack.id ? singleTrack.name : 'Place only'}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {tracks.length > 1 && (
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-[#52525B]">Route hiked</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Route hiked">
+            {tracks.map((track) => {
+              const selected = trackId === track.id;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setTrackId(track.id)}
+                  className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                    selected
+                      ? 'bg-[#1F5E3B] text-white'
+                      : 'border border-[#E5E5E0] bg-white text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="max-w-[160px] truncate">{track.name}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-pressed={trackId === null}
+              onClick={() => setTrackId(null)}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                trackId === null
+                  ? 'bg-[#334155] text-white'
+                  : 'border border-[#E5E5E0] bg-white text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              Place only
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-[#52525B]">Rating</span>
@@ -120,14 +210,14 @@ function VisitForm({
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
+          className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
         >
           {submitting ? submittingLabel : submitLabel}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg px-2.5 py-1.5 text-xs text-[#52525B] hover:bg-white"
+          className="rounded-lg px-2.5 py-1.5 text-xs text-[#52525B] transition-colors hover:bg-white"
         >
           Cancel
         </button>
@@ -138,20 +228,33 @@ function VisitForm({
 
 interface VisitSectionProps {
   spotId: string;
-  visits: Array<Visit>;
+  visits: ReadonlyArray<Visit>;
+  tracks: ReadonlyArray<SpotTrack>;
+  activeTrackId: string | null;
+  adding: boolean;
+  onAddingChange: (open: boolean) => void;
+  onSelectTrack: (trackId: string) => void;
   onChanged: () => Promise<void>;
   onError: (msg: string) => void;
 }
 
-export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectionProps) {
-  const [adding, setAdding] = useState(false);
+export function VisitSection({
+  spotId,
+  visits,
+  tracks,
+  activeTrackId,
+  adding,
+  onAddingChange,
+  onSelectTrack,
+  onChanged,
+  onError,
+}: VisitSectionProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const trackById = new Map(tracks.map((t) => [t.id, t]));
+  const defaultTrackId =
+    tracks.length === 1 ? (tracks[0]?.id ?? null) : (activeTrackId ?? tracks[0]?.id ?? null);
 
-  const handleAdd = async (values: {
-    visited_on: string;
-    rating: number | null;
-    notes: string;
-  }) => {
+  const handleAdd = async (values: VisitFormValues) => {
     try {
       const { error } = await api.POST('/api/v1/spots/{id}/visits', {
         params: { path: { id: spotId } },
@@ -161,7 +264,7 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
         onError(error.message ?? 'Could not log visit.');
         return false;
       }
-      setAdding(false);
+      onAddingChange(false);
       await onChanged();
       return true;
     } catch {
@@ -170,10 +273,7 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
     }
   };
 
-  const handleEdit = async (
-    visitId: string,
-    values: { visited_on: string; rating: number | null; notes: string },
-  ) => {
+  const handleEdit = async (visitId: string, values: VisitFormValues) => {
     try {
       const { error } = await api.PATCH('/api/v1/visits/{visit_id}', {
         params: { path: { visit_id: visitId } },
@@ -211,7 +311,8 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
                 const { error: undoErr } = await api.POST('/api/v1/spots/{id}/visits', {
                   params: { path: { id: spotId } },
                   body: {
-                    visited_on: visit.visited_on,
+                    visited_on: visit.visited_on ?? null,
+                    track_id: visit.track_id ?? null,
                     rating: visit.rating ?? null,
                     notes: visit.notes,
                   },
@@ -242,8 +343,8 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
         </span>
         <button
           type="button"
-          onClick={() => setAdding((v) => !v)}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 hover:bg-[#F7F7F5] active:scale-[0.97]"
+          onClick={() => onAddingChange(!adding)}
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] active:scale-[0.97]"
         >
           <Plus className="h-3.5 w-3.5" /> Log visit
         </button>
@@ -252,17 +353,19 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
       {adding && (
         <div className="mb-3">
           <VisitForm
+            tracks={tracks}
+            initialTrackId={defaultTrackId}
             submitLabel="Save visit"
             submittingLabel="Saving…"
             onSubmit={handleAdd}
-            onCancel={() => setAdding(false)}
+            onCancel={() => onAddingChange(false)}
           />
         </div>
       )}
 
       {visits.length === 0 ? (
         <p className="text-xs text-[#71717A]">
-          No visits logged yet. Logging a visit automatically marks this spot Done.
+          No visits yet. Tap “Been here” above or log a visit with notes and a rating.
         </p>
       ) : (
         <ul className="space-y-2">
@@ -271,7 +374,9 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
               return (
                 <li key={visit.id}>
                   <VisitForm
-                    initialDate={visit.visited_on}
+                    tracks={tracks}
+                    initialDate={visit.visited_on ?? null}
+                    initialTrackId={visit.track_id ?? null}
                     initialRating={visit.rating ?? null}
                     initialNotes={visit.notes}
                     submitLabel="Save"
@@ -283,12 +388,18 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
               );
             }
 
+            const linkedTrack = visit.track_id ? (trackById.get(visit.track_id) ?? null) : null;
+            const dateLabel = visit.visited_on ?? 'Visited';
+
             return (
               <li key={visit.id} className="rounded-xl border border-[#E5E5E0] bg-white p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-medium tabular-nums text-[#18181B]">
-                      {visit.visited_on}
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 font-mono text-xs font-medium tabular-nums text-[#18181B]">
+                      {!visit.visited_on && (
+                        <Check className="h-3 w-3 text-[#334155]" aria-hidden="true" />
+                      )}
+                      {dateLabel}
                     </span>
                     {visit.rating !== null && visit.rating !== undefined && (
                       <span
@@ -300,25 +411,35 @@ export function VisitSection({ spotId, visits, onChanged, onError }: VisitSectio
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-0.5">
+                  <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => setEditingId(visit.id)}
-                      aria-label={`Edit visit on ${visit.visited_on}`}
-                      className="rounded p-1.5 text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                      aria-label={`Edit visit ${dateLabel}`}
+                      className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-[#F7F7F5] hover:text-[#18181B]"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDelete(visit)}
-                      aria-label={`Delete visit on ${visit.visited_on}`}
-                      className="rounded p-1.5 text-[#52525B] hover:bg-red-50 hover:text-[#B91C1C]"
+                      aria-label={`Delete visit ${dateLabel}`}
+                      className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-red-50 hover:text-[#B91C1C]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
+                {linkedTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTrack(linkedTrack.id)}
+                    className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-[#EBF3EE] px-2 py-0.5 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#DCECE2] active:scale-[0.97]"
+                  >
+                    <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{linkedTrack.name}</span>
+                  </button>
+                )}
                 {visit.notes && (
                   <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#52525B]">
                     {visit.notes}

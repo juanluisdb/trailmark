@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use domain::{
     CreateSpotInput, DomainError, ListSpotsFilter, LngFilter, Paginated, PatchField, Spot,
-    SpotDetail, SpotId, SpotStatus, SpotSummary, UpdateSpotInput, build_fts_query,
+    SpotDetail, SpotId, SpotSummary, UpdateSpotInput, build_fts_query,
 };
 
 use crate::link_repo::fetch_links_for_spot;
@@ -30,15 +30,14 @@ fn insert_spot(
     let now = OffsetDateTime::now_utc();
     let now_str = format_rfc3339(now)?;
     tx.execute(
-        "INSERT INTO spots (id, title, location_label, lat, lng, status, summary, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO spots (id, title, location_label, lat, lng, summary, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         rusqlite::params![
             id.to_string(),
             input.title.as_str(),
             input.location_label.as_deref(),
             input.coords.lat,
             input.coords.lng,
-            input.status.as_str(),
             input.summary.as_deref(),
             now_str,
             now_str,
@@ -67,7 +66,6 @@ fn creation_fingerprint(input: &CreateSpotInput) -> Result<[u8; 32], StorageErro
         &input.location_label,
         coordinate(input.coords.lat),
         coordinate(input.coords.lng),
-        input.status.as_str(),
         &input.summary,
     ))
     .map_err(|e| StorageError::Internal(format!("serialize creation request: {e}")))?;
@@ -162,9 +160,13 @@ impl Storage {
                 }
             }
 
-            if let Some(status) = filter.status {
-                clauses.push("s.status = ?".into());
-                params.push(Value::Text(status.as_str().to_string()));
+            if let Some(visited) = filter.visited {
+                if visited {
+                    clauses.push("EXISTS (SELECT 1 FROM visits v WHERE v.spot_id = s.id)".into());
+                } else {
+                    clauses
+                        .push("NOT EXISTS (SELECT 1 FROM visits v WHERE v.spot_id = s.id)".into());
+                }
             }
 
             if let Some(list_id) = filter.list_id {
@@ -208,7 +210,7 @@ impl Storage {
             params.push(Value::Integer(i64::from(limit) + 1));
 
             let sql = format!(
-                "SELECT s.id, s.title, s.location_label, s.lat, s.lng, s.status, s.summary, s.created_at, s.updated_at
+                "SELECT s.id, s.title, s.location_label, s.lat, s.lng, s.summary, s.created_at, s.updated_at
                  FROM spots s
                  {where_sql}
                  ORDER BY s.id DESC
@@ -231,14 +233,14 @@ impl Storage {
 
             let spot_ids: Vec<SpotId> = spots.iter().map(|s| s.id).collect();
             let mut list_map = fetch_list_ids_for_spots(conn, &spot_ids)?;
-            let visit_map = fetch_visit_aggregates_for_spots(conn, &spot_ids)?;
+            let mut visit_map = fetch_visit_aggregates_for_spots(conn, &spot_ids)?;
             let mut track_map = fetch_track_summaries_for_spots(conn, &spot_ids)?;
 
             let items = spots
                 .into_iter()
                 .map(|spot| {
                     let list_ids = list_map.remove(&spot.id).unwrap_or_default();
-                    let agg = visit_map.get(&spot.id).copied().unwrap_or_default();
+                    let agg = visit_map.remove(&spot.id).unwrap_or_default();
                     let track_agg = track_map.remove(&spot.id).unwrap_or_default();
                     SpotSummary {
                         id: spot.id,
@@ -246,10 +248,10 @@ impl Storage {
                         location_label: spot.location_label,
                         lat: spot.lat,
                         lng: spot.lng,
-                        status: spot.status,
                         summary: spot.summary,
                         list_ids,
                         visit_count: agg.count,
+                        last_visited_on: agg.last_visited_on,
                         last_rating: agg.last_rating,
                         track_count: track_agg.count,
                         primary_distance_m: track_agg.primary_distance_m,
@@ -289,7 +291,6 @@ impl Storage {
             };
             let lat = input.coords.map(|c| c.lat).unwrap_or(current.lat);
             let lng = input.coords.map(|c| c.lng).unwrap_or(current.lng);
-            let status = input.status.unwrap_or(current.status);
             let summary = match input.summary {
                 PatchField::Missing => current.summary.clone(),
                 PatchField::Null => None,
@@ -299,14 +300,13 @@ impl Storage {
 
             tx.execute(
                 "UPDATE spots
-                 SET title = ?1, location_label = ?2, lat = ?3, lng = ?4, status = ?5, summary = ?6, updated_at = ?7
-                 WHERE id = ?8",
+                 SET title = ?1, location_label = ?2, lat = ?3, lng = ?4, summary = ?5, updated_at = ?6
+                 WHERE id = ?7",
                 rusqlite::params![
                     title,
                     location_label.as_deref(),
                     lat,
                     lng,
-                    status.as_str(),
                     summary.as_deref(),
                     now_str,
                     id.to_string(),
@@ -358,7 +358,7 @@ pub(crate) fn fetch_spot_by_id(
     id: SpotId,
 ) -> Result<Option<Spot>, StorageError> {
     conn.query_row(
-        "SELECT id, title, location_label, lat, lng, status, summary, created_at, updated_at
+        "SELECT id, title, location_label, lat, lng, summary, created_at, updated_at
          FROM spots WHERE id = ?1",
         [id.to_string()],
         row_to_spot,
@@ -386,21 +386,17 @@ fn fetch_spot_detail(conn: &Connection, id: SpotId) -> Result<Option<SpotDetail>
 
 fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
     let id_str: String = row.get(0)?;
-    let status_str: String = row.get(5)?;
-    let created_str: String = row.get(7)?;
-    let updated_str: String = row.get(8)?;
+    let created_str: String = row.get(6)?;
+    let updated_str: String = row.get(7)?;
 
     let id = SpotId::from_str(&id_str).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })?;
-    let status = SpotStatus::parse(&status_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
-    })?;
     let created_at = parse_rfc3339(&created_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let updated_at = parse_rfc3339(&updated_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })?;
 
     Ok(Spot {
@@ -409,8 +405,7 @@ fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
         location_label: row.get(2)?,
         lat: row.get(3)?,
         lng: row.get(4)?,
-        status,
-        summary: row.get(6)?,
+        summary: row.get(5)?,
         created_at,
         updated_at,
     })
@@ -420,8 +415,8 @@ fn row_to_spot(row: &Row<'_>) -> Result<Spot, rusqlite::Error> {
 mod tests {
     use domain::{
         BBox, Coordinates, CreateLinkInput, CreateSpotInput, CreateVisitInput, DomainError,
-        LinkKind, ListName, ListSpotsFilter, PatchField, Rating, SpotStatus, SpotTitle, SpotUrl,
-        UpdateSpotInput, UpdateVisitInput, VisitDate, normalize_labels,
+        LinkKind, ListName, ListSpotsFilter, PatchField, Rating, SpotTitle, SpotUrl,
+        UpdateSpotInput, UpdateVisitInput, VisitDate, normalize_labels, parse_gpx,
     };
 
     use crate::{Storage, StorageError};
@@ -435,7 +430,6 @@ mod tests {
                 title: SpotTitle::parse("Ordesa Valley").unwrap(),
                 location_label: Some("Aragón, Spain".into()),
                 coords: Coordinates::new(42.651, -0.055).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: Some("autumn beech forest".into()),
             })
             .await
@@ -446,7 +440,6 @@ mod tests {
                 title: SpotTitle::parse("Lago di Sorapis").unwrap(),
                 location_label: Some("Veneto, Italy".into()),
                 coords: Coordinates::new(46.512, 12.222).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await
@@ -491,7 +484,6 @@ mod tests {
                 title: SpotTitle::parse("Pedraforca").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.239, 1.703).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: Some("classic scramble".into()),
             })
             .await
@@ -501,14 +493,14 @@ mod tests {
             .update_spot(
                 created.spot.id,
                 UpdateSpotInput {
-                    status: Some(SpotStatus::Done),
+                    title: Some(SpotTitle::parse("Pedraforca Pollegó").unwrap()),
                     ..Default::default()
                 },
             )
             .await
             .unwrap();
         assert_eq!(kept.spot.summary.as_deref(), Some("classic scramble"));
-        assert_eq!(kept.spot.status, SpotStatus::Done);
+        assert_eq!(kept.spot.title, "Pedraforca Pollegó");
 
         let cleared = storage
             .update_spot(
@@ -531,7 +523,6 @@ mod tests {
                 title: SpotTitle::parse("Peña Montañesa").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.49, 0.2).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await
@@ -605,7 +596,6 @@ mod tests {
                 title: SpotTitle::parse("Selva de Oza").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.835, -0.71).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await
@@ -637,55 +627,77 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logging_visits_promotes_want_to_go_and_keeps_archived_spots_archived() {
+    async fn visits_support_optional_dates_track_linking_and_track_delete_preserves_visit() {
         let storage = Storage::open_in_memory().unwrap();
-        let active = save_fixture(
-            &storage,
-            "Peña Telera",
-            42.66,
-            -0.35,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
-        let archived = save_fixture(
-            &storage,
-            "Old Closed Trail",
-            42.1,
-            0.1,
-            SpotStatus::Archived,
-            None,
-        )
-        .await;
+        let spot = save_fixture(&storage, "Pedraforca", 42.24, 1.70, None).await;
+        let other = save_fixture(&storage, "Banyoles", 42.12, 2.75, None).await;
 
-        storage
-            .create_visit(
-                active,
-                CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
-                    rating: Some(Rating::new(4).unwrap()),
-                    notes: "Loved the turquoise ibón at sunrise".into(),
-                },
+        let gpx = r#"<gpx version="1.1"><trk><name>Enforcadura</name><trkseg>
+            <trkpt lat="42.2400" lon="1.7030"><ele>1650</ele></trkpt>
+            <trkpt lat="42.2450" lon="1.7060"><ele>2150</ele></trkpt>
+        </trkseg></trk></gpx>"#;
+        let track = storage
+            .create_track(
+                spot,
+                parse_gpx(gpx.as_bytes(), None, Some("p.gpx")).unwrap(),
             )
             .await
             .unwrap();
 
-        let after = storage.get_spot(active).await.unwrap();
-        assert_eq!(after.spot.status, SpotStatus::Done);
-
-        storage
+        // Cross-spot track_id is rejected.
+        let bad = storage
             .create_visit(
-                archived,
+                other,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2025-05-01").unwrap(),
-                    rating: Some(Rating::new(2).unwrap()),
-                    notes: "Trail washed out".into(),
+                    visited_on: None,
+                    track_id: Some(track.id),
+                    rating: None,
+                    notes: String::new(),
+                },
+            )
+            .await;
+        assert!(matches!(
+            bad,
+            Err(StorageError::Domain(DomainError::Validation(_)))
+        ));
+
+        // Dateless quick visit ("Been here") and route-linked visit both succeed.
+        let quick = storage
+            .create_visit(
+                spot,
+                CreateVisitInput {
+                    visited_on: None,
+                    track_id: None,
+                    rating: None,
+                    notes: String::new(),
                 },
             )
             .await
             .unwrap();
-        let archived_after = storage.get_spot(archived).await.unwrap();
-        assert_eq!(archived_after.spot.status, SpotStatus::Archived);
+        assert_eq!(quick.visited_on, None);
+        assert_eq!(quick.track_id, None);
+
+        let route_visit = storage
+            .create_visit(
+                spot,
+                CreateVisitInput {
+                    visited_on: Some(VisitDate::parse("2026-06-14").unwrap()),
+                    track_id: Some(track.id),
+                    rating: Some(Rating::new(5).unwrap()),
+                    notes: "Great ridge".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(route_visit.track_id, Some(track.id));
+
+        // Deleting the GPX track preserves the visit with track_id cleared.
+        storage.delete_track(track.id).await.unwrap();
+        let detail = storage.get_spot(spot).await.unwrap();
+        assert_eq!(detail.visits.len(), 2);
+        assert_eq!(detail.visits[0].id, route_visit.id);
+        assert_eq!(detail.visits[0].track_id, None);
+        assert_eq!(detail.visits[0].notes, "Great ridge");
     }
 
     #[tokio::test]
@@ -696,7 +708,6 @@ mod tests {
                 title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
                 location_label: Some("Huesca, Spain".into()),
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: Some("Aragón classic".into()),
             })
             .await
@@ -706,7 +717,8 @@ mod tests {
             .create_visit(
                 active.spot.id,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
+                    visited_on: Some(VisitDate::parse("2026-09-10").unwrap()),
+                    track_id: None,
                     rating: Some(Rating::new(4).unwrap()),
                     notes: "Loved the turquoise ibón at sunrise".into(),
                 },
@@ -719,7 +731,8 @@ mod tests {
             .create_visit(
                 active.spot.id,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-10-12").unwrap(),
+                    visited_on: Some(VisitDate::parse("2026-10-12").unwrap()),
+                    track_id: None,
                     rating: None,
                     notes: "Snowy ridge return".into(),
                 },
@@ -737,6 +750,7 @@ mod tests {
             .unwrap();
         assert_eq!(page.items[0].id, active.spot.id);
         assert_eq!(page.items[0].visit_count, 2);
+        assert_eq!(page.items[0].last_visited_on.as_deref(), Some("2026-10-12"));
         assert_eq!(page.items[0].last_rating, Some(4));
 
         // Clearing rating on v1 via PatchField::Null updates last_rating to None.
@@ -766,7 +780,6 @@ mod tests {
                 title: SpotTitle::parse("Peña Telera GR-11").unwrap(),
                 location_label: Some("Huesca, Spain".into()),
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: Some("Aragón classic".into()),
             })
             .await
@@ -776,7 +789,8 @@ mod tests {
             .create_visit(
                 active.spot.id,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-09-10").unwrap(),
+                    visited_on: Some(VisitDate::parse("2026-09-10").unwrap()),
+                    track_id: None,
                     rating: Some(Rating::new(4).unwrap()),
                     notes: "Loved the turquoise ibón at sunrise".into(),
                 },
@@ -813,7 +827,6 @@ mod tests {
                 title: SpotTitle::parse("Aneto").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.631, 0.656).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: Some("glacier summit".into()),
             })
             .await
@@ -843,7 +856,6 @@ mod tests {
         title: &str,
         lat: f64,
         lng: f64,
-        status: SpotStatus,
         summary: Option<&str>,
     ) -> domain::SpotId {
         storage
@@ -851,7 +863,6 @@ mod tests {
                 title: SpotTitle::parse(title).unwrap(),
                 location_label: None,
                 coords: Coordinates::new(lat, lng).unwrap(),
-                status,
                 summary: summary.map(str::to_owned),
             })
             .await
@@ -861,32 +872,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn status_filter_returns_only_the_matching_spot() {
+    async fn visited_filter_returns_only_matching_spots() {
         let db = Storage::open_in_memory().unwrap();
-        let wanted = save_fixture(&db, "Summit", 42.0, 2.0, SpotStatus::Done, None).await;
-        save_fixture(&db, "Lake", 42.0, 2.0, SpotStatus::WantToGo, None).await;
-        save_fixture(&db, "Pass", 42.0, 2.0, SpotStatus::Archived, None).await;
-        let page = db
+        let visited_spot = save_fixture(&db, "Summit", 42.0, 2.0, None).await;
+        let unvisited_spot = save_fixture(&db, "Lake", 42.0, 2.0, None).await;
+        db.create_visit(
+            visited_spot,
+            CreateVisitInput {
+                visited_on: None,
+                track_id: None,
+                rating: None,
+                notes: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let visited_page = db
             .list_spots(ListSpotsFilter {
-                status: Some(SpotStatus::Done),
+                visited: Some(true),
                 ..Default::default()
             })
             .await
             .unwrap();
-        let ids: Vec<_> = page.items.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [wanted]);
+        assert_eq!(
+            visited_page.items.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [visited_spot]
+        );
+
+        let unvisited_page = db
+            .list_spots(ListSpotsFilter {
+                visited: Some(false),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            unvisited_page
+                .items
+                .iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>(),
+            [unvisited_spot]
+        );
     }
 
     #[tokio::test]
     async fn deleting_a_spot_removes_its_search_rows_and_preserves_others() {
         let db = Storage::open_in_memory().unwrap();
-        let gone = save_fixture(&db, "Lake", 42.0, 2.0, SpotStatus::Done, None).await;
-        let kept = save_fixture(&db, "Pass", 42.0, 2.0, SpotStatus::Done, None).await;
+        let gone = save_fixture(&db, "Lake", 42.0, 2.0, None).await;
+        let kept = save_fixture(&db, "Pass", 42.0, 2.0, None).await;
         for id in [gone, kept] {
             db.create_visit(
                 id,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-03-01").unwrap(),
+                    visited_on: Some(VisitDate::parse("2026-03-01").unwrap()),
+                    track_id: None,
                     rating: None,
                     notes: "orchids".into(),
                 },
@@ -915,25 +956,9 @@ mod tests {
     #[tokio::test]
     async fn cursor_pagination_preserves_descending_id_order_across_pages() {
         let storage = Storage::open_in_memory().unwrap();
-        let s1 = save_fixture(
-            &storage,
-            "Fiji East",
-            -18.0,
-            178.0,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
-        let s2 = save_fixture(
-            &storage,
-            "Samoa West",
-            -14.0,
-            -172.0,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
-        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, SpotStatus::WantToGo, None).await;
+        let s1 = save_fixture(&storage, "Fiji East", -18.0, 178.0, None).await;
+        let s2 = save_fixture(&storage, "Samoa West", -14.0, -172.0, None).await;
+        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, None).await;
         let p1 = storage
             .list_spots(ListSpotsFilter {
                 limit: 2,
@@ -965,22 +990,13 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
-    fn statuses() -> impl proptest::strategy::Strategy<Value = SpotStatus> {
-        use proptest::prelude::*;
-        prop_oneof![
-            Just(SpotStatus::WantToGo),
-            Just(SpotStatus::Done),
-            Just(SpotStatus::Archived),
-        ]
-    }
-
     proptest::proptest! {
         #![proptest_config(proptest::test_runner::Config::with_cases(48))]
 
         #[test]
         fn sqlite_pages_match_filtered_and_sorted_reference(
-            points in proptest::collection::vec((-90_i32..=90, -180_i32..=180, statuses()), 0..15),
-            status in proptest::option::of(statuses()),
+            points in proptest::collection::vec((-90_i32..=90, -180_i32..=180, proptest::bool::ANY), 0..15),
+            visited in proptest::option::of(proptest::bool::ANY),
             min_lat in -75_i32..=-5,
             max_lat in 5_i32..=75,
             west in 90_i32..=170,
@@ -994,28 +1010,36 @@ mod tests {
                 let storage = Storage::open_in_memory().unwrap();
                 let mut fixtures = Vec::new();
                 // Include both longitude ranges and latitude boundaries in every run.
-                let anchor_status = status.unwrap_or(SpotStatus::Done);
+                let anchor_visited = visited.unwrap_or(true);
                 let anchors = [
-                    (min_lat, west, anchor_status),
-                    (max_lat, west + width - 360, anchor_status),
-                    (0, west + 1, anchor_status),
-                    (0, west, SpotStatus::WantToGo),
-                    (0, west, SpotStatus::Archived),
-                    (min_lat - 1, west, anchor_status),
+                    (min_lat, west, anchor_visited),
+                    (max_lat, west + width - 360, anchor_visited),
+                    (0, west + 1, anchor_visited),
+                    (0, west, false),
+                    (0, west, true),
+                    (min_lat - 1, west, anchor_visited),
                 ];
-                for (i, (lat, lng, status)) in points.into_iter().chain(anchors).enumerate() {
+                for (i, (lat, lng, is_visited)) in points.into_iter().chain(anchors).enumerate() {
                     let id = save_fixture(
-                        &storage, &format!("Peak {i}"), f64::from(lat), f64::from(lng), status, None,
+                        &storage, &format!("Peak {i}"), f64::from(lat), f64::from(lng), None,
                     ).await;
-                    fixtures.push((id, lat, lng, status));
+                    if is_visited {
+                        storage.create_visit(id, CreateVisitInput {
+                            visited_on: None,
+                            track_id: None,
+                            rating: None,
+                            notes: String::new(),
+                        }).await.unwrap();
+                    }
+                    fixtures.push((id, lat, lng, is_visited));
                 }
 
                 for (west, width) in [(west, width), (-100, width)] {
                     let bbox = BBox::parse(&format!("{west},{min_lat},{},{max_lat}", west + width)).unwrap();
-                    let mut expected: Vec<_> = fixtures.iter().filter_map(|&(id, lat, lng, spot_status)| {
+                    let mut expected: Vec<_> = fixtures.iter().filter_map(|&(id, lat, lng, is_visited)| {
                         let offset = (lng - west).rem_euclid(360);
                         ((min_lat..=max_lat).contains(&lat) && offset <= width
-                            && status.is_none_or(|required| spot_status == required)).then_some(id)
+                            && visited.is_none_or(|required| is_visited == required)).then_some(id)
                     }).collect();
                     expected.sort_unstable_by(|a, b| b.cmp(a));
 
@@ -1024,7 +1048,7 @@ mod tests {
                         let mut actual = Vec::new();
                         for _ in 0..=expected.len() {
                             let page = storage.list_spots(ListSpotsFilter {
-                                bbox: Some(bbox), status, limit, cursor, ..Default::default()
+                                bbox: Some(bbox), visited, limit, cursor, ..Default::default()
                             }).await.unwrap();
                             prop_assert!(page.items.len() <= limit as usize);
                             actual.extend(page.items.iter().map(|spot| spot.id));
@@ -1037,7 +1061,7 @@ mod tests {
                             }
                         }
                         prop_assert!(cursor.is_none(), "pagination did not terminate for {:?}", bbox);
-                        prop_assert_eq!(&actual, &expected, "bbox {:?}, status {:?}, page size {}", bbox, status, limit);
+                        prop_assert_eq!(&actual, &expected, "bbox {:?}, visited {:?}, page size {}", bbox, visited, limit);
                     }
                 }
                 Ok(())
@@ -1048,25 +1072,9 @@ mod tests {
     #[tokio::test]
     async fn wrapped_bbox_includes_both_sides_of_the_antimeridian() {
         let storage = Storage::open_in_memory().unwrap();
-        let s1 = save_fixture(
-            &storage,
-            "Fiji East",
-            -18.0,
-            178.0,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
-        let s2 = save_fixture(
-            &storage,
-            "Samoa West",
-            -14.0,
-            -172.0,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
-        let s3 = save_fixture(&storage, "Central", -14.0, 0.1, SpotStatus::WantToGo, None).await;
+        let s1 = save_fixture(&storage, "Fiji East", -18.0, 178.0, None).await;
+        let s2 = save_fixture(&storage, "Samoa West", -14.0, -172.0, None).await;
+        let s3 = save_fixture(&storage, "Central", -14.0, 0.1, None).await;
         let pacific = storage
             .list_spots(ListSpotsFilter {
                 bbox: Some(BBox::parse("170,-25,195,-10").unwrap()),
@@ -1084,15 +1092,7 @@ mod tests {
     #[tokio::test]
     async fn summary_update_replaces_indexed_terms() {
         let storage = Storage::open_in_memory().unwrap();
-        let s1 = save_fixture(
-            &storage,
-            "Fiji East",
-            -18.0,
-            178.0,
-            SpotStatus::WantToGo,
-            Some("alpha summary"),
-        )
-        .await;
+        let s1 = save_fixture(&storage, "Fiji East", -18.0, 178.0, Some("alpha summary")).await;
         storage
             .update_spot(
                 s1,
@@ -1131,20 +1131,13 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_visit_removes_its_search_term() {
         let storage = Storage::open_in_memory().unwrap();
-        let s1 = save_fixture(
-            &storage,
-            "Fiji East",
-            -18.0,
-            178.0,
-            SpotStatus::WantToGo,
-            None,
-        )
-        .await;
+        let s1 = save_fixture(&storage, "Fiji East", -18.0, 178.0, None).await;
         let v = storage
             .create_visit(
                 s1,
                 CreateVisitInput {
-                    visited_on: VisitDate::parse("2026-08-01").unwrap(),
+                    visited_on: Some(VisitDate::parse("2026-08-01").unwrap()),
+                    track_id: None,
                     rating: Some(Rating::new(5).unwrap()),
                     notes: "uniquevisitword".into(),
                 },
@@ -1176,7 +1169,7 @@ mod tests {
     #[tokio::test]
     async fn set_spot_lists_returns_ids_in_normalized_name_order() {
         let storage = Storage::open_in_memory().unwrap();
-        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, SpotStatus::WantToGo, None).await;
+        let s3 = save_fixture(&storage, "Pyrenees", 42.6, 0.1, None).await;
         let z_list = storage
             .create_list(ListName::parse("Zermatt").unwrap())
             .await
@@ -1210,7 +1203,6 @@ mod tests {
                 title: SpotTitle::parse("Live Spot").unwrap(),
                 location_label: None,
                 coords: Coordinates::new(42.0, 1.0).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await
@@ -1239,7 +1231,6 @@ mod tests {
                 title: SpotTitle::parse("Eus").unwrap(),
                 location_label: Some("Occitanie, France".into()),
                 coords: Coordinates::new(42.6436, 2.4568).unwrap(),
-                status: SpotStatus::WantToGo,
                 summary: None,
             })
             .await

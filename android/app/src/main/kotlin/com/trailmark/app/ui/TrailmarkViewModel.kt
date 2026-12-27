@@ -14,8 +14,8 @@ import com.trailmark.app.data.ServerConfig
 import com.trailmark.app.data.SettingsRepository
 import com.trailmark.app.data.SpotDetail
 import com.trailmark.app.data.SpotLink
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.SpotSummary
+import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.data.TrailmarkApi
 import com.trailmark.app.data.UpdateLinkRequest
@@ -31,6 +31,7 @@ import com.trailmark.app.map.LatLng
 import com.trailmark.app.map.LocationProvider
 import com.trailmark.app.map.MapPickEvent
 import com.trailmark.app.map.MapViewMode
+import com.trailmark.app.map.flyToForTrackBBox
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -43,6 +44,12 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import java.util.UUID
 
+enum class VisitFilter(val label: String) {
+    ALL("All"),
+    TO_EXPLORE("To explore"),
+    VISITED("Visited"),
+}
+
 data class DraftLinkSeed(
     val url: String,
     val title: String? = null,
@@ -53,7 +60,6 @@ data class DraftSpot(
     val coords: LatLng,
     val title: String = "",
     val locationLabel: String? = null,
-    val status: SpotStatus = SpotStatus.WANT_TO_GO,
     val summary: String = "",
     val listIds: Set<String> = emptySet(),
     val initialLink: DraftLinkSeed? = null,
@@ -108,15 +114,18 @@ sealed class SheetState {
 data class TrailmarkUiState(
     val serverConfig: ServerConfig = ServerConfig(),
     val mapView: MapViewMode = MapViewMode.MAP,
+    val showAllTracks: Boolean = false,
     val spots: List<SpotSummary> = emptyList(),
     val serverFilteredSpots: List<SpotSummary>? = null,
     val lists: List<TrailList> = emptyList(),
     val isLoading: Boolean = true,
     val connectionBanner: ConnectionBanner = ConnectionBanner.Hidden,
-    val statusFilter: SpotStatus? = null,
+    val visitFilter: VisitFilter = VisitFilter.ALL,
     val listFilterId: String? = null,
     val spotFilterQuery: String = "",
     val sheetState: SheetState = SheetState.SpotList,
+    val activeTrackId: String? = null,
+    val isUploadingTrack: Boolean = false,
     val pendingShareLink: PendingShareLink? = null,
     val awaitingMapPickForShare: PendingShareLink? = null,
     val userLocation: LatLng? = null,
@@ -132,7 +141,7 @@ data class TrailmarkUiState(
         get() {
             val base = serverFilteredSpots ?: spots
             val localQuery = if (serverFilteredSpots != null) "" else spotFilterQuery
-            return filterSpots(base, statusFilter, listFilterId, localQuery)
+            return filterSpots(base, visitFilter, listFilterId, localQuery)
         }
 
     val selectedSpotId: String?
@@ -141,6 +150,17 @@ data class TrailmarkUiState(
             is SheetState.MovePin -> s.detail.id
             else -> null
         }
+
+    val selectedSpotTracks: List<SpotTrack>
+        get() = when (val s = sheetState) {
+            is SheetState.Detail -> (s.loadState as? DetailLoadState.Loaded)?.detail?.tracks.orEmpty()
+            is SheetState.MovePin -> s.detail.tracks
+            else -> emptyList()
+        }
+
+    val resolvedActiveTrackId: String?
+        get() = selectedSpotTracks.firstOrNull { it.id == activeTrackId }?.id
+            ?: selectedSpotTracks.firstOrNull()?.id
 
     val draftCoords: LatLng?
         get() = (sheetState as? SheetState.Draft)?.draft?.coords
@@ -154,13 +174,17 @@ data class TrailmarkUiState(
 
 fun filterSpots(
     spots: List<SpotSummary>,
-    statusFilter: SpotStatus?,
+    visitFilter: VisitFilter,
     listFilterId: String?,
     query: String,
 ): List<SpotSummary> {
     val q = query.trim().lowercase()
     return spots.filter { spot ->
-        if (statusFilter != null && spot.status != statusFilter) return@filter false
+        when (visitFilter) {
+            VisitFilter.ALL -> Unit
+            VisitFilter.TO_EXPLORE -> if (spot.visitCount > 0) return@filter false
+            VisitFilter.VISITED -> if (spot.visitCount == 0) return@filter false
+        }
         if (listFilterId != null && listFilterId !in spot.listIds) return@filter false
         if (q.isNotEmpty()) {
             val hay = buildString {
@@ -286,8 +310,22 @@ class TrailmarkViewModel(
         _state.update { it.copy(mapView = view) }
     }
 
-    fun setStatusFilter(status: SpotStatus?) {
-        _state.update { it.copy(statusFilter = status) }
+    fun toggleShowAllTracks() {
+        _state.update { it.copy(showAllTracks = !it.showAllTracks) }
+    }
+
+    fun setVisitFilter(filter: VisitFilter) {
+        _state.update { it.copy(visitFilter = filter) }
+    }
+
+    fun selectTrack(trackId: String) {
+        val chosen = _state.value.selectedSpotTracks.firstOrNull { it.id == trackId }
+        _state.update {
+            it.copy(
+                activeTrackId = trackId,
+                flyTo = chosen?.let { t -> flyToForTrackBBox(t.bbox, ++flySeq) } ?: it.flyTo,
+            )
+        }
     }
 
     fun setListFilter(listId: String?) {
@@ -348,18 +386,19 @@ class TrailmarkViewModel(
             ?.loadState as? DetailLoadState.Loaded
         _state.update {
             it.copy(
+                activeTrackId = null,
                 sheetState = SheetState.Detail(
                     spotId = spotId,
                     loadState = existingLoaded ?: DetailLoadState.Loading,
                 ),
-                flyTo = if (flyToSpot && summary != null) {
+                flyTo = if (flyToSpot && summary != null && summary.trackCount == 0) {
                     nextFlyTo(LatLng(summary.lat, summary.lng), zoom = 14.0)
                 } else {
                     it.flyTo
                 },
             )
         }
-        loadSpotDetail(spotId)
+        loadSpotDetail(spotId, fitTrack = flyToSpot || (summary?.trackCount ?: 0) > 0)
     }
 
     fun retryActiveDetail() {
@@ -372,10 +411,10 @@ class TrailmarkViewModel(
 
     fun clearSelection() {
         detailJob?.cancel()
-        _state.update { it.copy(sheetState = SheetState.SpotList) }
+        _state.update { it.copy(sheetState = SheetState.SpotList, activeTrackId = null) }
     }
 
-    private fun loadSpotDetail(spotId: String) {
+    private fun loadSpotDetail(spotId: String, fitTrack: Boolean = false) {
         if ((settingsStore.current.value.parsedBaseUrl to spotId) in pendingDraftMemberships) return
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -384,11 +423,17 @@ class TrailmarkViewModel(
                     _state.update { current ->
                         val active = current.sheetState as? SheetState.Detail
                         if (active != null && active.spotId == spotId) {
+                            val primaryTrack = res.data.tracks.firstOrNull()
                             current.copy(
                                 sheetState = SheetState.Detail(
                                     spotId = spotId,
                                     loadState = DetailLoadState.Loaded(res.data),
                                 ),
+                                flyTo = if (fitTrack && primaryTrack != null) {
+                                    flyToForTrackBBox(primaryTrack.bbox, ++flySeq)
+                                } else {
+                                    current.flyTo
+                                },
                             )
                         } else {
                             current
@@ -469,7 +514,6 @@ class TrailmarkViewModel(
     suspend fun createSpotFromDraft(
         title: String,
         locationLabel: String?,
-        status: SpotStatus,
         summary: String,
         listIds: Set<String>,
         initialLink: DraftLinkSeed?,
@@ -494,7 +538,6 @@ class TrailmarkViewModel(
                     locationLabel = locationLabel?.trim()?.takeIf { it.isNotEmpty() },
                     lat = sheet.draft.coords.lat,
                     lng = sheet.draft.coords.lng,
-                    status = status,
                     summary = summary.trim().takeIf { it.isNotEmpty() },
                 ),
                 listIds = listIds.toList(),
@@ -612,7 +655,6 @@ class TrailmarkViewModel(
         spotId: String,
         title: String? = null,
         locationLabel: PatchField<String> = PatchField.Missing,
-        status: SpotStatus? = null,
         summary: PatchField<String> = PatchField.Missing,
     ): Boolean {
         val res = api.updateSpot(
@@ -620,7 +662,6 @@ class TrailmarkViewModel(
             UpdateSpotRequest(
                 title = title,
                 locationLabel = locationLabel,
-                status = status,
                 summary = summary,
             ),
         )
@@ -725,7 +766,6 @@ class TrailmarkViewModel(
                     locationLabel = detail.locationLabel,
                     lat = detail.lat,
                     lng = detail.lng,
-                    status = detail.status,
                     summary = detail.summary,
                 ),
             )
@@ -895,11 +935,44 @@ class TrailmarkViewModel(
         }
     }
 
-    suspend fun addVisit(spotId: String, visitedOn: String, rating: Int?, notes: String): Boolean {
+    suspend fun markBeenHere(spotId: String, title: String): Boolean {
+        val res = api.createVisit(
+            spotId,
+            CreateVisitRequest(visitedOn = null, trackId = null, rating = null, notes = ""),
+        )
+        return when (res) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                val created = res.data
+                refreshAll(reloadActiveDetail = false)
+                loadSpotDetail(spotId)
+                showNotice("Marked \"$title\" visited", actionLabel = "Undo") {
+                    viewModelScope.launch {
+                        api.deleteVisit(created.id)
+                        refreshAll(reloadActiveDetail = false)
+                        loadSpotDetail(spotId)
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    suspend fun addVisit(
+        spotId: String,
+        visitedOn: String?,
+        trackId: String?,
+        rating: Int?,
+        notes: String,
+    ): Boolean {
         val res = api.createVisit(
             spotId,
             CreateVisitRequest(
-                visitedOn = visitedOn.trim(),
+                visitedOn = visitedOn?.trim()?.takeIf { it.isNotEmpty() },
+                trackId = trackId,
                 rating = rating,
                 notes = notes.trim(),
             ),
@@ -920,14 +993,16 @@ class TrailmarkViewModel(
     suspend fun updateVisit(
         spotId: String,
         visitId: String,
-        visitedOn: String,
+        visitedOn: String?,
+        trackId: String?,
         rating: Int?,
         notes: String,
     ): Boolean {
         val res = api.updateVisit(
             visitId,
             UpdateVisitRequest(
-                visitedOn = visitedOn.trim(),
+                visitedOn = PatchField.ofNullable(visitedOn?.trim()?.takeIf { it.isNotEmpty() }),
+                trackId = PatchField.ofNullable(trackId),
                 rating = PatchField.ofNullable(rating),
                 notes = notes.trim(),
             ),
@@ -954,9 +1029,64 @@ class TrailmarkViewModel(
                     loadSpotDetail(spotId)
                     showNotice("Visit removed", actionLabel = "Undo") {
                         viewModelScope.launch {
-                            addVisit(spotId, visit.visitedOn, visit.rating, visit.notes)
+                            addVisit(spotId, visit.visitedOn, visit.trackId, visit.rating, visit.notes)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fun uploadTrack(spotId: String, gpxBytes: ByteArray, filename: String?) {
+        if (_state.value.isUploadingTrack) return
+        viewModelScope.launch {
+            _state.update { it.copy(isUploadingTrack = true) }
+            try {
+                when (val res = api.uploadTrack(spotId, gpxBytes, filename = filename)) {
+                    is ApiResult.Failure -> showNotice(res.message)
+                    is ApiResult.Success -> {
+                        val track = res.data
+                        _state.update {
+                            it.copy(
+                                activeTrackId = track.id,
+                                flyTo = flyToForTrackBBox(track.bbox, ++flySeq),
+                            )
+                        }
+                        refreshAll(reloadActiveDetail = false)
+                        loadSpotDetail(spotId)
+                        showNotice("Attached \"${track.name}\"")
+                    }
+                }
+            } finally {
+                _state.update { it.copy(isUploadingTrack = false) }
+            }
+        }
+    }
+
+    suspend fun renameTrack(spotId: String, trackId: String, name: String): Boolean {
+        return when (val res = api.renameTrack(trackId, name.trim())) {
+            is ApiResult.Failure -> {
+                showNotice(res.message)
+                false
+            }
+            is ApiResult.Success -> {
+                loadSpotDetail(spotId)
+                true
+            }
+        }
+    }
+
+    fun deleteTrack(spotId: String, track: SpotTrack) {
+        viewModelScope.launch {
+            when (val res = api.deleteTrack(track.id)) {
+                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Success -> {
+                    _state.update {
+                        if (it.activeTrackId == track.id) it.copy(activeTrackId = null) else it
+                    }
+                    refreshAll(reloadActiveDetail = false)
+                    loadSpotDetail(spotId)
+                    showNotice("Removed \"${track.name}\"")
                 }
             }
         }

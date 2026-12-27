@@ -17,7 +17,6 @@ const spot: SpotDetail = {
   title: 'Ridge route',
   lat: 42.375,
   lng: -0.8125,
-  status: 'want_to_go',
   created_at: '2026-03-01T10:16:00Z',
   updated_at: '2026-03-01T10:16:00Z',
   links: [],

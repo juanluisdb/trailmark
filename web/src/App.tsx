@@ -19,8 +19,9 @@ import { Toaster, toast } from 'sonner';
 
 import { readAuthStatus } from './api/auth';
 import { api, uploadTrackGpx } from './api/client';
-import type { SpotDetail, SpotStatus, SpotSummary, TrackBBox, TrackPoint } from './api/client';
+import type { SpotDetail, SpotSummary, TrackBBox, TrackPoint } from './api/client';
 import { invalidateJournal, listsQuery, spotQuery, spotsQuery } from './api/queries';
+import type { VisitFilter } from './api/queries';
 import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './api/saveSpot';
 import type { AttachmentResult, SpotSaveAttempt } from './api/saveSpot';
 import { AuthGate } from './components/AuthGate';
@@ -67,7 +68,7 @@ export function App() {
 
   const [authError, setAuthError] = useState(false);
   const queryClient = useQueryClient();
-  const [statusFilter, setStatusFilter] = useState<SpotStatus | 'all'>('all');
+  const [visitFilter, setVisitFilter] = useState<VisitFilter>('all');
   const [listFilter, setListFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -111,7 +112,7 @@ export function App() {
   const reverseAbortRef = useRef<AbortController | null>(null);
   const ready = authChecked && (!authRequired || authenticated);
   const spotResults = useQuery({
-    ...spotsQuery(statusFilter, listFilter, debouncedQuery),
+    ...spotsQuery(visitFilter, listFilter, debouncedQuery),
     enabled: ready,
   });
   const listResults = useQuery({ ...listsQuery, enabled: ready });
@@ -440,7 +441,6 @@ export function App() {
             location_label: draftLocationLabel.trim() || null,
             lat: draft.lat,
             lng: draft.lng,
-            status: 'want_to_go',
             summary: draftSummary.trim() || null,
           },
           {
@@ -545,7 +545,7 @@ export function App() {
     setPendingAttachments({});
     setSearchQuery('');
     setDebouncedQuery('');
-    setStatusFilter('all');
+    setVisitFilter('all');
     setListFilter(null);
   };
 
@@ -627,8 +627,8 @@ export function App() {
       }}
     >
       <Toaster
-        position="bottom-center"
-        offset={{ bottom: 44 }}
+        position="bottom-right"
+        offset={{ bottom: 44, right: 56 }}
         mobileOffset={{ bottom: 56 }}
         richColors
         closeButton
@@ -1055,22 +1055,21 @@ export function App() {
                 )}
               </div>
 
-              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by status">
+              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by visit status">
                 {(
                   [
                     ['all', 'All'],
-                    ['want_to_go', 'Want'],
-                    ['done', 'Done'],
-                    ['archived', 'Archived'],
+                    ['unvisited', 'To explore'],
+                    ['visited', 'Visited'],
                   ] as const
                 ).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
-                    aria-pressed={statusFilter === value}
-                    onClick={() => setStatusFilter(value)}
+                    aria-pressed={visitFilter === value}
+                    onClick={() => setVisitFilter(value)}
                     className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                      statusFilter === value
+                      visitFilter === value
                         ? 'bg-[#1F5E3B] text-white'
                         : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
                     }`}
@@ -1096,13 +1095,13 @@ export function App() {
                 <div className="px-4 py-6 text-center">
                   <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
                   <p className="text-sm font-medium text-[#18181B]">
-                    {debouncedQuery || listFilter || statusFilter !== 'all'
+                    {debouncedQuery || listFilter || visitFilter !== 'all'
                       ? 'No matching spots'
                       : 'No spots yet'}
                   </p>
                   <p className="mt-1 text-xs text-[#52525B]">
-                    {debouncedQuery || listFilter || statusFilter !== 'all'
-                      ? 'Try clearing your search or status filter.'
+                    {debouncedQuery || listFilter || visitFilter !== 'all'
+                      ? 'Try clearing your search or filter.'
                       : 'Click the map, search a place, or drop a .gpx file anywhere.'}
                   </p>
                 </div>
@@ -1131,15 +1130,11 @@ export function App() {
                       >
                         <span
                           className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
-                            s.status === 'done'
-                              ? 'bg-[#334155]'
-                              : s.status === 'archived'
-                                ? 'bg-[#A1A1AA]'
-                                : 'bg-[#1F5E3B]'
+                            s.visit_count > 0 ? 'bg-[#334155]' : 'bg-[#1F5E3B]'
                           }`}
                           aria-hidden="true"
                         >
-                          {s.status === 'done' ? (
+                          {s.visit_count > 0 ? (
                             <Check className="h-3 w-3" />
                           ) : s.track_count > 0 ? (
                             <Route className="h-3 w-3" />

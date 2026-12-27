@@ -70,7 +70,7 @@ export function allTracksToGeoJson(
       features.push({
         type: 'Feature',
         geometry: { type: 'LineString', coordinates: line },
-        properties: { spot_id: s.id, status: s.status },
+        properties: { spot_id: s.id, visited: s.visit_count > 0 },
       });
     }
   }
@@ -282,7 +282,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: ALL_TRACKS_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': ['match', ['get', 'status'], 'done', '#334155', '#1F5E3B'],
+        'line-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
         'line-width': 2.75,
         'line-opacity': 0.88,
       },

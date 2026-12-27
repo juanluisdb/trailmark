@@ -22,7 +22,6 @@ function makeSpot(id: string, title: string, lat: number, lng: number): SpotSumm
     title,
     lat,
     lng,
-    status: 'want_to_go',
     list_ids: [],
     visit_count: 0,
     track_count: 0,

@@ -29,3 +29,29 @@ CREATE TABLE spot_tracks (
 );
 
 CREATE INDEX idx_spot_tracks_spot_id ON spot_tracks(spot_id, created_at, id);
+
+DROP INDEX IF EXISTS idx_spots_status;
+ALTER TABLE spots DROP COLUMN status;
+
+ALTER TABLE visits RENAME TO visits_old;
+DROP INDEX IF EXISTS idx_visits_spot_id_visited_on;
+
+CREATE TABLE visits (
+    id TEXT PRIMARY KEY,
+    spot_id TEXT NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
+    track_id TEXT REFERENCES spot_tracks(id) ON DELETE SET NULL,
+    visited_on TEXT,
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+INSERT INTO visits (id, spot_id, track_id, visited_on, rating, notes, created_at, updated_at)
+SELECT id, spot_id, NULL, visited_on, rating, notes, created_at, updated_at
+FROM visits_old;
+
+DROP TABLE visits_old;
+
+CREATE INDEX idx_visits_spot_id_visited_on ON visits(spot_id, visited_on DESC, created_at DESC);
+CREATE INDEX idx_visits_track_id ON visits(track_id);

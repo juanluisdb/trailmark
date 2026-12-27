@@ -55,6 +55,7 @@ class TrailmarkApi(
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val gpxMediaType = "application/gpx+xml; charset=utf-8".toMediaType()
 
     suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult =
         withContext(Dispatchers.IO) {
@@ -101,7 +102,7 @@ class TrailmarkApi(
         }
 
     suspend fun listSpots(
-        status: SpotStatus? = null,
+        visited: Boolean? = null,
         listId: String? = null,
         query: String? = null,
         limit: Int = 500,
@@ -115,7 +116,7 @@ class TrailmarkApi(
             val pageRes = executeRequest(
                 buildUrl = { base ->
                     base.newBuilder().addPathSegments("api/v1/spots").apply {
-                        if (status != null) addQueryParameter("status", status.apiValue)
+                        if (visited != null) addQueryParameter("visited", visited.toString())
                         if (!listId.isNullOrBlank()) addQueryParameter("list_id", listId)
                         if (!query.isNullOrBlank()) addQueryParameter("q", query.trim())
                         addQueryParameter("limit", limit.toString())
@@ -172,7 +173,6 @@ class TrailmarkApi(
             putStringPatch("location_label", req.locationLabel)
             req.lat?.let { put("lat", it) }
             req.lng?.let { put("lng", it) }
-            req.status?.let { put("status", it.apiValue) }
             putStringPatch("summary", req.summary)
         }.toString()
         return executeRequest(
@@ -306,7 +306,8 @@ class TrailmarkApi(
 
     suspend fun updateVisit(visitId: String, req: UpdateVisitRequest): ApiResult<Visit> {
         val payload = buildJsonObject {
-            req.visitedOn?.let { put("visited_on", it) }
+            putStringPatch("visited_on", req.visitedOn)
+            putStringPatch("track_id", req.trackId)
             putIntPatch("rating", req.rating)
             req.notes?.let { put("notes", it) }
         }.toString()
@@ -322,6 +323,44 @@ class TrailmarkApi(
     suspend fun deleteVisit(visitId: String): ApiResult<Unit> = executeEmptyRequest(
         buildUrl = {
             it.newBuilder().addPathSegments("api/v1/visits").addPathSegment(visitId).build()
+        },
+        buildRequest = { it.delete() },
+    )
+
+    suspend fun uploadTrack(
+        spotId: String,
+        gpxBytes: ByteArray,
+        name: String? = null,
+        filename: String? = null,
+    ): ApiResult<SpotTrack> = executeRequest(
+        buildUrl = { base ->
+            base.newBuilder()
+                .addPathSegments("api/v1/spots")
+                .addPathSegment(spotId)
+                .addPathSegment("tracks")
+                .apply {
+                    if (!name.isNullOrBlank()) addQueryParameter("name", name.trim())
+                    if (!filename.isNullOrBlank()) addQueryParameter("filename", filename.trim())
+                }
+                .build()
+        },
+        buildRequest = { it.post(gpxBytes.toRequestBody(gpxMediaType)) },
+        parse = { json.decodeFromString<SpotTrack>(it) },
+    )
+
+    suspend fun renameTrack(trackId: String, name: String): ApiResult<SpotTrack> = executeRequest(
+        buildUrl = {
+            it.newBuilder().addPathSegments("api/v1/tracks").addPathSegment(trackId).build()
+        },
+        buildRequest = {
+            it.patch(json.encodeToString(UpdateTrackRequest(name)).toRequestBody(jsonMediaType))
+        },
+        parse = { json.decodeFromString<SpotTrack>(it) },
+    )
+
+    suspend fun deleteTrack(trackId: String): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = {
+            it.newBuilder().addPathSegments("api/v1/tracks").addPathSegment(trackId).build()
         },
         buildRequest = { it.delete() },
     )

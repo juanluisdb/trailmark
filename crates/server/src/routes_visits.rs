@@ -7,8 +7,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use domain::{
-    CreateVisitInput, PatchField, Rating, SpotId, UpdateVisitInput, Visit, VisitDate, VisitId,
-    normalize_visit_notes,
+    CreateVisitInput, PatchField, Rating, SpotId, TrackId, UpdateVisitInput, Visit, VisitDate,
+    VisitId, normalize_visit_notes,
 };
 
 use crate::AppState;
@@ -17,8 +17,9 @@ use crate::extract::{AppJson, deserialize_non_null_opt};
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateVisitRequest {
-    /// Calendar date `YYYY-MM-DD`
-    pub visited_on: String,
+    /// Optional calendar date `YYYY-MM-DD`
+    pub visited_on: Option<String>,
+    pub track_id: Option<String>,
     #[schema(minimum = 1, maximum = 5)]
     pub rating: Option<u8>,
     #[serde(default)]
@@ -27,15 +28,32 @@ pub struct CreateVisitRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateVisitRequest {
-    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
-    #[schema(nullable = false)]
-    pub visited_on: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, nullable)]
+    pub visited_on: PatchField<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<String>, nullable)]
+    pub track_id: PatchField<String>,
     #[serde(default)]
     #[schema(value_type = Option<u8>, nullable, minimum = 1, maximum = 5)]
     pub rating: PatchField<u8>,
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub notes: Option<String>,
+}
+
+fn parse_optional_date(raw: Option<&str>) -> Result<Option<VisitDate>, ApiError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(VisitDate::parse(trimmed)?))
+}
+
+fn parse_optional_track_id(raw: Option<&str>) -> Result<Option<TrackId>, ApiError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(TrackId::from_str(trimmed)?))
 }
 
 #[utoipa::path(
@@ -45,7 +63,7 @@ pub struct UpdateVisitRequest {
     request_body = CreateVisitRequest,
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
-        (status = 201, description = "Visit logged (promotes want_to_go -> done)", body = Visit),
+        (status = 201, description = "Visit logged", body = Visit),
         (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Spot not found", body = ApiErrorBody)
@@ -57,7 +75,8 @@ pub async fn create_visit(
     AppJson(req): AppJson<CreateVisitRequest>,
 ) -> Result<(StatusCode, Json<Visit>), ApiError> {
     let spot_id = SpotId::from_str(&id)?;
-    let visited_on = VisitDate::parse(&req.visited_on)?;
+    let visited_on = parse_optional_date(req.visited_on.as_deref())?;
+    let track_id = parse_optional_track_id(req.track_id.as_deref())?;
     let rating = req.rating.map(Rating::new).transpose()?;
     let notes = normalize_visit_notes(req.notes)?;
     let created = state
@@ -66,6 +85,7 @@ pub async fn create_visit(
             spot_id,
             CreateVisitInput {
                 visited_on,
+                track_id,
                 rating,
                 notes,
             },
@@ -93,11 +113,22 @@ pub async fn update_visit(
     AppJson(req): AppJson<UpdateVisitRequest>,
 ) -> Result<Json<Visit>, ApiError> {
     let visit_id = VisitId::from_str(&visit_id)?;
-    let visited_on = req
-        .visited_on
-        .as_deref()
-        .map(VisitDate::parse)
-        .transpose()?;
+    let visited_on = match req.visited_on {
+        PatchField::Missing => PatchField::Missing,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(raw) => match parse_optional_date(Some(&raw))? {
+            Some(d) => PatchField::Value(d),
+            None => PatchField::Null,
+        },
+    };
+    let track_id = match req.track_id {
+        PatchField::Missing => PatchField::Missing,
+        PatchField::Null => PatchField::Null,
+        PatchField::Value(raw) => match parse_optional_track_id(Some(&raw))? {
+            Some(tid) => PatchField::Value(tid),
+            None => PatchField::Null,
+        },
+    };
     let rating = match req.rating {
         PatchField::Missing => PatchField::Missing,
         PatchField::Null => PatchField::Null,
@@ -110,6 +141,7 @@ pub async fn update_visit(
             visit_id,
             UpdateVisitInput {
                 visited_on,
+                track_id,
                 rating,
                 notes,
             },

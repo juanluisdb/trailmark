@@ -386,7 +386,6 @@ export interface components {
             /** Format: double */
             lng: number;
             location_label?: string | null;
-            status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
         };
@@ -394,8 +393,9 @@ export interface components {
             notes?: string;
             /** Format: int32 */
             rating?: number | null;
-            /** @description Calendar date `YYYY-MM-DD` */
-            visited_on: string;
+            track_id?: string | null;
+            /** @description Optional calendar date `YYYY-MM-DD` */
+            visited_on?: string | null;
         };
         GeocodeResponse: {
             items: components["schemas"]["GeocodeResult"][];
@@ -437,6 +437,7 @@ export interface components {
                 id: components["schemas"]["SpotId"];
                 /** Format: int32 */
                 last_rating?: number | null;
+                last_visited_on?: string | null;
                 /** Format: double */
                 lat: number;
                 list_ids: components["schemas"]["ListId"][];
@@ -449,7 +450,6 @@ export interface components {
                 primary_elevation_gain_m?: number | null;
                 primary_is_loop?: boolean | null;
                 primary_preview_coords?: number[][] | null;
-                status: components["schemas"]["SpotStatus"];
                 summary?: string | null;
                 title: string;
                 /** Format: int32 */
@@ -489,7 +489,6 @@ export interface components {
             /** Format: double */
             lng: number;
             location_label?: string | null;
-            status: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
             /** Format: date-time */
@@ -515,14 +514,13 @@ export interface components {
             updated_at: string;
             url: string;
         };
-        /** @enum {string} */
-        SpotStatus: "want_to_go" | "done" | "archived";
         SpotSummary: {
             /** Format: date-time */
             created_at: string;
             id: components["schemas"]["SpotId"];
             /** Format: int32 */
             last_rating?: number | null;
+            last_visited_on?: string | null;
             /** Format: double */
             lat: number;
             list_ids: components["schemas"]["ListId"][];
@@ -535,7 +533,6 @@ export interface components {
             primary_elevation_gain_m?: number | null;
             primary_is_loop?: boolean | null;
             primary_preview_coords?: number[][] | null;
-            status: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
             /** Format: int32 */
@@ -626,7 +623,6 @@ export interface components {
             /** Format: double */
             lng?: number;
             location_label?: string | null;
-            status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title?: string;
         };
@@ -637,7 +633,8 @@ export interface components {
             notes?: string;
             /** Format: int32 */
             rating?: number | null;
-            visited_on?: string;
+            track_id?: string | null;
+            visited_on?: string | null;
         };
         Visit: {
             /** Format: date-time */
@@ -647,10 +644,11 @@ export interface components {
             /** Format: int32 */
             rating?: number | null;
             spot_id: components["schemas"]["SpotId"];
+            track_id?: null | components["schemas"]["TrackId"];
             /** Format: date-time */
             updated_at: string;
-            /** @description Calendar date `YYYY-MM-DD`. */
-            visited_on: string;
+            /** @description Optional calendar date `YYYY-MM-DD`. */
+            visited_on?: string | null;
         };
         /** Format: uuid */
         VisitId: string;
@@ -1391,7 +1389,7 @@ export interface operations {
             query?: {
                 /** @description Bounding box `minLng,minLat,maxLng,maxLat` */
                 bbox?: string;
-                status?: components["schemas"]["SpotStatus"];
+                visited?: boolean;
                 list_id?: string;
                 /** @description Full-text search across spot title, location_label, summary, and private visit notes */
                 q?: string;
@@ -1836,7 +1834,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Visit logged (promotes want_to_go -> done) */
+            /** @description Visit logged */
             201: {
                 headers: {
                     [name: string]: unknown;

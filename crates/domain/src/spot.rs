@@ -85,36 +85,6 @@ pub fn normalize_summary(raw: Option<String>) -> Result<Option<String>, DomainEr
     Ok(Some(trimmed))
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SpotStatus {
-    #[default]
-    WantToGo,
-    Done,
-    Archived,
-}
-
-impl SpotStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::WantToGo => "want_to_go",
-            Self::Done => "done",
-            Self::Archived => "archived",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Result<Self, DomainError> {
-        match raw {
-            "want_to_go" => Ok(Self::WantToGo),
-            "done" => Ok(Self::Done),
-            "archived" => Ok(Self::Archived),
-            other => Err(DomainError::Validation(format!(
-                "invalid status '{other}', expected want_to_go | done | archived"
-            ))),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Spot {
     pub id: SpotId,
@@ -122,7 +92,6 @@ pub struct Spot {
     pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
-    pub status: SpotStatus,
     pub summary: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -137,10 +106,10 @@ pub struct SpotSummary {
     pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
-    pub status: SpotStatus,
     pub summary: Option<String>,
     pub list_ids: Vec<ListId>,
     pub visit_count: u32,
+    pub last_visited_on: Option<String>,
     #[schema(minimum = 1, maximum = 5)]
     pub last_rating: Option<u8>,
     pub track_count: u32,
@@ -169,7 +138,6 @@ pub struct CreateSpotInput {
     pub title: SpotTitle,
     pub location_label: Option<String>,
     pub coords: Coordinates,
-    pub status: SpotStatus,
     pub summary: Option<String>,
 }
 
@@ -178,14 +146,13 @@ pub struct UpdateSpotInput {
     pub title: Option<SpotTitle>,
     pub location_label: PatchField<String>,
     pub coords: Option<Coordinates>,
-    pub status: Option<SpotStatus>,
     pub summary: PatchField<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ListSpotsFilter {
     pub bbox: Option<BBox>,
-    pub status: Option<SpotStatus>,
+    pub visited: Option<bool>,
     pub list_id: Option<ListId>,
     pub query: Option<String>,
     pub limit: u32,
@@ -206,7 +173,7 @@ impl ListSpotsFilter {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coordinates, SpotStatus, SpotTitle};
+    use super::{Coordinates, SpotTitle};
 
     #[test]
     fn spot_rejects_out_of_range_coords() {
@@ -230,13 +197,5 @@ mod tests {
             SpotTitle::parse("  Monte Perdido  ").unwrap().as_str(),
             "Monte Perdido"
         );
-    }
-
-    #[test]
-    fn spot_status_roundtrip() {
-        for status in [SpotStatus::WantToGo, SpotStatus::Done, SpotStatus::Archived] {
-            assert_eq!(SpotStatus::parse(status.as_str()).unwrap(), status);
-        }
-        assert!(SpotStatus::parse("visited").is_err());
     }
 }

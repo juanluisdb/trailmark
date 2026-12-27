@@ -58,7 +58,7 @@ async fn malformed_json_and_invalid_query_return_validation_errors() {
 
     for (method, path, body) in [
         (Method::POST, "/api/v1/spots", Some("{not-json")),
-        (Method::GET, "/api/v1/spots?status=nope", None),
+        (Method::GET, "/api/v1/spots?visited=nope", None),
     ] {
         let error = json_response(
             request(&app, method, path, body).await,
@@ -316,7 +316,7 @@ async fn list_membership_can_be_attached_replaced_and_removed() {
 }
 
 #[tokio::test]
-async fn visit_lifecycle_promotes_spot_and_persists_changes() {
+async fn visit_lifecycle_persists_changes_and_supports_dateless_visits() {
     let app = unauthenticated_app();
     let spot = create_ordesa(&app).await;
     let spot_id = spot["id"].as_str().unwrap();
@@ -351,11 +351,17 @@ async fn visit_lifecycle_promotes_spot_and_persists_changes() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(detail["status"], "done");
     assert_eq!(detail["visits"], serde_json::json!([updated]));
     assert_eq!(updated["notes"], "Early snow");
     assert_eq!(updated["rating"], serde_json::Value::Null);
     assert_eq!(updated["visited_on"], "2026-10-14");
+
+    let visited_list = json_response(
+        request(&app, Method::GET, "/api/v1/spots?visited=true", None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(visited_list["items"].as_array().unwrap().len(), 1);
 
     assert_eq!(
         request(&app, Method::DELETE, &visit_path, None)
@@ -363,12 +369,19 @@ async fn visit_lifecycle_promotes_spot_and_persists_changes() {
             .status(),
         StatusCode::NO_CONTENT
     );
-    let detail = json_response(
-        request(&app, Method::GET, &detail_path, None).await,
-        StatusCode::OK,
+    let quick = json_response(
+        request(
+            &app,
+            Method::POST,
+            format!("{detail_path}/visits"),
+            Some("{}"),
+        )
+        .await,
+        StatusCode::CREATED,
     )
     .await;
-    assert_eq!(detail["visits"], serde_json::json!([]));
+    assert_eq!(quick["visited_on"], serde_json::Value::Null);
+    assert_eq!(quick["track_id"], serde_json::Value::Null);
 }
 
 #[tokio::test]

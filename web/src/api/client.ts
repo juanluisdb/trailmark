@@ -3,7 +3,6 @@ import type { components, paths } from './generated';
 
 export type SpotSummary = components['schemas']['SpotSummary'];
 export type SpotDetail = components['schemas']['SpotDetail'];
-export type SpotStatus = components['schemas']['SpotStatus'];
 export type SpotLink = components['schemas']['SpotLink'];
 export type LinkKind = components['schemas']['LinkKind'];
 export type List = components['schemas']['List'];
