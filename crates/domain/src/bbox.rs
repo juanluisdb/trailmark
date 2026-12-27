@@ -3,9 +3,15 @@ use crate::DomainError;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LngFilter {
     All,
-    Between { min: f64, max: f64 },
+    Between {
+        min: f64,
+        max: f64,
+    },
     /// Crosses the ±180° antimeridian (`lng >= min OR lng <= max`).
-    Wrapped { min: f64, max: f64 },
+    Wrapped {
+        min: f64,
+        max: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,7 +39,9 @@ impl BBox {
             .collect::<Result<_, _>>()?;
 
         if nums.iter().any(|n| !n.is_finite()) {
-            return Err(DomainError::Validation("bbox coordinates must be finite".into()));
+            return Err(DomainError::Validation(
+                "bbox coordinates must be finite".into(),
+            ));
         }
 
         let (raw_min_lng, raw_min_lat, raw_max_lng, raw_max_lat) =
@@ -88,7 +96,13 @@ mod tests {
         let standard = BBox::parse("-1.5,42.0,2.5,43.0").unwrap();
         assert_eq!(standard.min_lat, 42.0);
         assert_eq!(standard.max_lat, 43.0);
-        assert_eq!(standard.lng, LngFilter::Between { min: -1.5, max: 2.5 });
+        assert_eq!(
+            standard.lng,
+            LngFilter::Between {
+                min: -1.5,
+                max: 2.5
+            }
+        );
 
         let zoomed_out = BBox::parse("-240,-95,210,95").unwrap();
         assert_eq!(zoomed_out.min_lat, -90.0);

@@ -12,7 +12,10 @@ export interface SnappedPlaceHit {
   category: 'peak' | 'poi' | 'water' | 'park' | 'place';
 }
 
-const SOURCE_LAYER_PRIORITY: Record<string, { rank: number; category: SnappedPlaceHit['category'] }> = {
+const SOURCE_LAYER_PRIORITY: Record<
+  string,
+  { rank: number; category: SnappedPlaceHit['category'] }
+> = {
   mountain_peak: { rank: 0, category: 'peak' },
   poi: { rank: 1, category: 'poi' },
   water_name: { rank: 2, category: 'water' },
@@ -42,7 +45,12 @@ function extractPointCoords(
     return null;
   }
   const [lng, lat] = geometry.coordinates;
-  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
     return null;
   }
   return {

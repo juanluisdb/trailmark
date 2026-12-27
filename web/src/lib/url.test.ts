@@ -67,7 +67,16 @@ describe('Map vector place snapping', () => {
       },
       {
         sourceLayer: 'park',
-        geometry: { type: 'Polygon', coordinates: [[[2.0, 42.0], [3.0, 42.0], [3.0, 43.0]]] },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [2.0, 42.0],
+              [3.0, 42.0],
+              [3.0, 43.0],
+            ],
+          ],
+        },
         properties: { name: 'Parc Naturel Regional' },
       },
       {
@@ -107,7 +116,16 @@ describe('Map vector place snapping', () => {
     const polygonOnly = pickBestPlaceFeature([
       {
         sourceLayer: 'park',
-        geometry: { type: 'Polygon', coordinates: [[[0, 42], [1, 42], [1, 43]]] },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 42],
+              [1, 42],
+              [1, 43],
+            ],
+          ],
+        },
         properties: { name: 'Parc Natural' },
       },
     ]);

@@ -260,7 +260,11 @@ mod tests {
     #[tokio::test]
     async fn spots_links_lists_visits_http_flow_and_json_errors() {
         let storage = Storage::open_in_memory().unwrap();
-        let app = build_app(AppState::new(storage, AuthConfig::disabled(), None), None, None);
+        let app = build_app(
+            AppState::new(storage, AuthConfig::disabled(), None),
+            None,
+            None,
+        );
 
         // Malformed JSON and bad query params return ApiErrorBody JSON (not text/plain)
         let bad_json = Request::builder()
@@ -343,7 +347,10 @@ mod tests {
         let patched_link: serde_json::Value =
             serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(patched_link["title"], "Updated route");
-        assert_eq!(patched_link["labels"], serde_json::json!(["route", "parking"]));
+        assert_eq!(
+            patched_link["labels"],
+            serde_json::json!(["route", "parking"])
+        );
 
         let null_url_patch = Request::builder()
             .method(Method::PATCH)
@@ -394,7 +401,11 @@ mod tests {
             .body(Body::from(r#"{"title":"Nope"}"#))
             .unwrap();
         assert_eq!(
-            app.clone().oneshot(missing_link_patch).await.unwrap().status(),
+            app.clone()
+                .oneshot(missing_link_patch)
+                .await
+                .unwrap()
+                .status(),
             StatusCode::NOT_FOUND
         );
 
@@ -544,7 +555,11 @@ mod tests {
                 .body(Body::from(format!(r#"{{"url":"{blocked}"}}"#)))
                 .unwrap();
             let resp = app.clone().oneshot(req).await.unwrap();
-            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "failed for {blocked}");
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "failed for {blocked}"
+            );
         }
 
         let req = Request::builder()
@@ -584,7 +599,11 @@ mod tests {
         // Unknown /api/* route requires auth (returns 401, not 404)
         assert_eq!(
             app.clone()
-                .oneshot(Request::get("/api/v1/nonexistent").body(Body::empty()).unwrap())
+                .oneshot(
+                    Request::get("/api/v1/nonexistent")
+                        .body(Body::empty())
+                        .unwrap()
+                )
                 .await
                 .unwrap()
                 .status(),
@@ -708,7 +727,11 @@ mod tests {
     #[tokio::test]
     async fn disabled_auth_session_does_not_reflect_cookie() {
         let storage = Storage::open_in_memory().unwrap();
-        let app = build_app(AppState::new(storage, AuthConfig::disabled(), None), None, None);
+        let app = build_app(
+            AppState::new(storage, AuthConfig::disabled(), None),
+            None,
+            None,
+        );
         let resp = app
             .oneshot(
                 Request::post("/api/v1/auth/session")
@@ -728,7 +751,11 @@ mod tests {
         assert!(parse_cors_origin(Some("   ".into())).unwrap().is_none());
         assert!(parse_cors_origin(Some("*".into())).is_err());
         assert!(parse_cors_origin(Some("not-a-url".into())).is_err());
-        assert!(parse_cors_origin(Some("http://localhost:5173".into())).unwrap().is_some());
+        assert!(
+            parse_cors_origin(Some("http://localhost:5173".into()))
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -757,7 +784,10 @@ mod tests {
             "/api/v1/reverse-geocode",
             "/api/v1/tiles/{view}/{z}/{x}/{y}",
         ] {
-            assert!(json["paths"][path].is_object(), "missing OpenAPI path {path}");
+            assert!(
+                json["paths"][path].is_object(),
+                "missing OpenAPI path {path}"
+            );
         }
     }
 }

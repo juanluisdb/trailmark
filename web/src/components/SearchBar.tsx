@@ -53,7 +53,9 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
             setResults([]);
             setActiveIndex(-1);
             setOpen(false);
-            onErrorRef.current('Place search is temporarily unavailable. Click the map to drop a pin.');
+            onErrorRef.current(
+              'Place search is temporarily unavailable. Click the map to drop a pin.',
+            );
             return;
           }
           setResults(data.items);
@@ -107,7 +109,9 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         body: { url },
       });
       if (error || !data) {
-        onError('Could not extract coordinates from that link. Click the map to drop a pin instead.');
+        onError(
+          'Could not extract coordinates from that link. Click the map to drop a pin instead.',
+        );
         return;
       }
       setInput('');
@@ -158,8 +162,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     }
   };
 
-  const activeOptionId =
-    open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
+  const activeOptionId = open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
 
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1 max-w-md">

@@ -43,14 +43,13 @@ impl Resolve for GlobalIpOnlyResolver {
         let host = name.as_str().to_string();
         Box::pin(async move {
             let addrs = tokio::net::lookup_host((host.as_str(), 443)).await?;
-            let safe: Vec<SocketAddr> = addrs
-                .filter(|addr| is_global_ip(addr.ip()))
-                .collect();
+            let safe: Vec<SocketAddr> = addrs.filter(|addr| is_global_ip(addr.ip())).collect();
             if safe.is_empty() {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     "blocked non-public IP resolution",
-                )) as Box<dyn std::error::Error + Send + Sync>);
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
             }
             let iter: Addrs = Box::new(safe.into_iter());
             Ok(iter)
@@ -119,7 +118,9 @@ fn validate_allowed_url(url: &Url) -> Result<(), ApiError> {
     if let Some(port) = url.port()
         && port != 443
     {
-        return Err(ApiError::bad_request("only standard HTTPS port 443 is allowed"));
+        return Err(ApiError::bad_request(
+            "only standard HTTPS port 443 is allowed",
+        ));
     }
     let host = url
         .host_str()
@@ -142,8 +143,8 @@ where
     F: Fn(Url) -> Fut,
     Fut: std::future::Future<Output = Result<Option<String>, ApiError>>,
 {
-    let mut current = Url::parse(raw_url.trim())
-        .map_err(|_| ApiError::bad_request("invalid URL"))?;
+    let mut current =
+        Url::parse(raw_url.trim()).map_err(|_| ApiError::bad_request("invalid URL"))?;
     validate(&current)?;
 
     let mut hops = 0usize;
@@ -290,11 +291,17 @@ mod tests {
         assert!(!is_global_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
         assert!(!is_global_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))));
         assert!(!is_global_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
-        assert!(!is_global_ip(IpAddr::V6("::ffff:127.0.0.1".parse().unwrap())));
+        assert!(!is_global_ip(IpAddr::V6(
+            "::ffff:127.0.0.1".parse().unwrap()
+        )));
         assert!(!is_global_ip(IpAddr::V6("fc00::1".parse().unwrap())));
         assert!(!is_global_ip(IpAddr::V6("fe80::1".parse().unwrap())));
-        assert!(!is_global_ip(IpAddr::V6("64:ff9b::127.0.0.1".parse().unwrap())));
-        assert!(!is_global_ip(IpAddr::V6("2002:7f00:0001::1".parse().unwrap())));
+        assert!(!is_global_ip(IpAddr::V6(
+            "64:ff9b::127.0.0.1".parse().unwrap()
+        )));
+        assert!(!is_global_ip(IpAddr::V6(
+            "2002:7f00:0001::1".parse().unwrap()
+        )));
         assert!(is_global_ip(IpAddr::V4(Ipv4Addr::new(142, 250, 185, 46))));
     }
 

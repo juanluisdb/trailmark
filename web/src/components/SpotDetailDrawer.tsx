@@ -389,12 +389,7 @@ export function SpotDetailDrawer({
           )}
         </section>
 
-        <LinkSection
-          spotId={spot.id}
-          links={spot.links}
-          onChanged={onChanged}
-          onError={onError}
-        />
+        <LinkSection spotId={spot.id} links={spot.links} onChanged={onChanged} onError={onError} />
 
         <VisitSection
           spotId={spot.id}

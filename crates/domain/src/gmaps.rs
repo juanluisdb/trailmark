@@ -269,7 +269,12 @@ mod tests {
             "Eus"
         );
         assert_eq!(
-            refine_gmaps_title("66500 Pradesta, Prades", Some("Prades"), None, Some("66500")),
+            refine_gmaps_title(
+                "66500 Pradesta, Prades",
+                Some("Prades"),
+                None,
+                Some("66500")
+            ),
             "Prades"
         );
         assert_eq!(
@@ -277,7 +282,12 @@ mod tests {
             "Eus"
         );
         assert_eq!(
-            refine_gmaps_title("Lago di Sorapis", Some("Cortina d'Ampezzo"), None, Some("32043")),
+            refine_gmaps_title(
+                "Lago di Sorapis",
+                Some("Cortina d'Ampezzo"),
+                None,
+                Some("32043")
+            ),
             "Lago di Sorapis"
         );
         assert_eq!(

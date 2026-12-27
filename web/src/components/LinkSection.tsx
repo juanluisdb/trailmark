@@ -92,7 +92,10 @@ function LinkForm({
   };
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5 rounded-xl bg-[#F7F7F5] p-3">
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className="space-y-2.5 rounded-xl bg-[#F7F7F5] p-3"
+    >
       <label htmlFor={urlId} className="sr-only">
         Link URL
       </label>

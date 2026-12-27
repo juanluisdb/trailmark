@@ -315,8 +315,7 @@ export function ListManager({
                       }}
                       className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-[#18181B] hover:bg-[#F7F7F5]"
                     >
-                      {l.name}{' '}
-                      <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
+                      {l.name} <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button

@@ -261,10 +261,7 @@ impl Storage {
             if affected == 0 {
                 return Err(DomainError::NotFound(format!("spot {id}")).into());
             }
-            tx.execute(
-                "DELETE FROM spots_fts WHERE spot_id = ?1",
-                [id.to_string()],
-            )?;
+            tx.execute("DELETE FROM spots_fts WHERE spot_id = ?1", [id.to_string()])?;
             tx.execute(
                 "DELETE FROM visits_fts WHERE spot_id = ?1",
                 [id.to_string()],
@@ -276,7 +273,10 @@ impl Storage {
     }
 }
 
-pub(crate) fn fetch_spot_by_id(conn: &Connection, id: SpotId) -> Result<Option<Spot>, StorageError> {
+pub(crate) fn fetch_spot_by_id(
+    conn: &Connection,
+    id: SpotId,
+) -> Result<Option<Spot>, StorageError> {
     conn.query_row(
         "SELECT id, title, location_label, lat, lng, status, summary, created_at, updated_at
          FROM spots WHERE id = ?1",
@@ -481,7 +481,10 @@ mod tests {
                 },
             )
             .await;
-        assert!(matches!(dup, Err(StorageError::Domain(DomainError::Conflict(_)))));
+        assert!(matches!(
+            dup,
+            Err(StorageError::Domain(DomainError::Conflict(_)))
+        ));
 
         // Delete spot -> verify foreign_keys=ON actually cascaded spot_links!
         storage.delete_spot(spot.spot.id).await.unwrap();
@@ -502,8 +505,13 @@ mod tests {
             .create_list(ListName::parse("Aragón").unwrap())
             .await
             .unwrap();
-        let dup = storage.create_list(ListName::parse("ARAGÓN").unwrap()).await;
-        assert!(matches!(dup, Err(StorageError::Domain(DomainError::Conflict(_)))));
+        let dup = storage
+            .create_list(ListName::parse("ARAGÓN").unwrap())
+            .await;
+        assert!(matches!(
+            dup,
+            Err(StorageError::Domain(DomainError::Conflict(_)))
+        ));
 
         let autumn = storage
             .create_list(ListName::parse("Autumn").unwrap())
@@ -829,7 +837,8 @@ mod tests {
         assert_eq!(returned, vec![a_list.id, z_list.id]);
 
         // backup_file_read_only rejects missing source and self-overwrite
-        let missing = std::env::temp_dir().join(format!("does-not-exist-{}.db", uuid::Uuid::now_v7()));
+        let missing =
+            std::env::temp_dir().join(format!("does-not-exist-{}.db", uuid::Uuid::now_v7()));
         let dest = std::env::temp_dir().join(format!("backup-dest-{}.db", uuid::Uuid::now_v7()));
         assert!(Storage::backup_file_read_only(&missing, &dest).is_err());
 
@@ -930,10 +939,8 @@ mod tests {
             .unwrap();
             conn.execute_batch(include_str!("../migrations/001_spots.sql"))
                 .unwrap();
-            conn.execute_batch(include_str!(
-                "../migrations/002_links_lists_visits_fts.sql"
-            ))
-            .unwrap();
+            conn.execute_batch(include_str!("../migrations/002_links_lists_visits_fts.sql"))
+                .unwrap();
             conn.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, '001_spots', '2026-01-01T00:00:00Z'), (2, '002_links_lists_visits_fts', '2026-01-01T00:00:00Z')",
                 [],

@@ -207,10 +207,16 @@ mod tests {
     #[test]
     fn link_kind_inferred_from_host_variants() {
         let cases = [
-            ("https://www.wikiloc.com/hiking-trails/ordesa-123", LinkKind::Wikiloc),
+            (
+                "https://www.wikiloc.com/hiking-trails/ordesa-123",
+                LinkKind::Wikiloc,
+            ),
             ("https://loc.wiki/t/999", LinkKind::Wikiloc),
             ("https://maps.app.goo.gl/abc123", LinkKind::GoogleMaps),
-            ("https://www.google.es/maps/place/Ordesa", LinkKind::GoogleMaps),
+            (
+                "https://www.google.es/maps/place/Ordesa",
+                LinkKind::GoogleMaps,
+            ),
             ("https://maps.google.com/?q=42.6,0.1", LinkKind::GoogleMaps),
             ("https://maps.google.evil.com/?q=42.6,0.1", LinkKind::Web),
             ("https://vm.tiktok.com/ZM123/", LinkKind::Tiktok),

@@ -134,7 +134,15 @@ impl TileRouter {
             ct if ct.starts_with("image/jpeg") => "image/jpeg",
             ct if ct.starts_with("image/webp") => "image/webp",
             other => {
-                tracing::warn!(?view, ?region, z, x, y, content_type = other, "upstream tile returned non-image content type");
+                tracing::warn!(
+                    ?view,
+                    ?region,
+                    z,
+                    x,
+                    y,
+                    content_type = other,
+                    "upstream tile returned non-image content type"
+                );
                 return TileFetchResult::UpstreamError;
             }
         };
@@ -276,8 +284,7 @@ fn point_in_polygon(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
     for i in 0..poly.len() {
         let (xi, yi) = poly[i];
         let (xj, yj) = poly[j];
-        let intersects = ((yi > y) != (yj > y))
-            && (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
+        let intersects = ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
         if intersects {
             inside = !inside;
         }
@@ -337,12 +344,8 @@ const SPAIN_MAINLAND: &[(f64, f64)] = &[
     (-8.90, 41.88),
 ];
 
-const SPAIN_BALEARICS: &[(f64, f64)] = &[
-    (1.10, 38.60),
-    (4.40, 38.60),
-    (4.40, 40.20),
-    (1.10, 40.20),
-];
+const SPAIN_BALEARICS: &[(f64, f64)] =
+    &[(1.10, 38.60), (4.40, 38.60), (4.40, 40.20), (1.10, 40.20)];
 
 const SPAIN_CANARIES: &[(f64, f64)] = &[
     (-18.30, 27.50),
@@ -400,12 +403,7 @@ const FRANCE_MAINLAND: &[(f64, f64)] = &[
     (-1.55, 43.25),
 ];
 
-const FRANCE_CORSICA: &[(f64, f64)] = &[
-    (8.45, 41.30),
-    (9.65, 41.30),
-    (9.65, 43.10),
-    (8.45, 43.10),
-];
+const FRANCE_CORSICA: &[(f64, f64)] = &[(8.45, 41.30), (9.65, 41.30), (9.65, 43.10), (8.45, 43.10)];
 
 #[derive(Debug, IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -533,16 +531,22 @@ mod tests {
             );
         }
 
-        assert!(upstream_tile_url(TileView::Topo, TileRegion::Spain, 12, 2000, 1500)
-            .unwrap()
-            .0
-            .contains("ign.es/wmts/mapa-raster"));
-        assert!(upstream_tile_url(TileView::Topo, TileRegion::France, 12, 2000, 1500)
-            .unwrap()
-            .0
-            .contains("data.geopf.fr/wmts"));
+        assert!(
+            upstream_tile_url(TileView::Topo, TileRegion::Spain, 12, 2000, 1500)
+                .unwrap()
+                .0
+                .contains("ign.es/wmts/mapa-raster")
+        );
+        assert!(
+            upstream_tile_url(TileView::Topo, TileRegion::France, 12, 2000, 1500)
+                .unwrap()
+                .0
+                .contains("data.geopf.fr/wmts")
+        );
         assert!(upstream_tile_url(TileView::Topo, TileRegion::World, 12, 2000, 1500).is_none());
-        assert!(upstream_tile_url(TileView::Satellite, TileRegion::World, 12, 2000, 1500).is_none());
+        assert!(
+            upstream_tile_url(TileView::Satellite, TileRegion::World, 12, 2000, 1500).is_none()
+        );
 
         // Coastal zoom-10 tiles covering Cap de Creus / Cadaques / Begur route to Spain
         // even when the tile center falls just offshore over the Mediterranean.
@@ -552,8 +556,14 @@ mod tests {
 
     #[test]
     fn tile_router_rejects_invalid_view_and_out_of_range_xyz() {
-        assert_eq!(validate_tile_coords("topo", 10, 500, 500).unwrap(), TileView::Topo);
-        assert_eq!(validate_tile_coords("satellite", 0, 0, 0).unwrap(), TileView::Satellite);
+        assert_eq!(
+            validate_tile_coords("topo", 10, 500, 500).unwrap(),
+            TileView::Topo
+        );
+        assert_eq!(
+            validate_tile_coords("satellite", 0, 0, 0).unwrap(),
+            TileView::Satellite
+        );
         assert!(validate_tile_coords("ign", 10, 500, 500).is_err());
         assert!(validate_tile_coords("topo", 19, 0, 0).is_err());
         assert!(validate_tile_coords("topo", 2, 4, 0).is_err());

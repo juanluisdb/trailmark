@@ -44,8 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "127.0.0.1:8080".into())
         .parse()?;
     let api_token = non_empty_env("API_TOKEN");
-    let cookie_secure = non_empty_env("COOKIE_SECURE")
-        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+    let cookie_secure =
+        non_empty_env("COOKIE_SECURE").is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
     let allow_unauthenticated = non_empty_env("ALLOW_UNAUTHENTICATED")
         .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
 
@@ -55,12 +55,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cors_origin = parse_cors_origin(non_empty_env("CORS_ORIGIN"))?;
     let photon_url = non_empty_env("PHOTON_URL");
-    let web_dir = non_empty_env("WEB_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let candidate = PathBuf::from("./web/dist");
-            candidate.is_dir().then_some(candidate)
-        });
+    let web_dir = non_empty_env("WEB_DIR").map(PathBuf::from).or_else(|| {
+        let candidate = PathBuf::from("./web/dist");
+        candidate.is_dir().then_some(candidate)
+    });
 
     let storage = Storage::open_file(&db_path)?;
     let state = AppState::new(storage, auth, photon_url);

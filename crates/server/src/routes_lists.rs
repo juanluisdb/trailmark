@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -41,7 +41,9 @@ pub struct SetSpotListsPayload {
         (status = 401, description = "Unauthorized", body = ApiErrorBody)
     )
 )]
-pub async fn list_lists(State(state): State<AppState>) -> Result<Json<ListListsResponse>, ApiError> {
+pub async fn list_lists(
+    State(state): State<AppState>,
+) -> Result<Json<ListListsResponse>, ApiError> {
     let items = state.storage.list_lists().await?;
     Ok(Json(ListListsResponse { items }))
 }
@@ -178,6 +180,9 @@ pub async fn remove_spot_from_list(
 ) -> Result<StatusCode, ApiError> {
     let list_id = ListId::from_str(&list_id)?;
     let spot_id = SpotId::from_str(&spot_id)?;
-    state.storage.remove_spot_from_list(list_id, spot_id).await?;
+    state
+        .storage
+        .remove_spot_from_list(list_id, spot_id)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

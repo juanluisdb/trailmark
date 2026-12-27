@@ -129,7 +129,8 @@ pub(crate) fn fetch_links_for_spot(
          ORDER BY created_at ASC, id ASC",
     )?;
     let rows = stmt.query_map([spot_id.to_string()], row_to_link)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(StorageError::from)
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
 }
 
 fn fetch_link_by_id(conn: &Connection, id: LinkId) -> Result<Option<SpotLink>, StorageError> {

@@ -14,13 +14,7 @@ import {
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 
-import {
-  api,
-  type List,
-  type SpotDetail,
-  type SpotStatus,
-  type SpotSummary,
-} from './api/client';
+import { api, type List, type SpotDetail, type SpotStatus, type SpotSummary } from './api/client';
 import { AuthGate } from './components/AuthGate';
 import { DraftSpotForm, type DraftState } from './components/DraftSpotForm';
 import { ListManager } from './components/ListManager';
@@ -70,9 +64,12 @@ export function App() {
   const [draftAttachListId, setDraftAttachListId] = useState<string | null>(null);
   const [creatingSpot, setCreatingSpot] = useState(false);
 
-  const [flyTo, setFlyTo] = useState<{ lat: number; lng: number; zoom?: number; seq: number } | null>(
-    null,
-  );
+  const [flyTo, setFlyTo] = useState<{
+    lat: number;
+    lng: number;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
 
   const spotsAbortRef = useRef<AbortController | null>(null);
@@ -550,9 +547,7 @@ export function App() {
                     onClick={() => setTerrain3d((v) => !v)}
                     aria-pressed={terrain3d}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
-                      terrain3d
-                        ? 'bg-[#18181B] text-white'
-                        : 'bg-[#F7F7F5] text-[#52525B]'
+                      terrain3d ? 'bg-[#18181B] text-white' : 'bg-[#F7F7F5] text-[#52525B]'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -594,9 +589,7 @@ export function App() {
             spot={selectedSpot}
             allLists={lists}
             movingPin={movingPin}
-            onStartMovePin={() =>
-              setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })
-            }
+            onStartMovePin={() => setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })}
             onCancelMovePin={() => setMovingPin(null)}
             onSaveMovePin={handleSaveMovePin}
             onClose={() => {

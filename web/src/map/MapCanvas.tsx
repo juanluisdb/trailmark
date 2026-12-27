@@ -12,11 +12,7 @@ import {
   REGIONAL_TOPO_TILES,
   TERRARIUM_DEM_TILES,
 } from './basemaps';
-import {
-  type RenderedFeatureLike,
-  type SnappedPlaceHit,
-  pickBestPlaceFeature,
-} from './placeHit';
+import { type RenderedFeatureLike, type SnappedPlaceHit, pickBestPlaceFeature } from './placeHit';
 
 const SPOTS_SOURCE_ID = 'trailmark-spots';
 const DRAFT_SOURCE_ID = 'trailmark-draft';
@@ -107,9 +103,7 @@ function spotsToGeoJson(spots: SpotSummary[]): PointFeatureCollection {
   };
 }
 
-function draftToGeoJson(
-  draft: { lat: number; lng: number } | null,
-): PointFeatureCollection {
+function draftToGeoJson(draft: { lat: number; lng: number } | null): PointFeatureCollection {
   if (!draft) {
     return { type: 'FeatureCollection', features: [] };
   }
@@ -586,7 +580,10 @@ export function MapCanvas({
       const spotLayers = ['trailmark-pins', 'trailmark-clusters'].filter((id) =>
         Boolean(map.getLayer(id)),
       );
-      if (spotLayers.length > 0 && map.queryRenderedFeatures(e.point, { layers: spotLayers }).length > 0) {
+      if (
+        spotLayers.length > 0 &&
+        map.queryRenderedFeatures(e.point, { layers: spotLayers }).length > 0
+      ) {
         return;
       }
 
