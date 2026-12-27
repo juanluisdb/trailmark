@@ -185,7 +185,7 @@ fun HomeScreen(
                                     },
                                     onStartMovePin = { viewModel.startMovePin(load.detail) },
                                     onDeleteSpot = { viewModel.deleteSpotWithUndo(load.detail) },
-                                    onSetLists = { listIds -> viewModel.setSpotLists(load.detail.id, listIds) },
+                                    onSetListMembership = { listId, included -> viewModel.setListMembership(load.detail.id, listId, included) },
                                     onAddLink = { url, title, labels ->
                                         viewModel.addLink(load.detail.id, url, title, labels)
                                     },

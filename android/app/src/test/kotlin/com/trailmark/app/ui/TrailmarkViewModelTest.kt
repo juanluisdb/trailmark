@@ -266,7 +266,7 @@ class TrailmarkViewModelTest {
                         attachments += request
                         failure(503, "link unavailable")
                     }
-                    request.path == "/api/v1/spots/saved/lists" -> synchronized(attachments) {
+                    request.path == "/api/v1/lists/weekends/spots/saved" -> synchronized(attachments) {
                         attachments += request
                         MockResponse().setResponseCode(204)
                     }
@@ -275,7 +275,8 @@ class TrailmarkViewModelTest {
                         creations += request
                         when (creations.size) {
                             1 -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
-                            2 -> json(savedSpot)
+                            2 -> failure(413, "Request body too large")
+                            3 -> json(savedSpot)
                             else -> json(savedSpot).setResponseCode(201)
                         }
                     }
@@ -289,17 +290,21 @@ class TrailmarkViewModelTest {
             val seed = DraftLinkSeed("https://example.com/route")
             assertFalse(vm.createSpotFromDraft("Original", "Pyrenees", SpotStatus.DONE, "First note", setOf("weekends"), seed))
             assertTrue(vm.state.value.sheetState is SheetState.Draft)
+            val pending = (vm.state.value.sheetState as SheetState.Draft).pendingSave
+            assertFalse(vm.createSpotFromDraft("Changed", null, SpotStatus.WANT_TO_GO, "Replacement", emptySet(), null))
+            assertEquals(pending, (vm.state.value.sheetState as SheetState.Draft).pendingSave)
+            assertEquals("Request body too large", vm.state.value.snackbar?.message)
             assertTrue(vm.createSpotFromDraft("Changed", null, SpotStatus.WANT_TO_GO, "Replacement", emptySet(), null))
-            val detail = vm.state.value.sheetState as SheetState.Detail
+            val completed = vm.state.first { it.snackbar?.message?.startsWith("Saved spot") == true }
+            val detail = completed.sheetState as SheetState.Detail
             assertEquals("saved", (detail.loadState as DetailLoadState.Loaded).detail.id)
-            val notice = vm.state.first { it.snackbar?.message?.startsWith("Saved spot") == true }.snackbar
-            assertEquals("Saved spot, but failed to attach link (link unavailable)", notice?.message)
+            assertEquals("Saved spot, but failed to attach link (link unavailable)", completed.snackbar?.message)
             assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
 
             vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
             assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
-            val (first, replay, nextDraft) = synchronized(creations) {
-                assertEquals(3, creations.size)
+            val (first, oversizedRetry, replay, nextDraft) = synchronized(creations) {
+                assertEquals(4, creations.size)
                 creations.toList()
             }
             assertEquals("PUT", first.method)
@@ -307,27 +312,142 @@ class TrailmarkViewModelTest {
             val firstKey = UUID.fromString(first.path!!.substringAfterLast('/'))
             val secondKey = UUID.fromString(nextDraft.path!!.substringAfterLast('/'))
             assertTrue(firstKey != secondKey)
+            assertEquals(first.path, oversizedRetry.path)
             assertEquals(first.path, replay.path)
             val body = Json.parseToJsonElement(first.body.readUtf8())
             assertEquals(
                 Json.parseToJsonElement("""{"title":"Original","location_label":"Pyrenees","lat":42.4,"lng":2.8,"status":"done","summary":"First note"}"""),
                 body,
             )
+            assertEquals(body, Json.parseToJsonElement(oversizedRetry.body.readUtf8()))
             assertEquals(body, Json.parseToJsonElement(replay.body.readUtf8()))
             val (lists, link) = synchronized(attachments) {
                 assertEquals(2, attachments.size)
                 attachments.toList()
             }
             assertEquals("PUT", lists.method)
-            assertEquals(
-                Json.parseToJsonElement("""{"list_ids":["weekends"]}"""),
-                Json.parseToJsonElement(lists.body.readUtf8()),
-            )
+            assertEquals("/api/v1/lists/weekends/spots/saved", lists.path)
+            assertEquals(0L, lists.bodySize)
             assertEquals("POST", link.method)
             assertEquals(
                 Json.parseToJsonElement("""{"url":"https://example.com/route"}"""),
                 Json.parseToJsonElement(link.body.readUtf8()),
             )
+        }
+    }
+
+    @Test
+    fun firstDraftSave_rejectedForSizeAllowsCorrection() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val creations = mutableListOf<RecordedRequest>()
+            server.dispatcher = responding { request ->
+                if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                    synchronized(creations) {
+                        creations += request
+                        if (creations.size == 1) failure(413, "Request body too large") else json(savedSpot)
+                    }
+                } else {
+                    incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "x".repeat(1024), emptySet(), null))
+            val draft = vm.state.value.sheetState as SheetState.Draft
+            assertFalse(draft.isSaving)
+            assertEquals(null, draft.pendingSave)
+            assertEquals("Request body too large", vm.state.value.snackbar?.message)
+
+            assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "Shortened", emptySet(), null))
+            synchronized(creations) {
+                val (first, corrected) = creations
+                assertTrue(first.path != corrected.path)
+                assertTrue(corrected.body.readUtf8().contains("Shortened"))
+            }
+        }
+    }
+
+    @Test
+    fun replayedDraft_waitsForAdditiveAttachmentBeforePublishingDetail() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val membershipStarted = CompletableDeferred<Unit>()
+            val releaseMembership = CountDownLatch(1)
+            val linkStarted = CompletableDeferred<Unit>()
+            val releaseLink = CountDownLatch(1)
+            val memberships = mutableSetOf("remote")
+            val creations = AtomicInteger()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path == "/api/v1/lists/weekends/spots/saved" && request.method == "PUT" -> {
+                        membershipStarted.complete(Unit)
+                        check(releaseMembership.await(10, TimeUnit.SECONDS))
+                        synchronized(memberships) { memberships += "weekends" }
+                        MockResponse().setResponseCode(204)
+                    }
+                    request.path == "/api/v1/lists/weekends/spots/saved" && request.method == "DELETE" -> {
+                        synchronized(memberships) { memberships -= "weekends" }
+                        MockResponse().setResponseCode(204)
+                    }
+                    request.path == "/api/v1/spots/saved/links" -> {
+                        linkStarted.complete(Unit)
+                        check(releaseLink.await(10, TimeUnit.SECONDS))
+                        failure(503, "link unavailable")
+                    }
+                    request.path == "/api/v1/spots/saved" -> synchronized(memberships) {
+                        val ids = memberships.joinToString(",") { "\"$it\"" }
+                        json(savedSpot.replace("\"list_ids\":[]", "\"list_ids\":[$ids]"))
+                    }
+                    request.path?.startsWith("/api/v1/spot-creations/") == true ->
+                        if (creations.incrementAndGet() == 1) {
+                            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                        } else {
+                            json(savedSpot)
+                        }
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            try {
+                val vm = model(server)
+                vm.state.first { !it.isLoading }
+                vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+                val link = DraftLinkSeed("https://example.com/route")
+                assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", setOf("weekends"), link))
+                assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", setOf("weekends"), null))
+                membershipStarted.await()
+                assertEquals(DetailLoadState.Loading, (vm.state.value.sheetState as SheetState.Detail).loadState)
+
+                vm.clearSelection()
+                assertEquals(SheetState.SpotList, vm.state.value.sheetState)
+                vm.selectSpot("saved")
+                runCurrent()
+                assertEquals(DetailLoadState.Loading, (vm.state.value.sheetState as SheetState.Detail).loadState)
+
+                releaseMembership.countDown()
+                val completed = vm.state.first {
+                    (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded
+                }
+                val detail = (completed.sheetState as SheetState.Detail).loadState as DetailLoadState.Loaded
+                assertEquals(setOf("remote", "weekends"), detail.detail.listIds.toSet())
+
+                linkStarted.await()
+                synchronized(memberships) { memberships += "new-remote" }
+                vm.setListMembership("saved", "weekends", included = false)
+                val updated = vm.state.first {
+                    val loaded = (it.sheetState as? SheetState.Detail)?.loadState as? DetailLoadState.Loaded
+                    loaded?.detail?.listIds?.toSet() == setOf("remote", "new-remote")
+                }
+                assertEquals("saved", updated.selectedSpotId)
+                vm.clearSelection()
+                releaseLink.countDown()
+                val finished = vm.state.first { it.snackbar?.message?.startsWith("Saved spot") == true }
+                assertEquals(SheetState.SpotList, finished.sheetState)
+            } finally {
+                releaseMembership.countDown()
+                releaseLink.countDown()
+            }
         }
     }
 

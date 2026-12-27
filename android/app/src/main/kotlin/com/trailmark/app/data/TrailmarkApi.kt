@@ -140,10 +140,11 @@ class TrailmarkApi(
         return ApiResult.Success(all)
     }
 
-    suspend fun getSpot(id: String): ApiResult<SpotDetail> = executeRequest(
+    suspend fun getSpot(id: String, expectedBase: HttpUrl? = null): ApiResult<SpotDetail> = executeRequest(
         buildUrl = { it.newBuilder().addPathSegments("api/v1/spots").addPathSegment(id).build() },
         buildRequest = { it.get() },
         parse = { json.decodeFromString<SpotDetail>(it) },
+        expectedBase = expectedBase,
     )
 
     suspend fun createSpot(req: CreateSpotRequest): ApiResult<Spot> = executeRequest(
@@ -255,10 +256,27 @@ class TrailmarkApi(
         buildRequest = { it.delete() },
     )
 
+    suspend fun setListMembership(
+        spotId: String,
+        listId: String,
+        included: Boolean,
+        expectedBase: HttpUrl? = null,
+    ): ApiResult<Unit> = executeEmptyRequest(
+        buildUrl = {
+            it.newBuilder()
+                .addPathSegments("api/v1/lists")
+                .addPathSegment(listId)
+                .addPathSegment("spots")
+                .addPathSegment(spotId)
+                .build()
+        },
+        buildRequest = { if (included) it.put(ByteArray(0).toRequestBody()) else it.delete() },
+        expectedBase = expectedBase,
+    )
+
     suspend fun setSpotLists(
         spotId: String,
         listIds: List<String>,
-        expectedBase: HttpUrl? = null,
     ): ApiResult<Unit> =
         executeEmptyRequest(
             buildUrl = {
@@ -271,7 +289,6 @@ class TrailmarkApi(
             buildRequest = {
                 it.put(json.encodeToString(SetSpotListsPayload(listIds)).toRequestBody(jsonMediaType))
             },
-            expectedBase = expectedBase,
         )
 
     suspend fun createVisit(spotId: String, req: CreateVisitRequest): ApiResult<Visit> =

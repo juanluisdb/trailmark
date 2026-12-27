@@ -187,6 +187,7 @@ class TrailmarkViewModel(
     private var refreshJob: Job? = null
     private var geocodeJob: Job? = null
     private var detailJob: Job? = null
+    private val pendingDraftMemberships = mutableSetOf<Pair<HttpUrl, String>>()
     private var noteSearchJob: Job? = null
     private var noteSearchRevision = 0L
 
@@ -375,6 +376,7 @@ class TrailmarkViewModel(
     }
 
     private fun loadSpotDetail(spotId: String) {
+        if ((settingsStore.current.value.parsedBaseUrl to spotId) in pendingDraftMemberships) return
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
             when (val res = api.getSpot(spotId)) {
@@ -512,7 +514,11 @@ class TrailmarkViewModel(
                 is ApiResult.Failure -> {
                     if (activeDraftSave(save)) {
                         showNotice(created.message)
-                        if (sheet.pendingSave == null && (created.statusCode == 400 || created.statusCode == 422)) {
+                        val rejected = when (created.statusCode) {
+                            400, 413, 422 -> true
+                            else -> false
+                        }
+                        if (sheet.pendingSave == null && rejected) {
                             _state.update {
                                 val active = it.sheetState as SheetState.Draft
                                 it.copy(sheetState = active.copy(pendingSave = null))
@@ -549,20 +555,48 @@ class TrailmarkViewModel(
             return
         }
 
-        _state.update { it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(spot))) }
+        val pendingMembership = save.server to spot.id
+        val initialLoad = if (save.listIds.isEmpty()) {
+            DetailLoadState.Loaded(spot)
+        } else {
+            pendingDraftMemberships += pendingMembership
+            DetailLoadState.Loading
+        }
+        detailJob?.cancel()
+        _state.update { it.copy(sheetState = SheetState.Detail(spot.id, initialLoad)) }
         viewModelScope.launch {
             val warnings = mutableListOf<String>()
             if (save.listIds.isNotEmpty()) {
-                val result = api.setSpotLists(spot.id, save.listIds, expectedBase = save.server)
-                if (result is ApiResult.Failure) warnings += "lists (${result.message})"
+                var listFailure: String? = null
+                val listIds = spot.listIds.toMutableSet()
+                for (listId in save.listIds) {
+                    when (val result = api.setListMembership(spot.id, listId, included = true, expectedBase = save.server)) {
+                        is ApiResult.Success -> listIds.add(listId)
+                        is ApiResult.Failure -> if (listFailure == null) listFailure = result.message
+                    }
+                }
+                listFailure?.let { warnings += "lists ($it)" }
+                val refreshed = api.getSpot(spot.id, expectedBase = save.server)
+                pendingDraftMemberships -= pendingMembership
+                if (settingsStore.current.value.parsedBaseUrl == save.server) {
+                    val detail = (refreshed as? ApiResult.Success)?.data ?: spot.copy(listIds = listIds.toList())
+                    _state.update { current ->
+                        if (current.selectedSpotId == spot.id) {
+                            current.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(detail)))
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+
+            if (settingsStore.current.value.parsedBaseUrl == save.server) {
+                refreshAll(reloadActiveDetail = false)
             }
             if (save.link != null) {
                 val result = api.createLink(spot.id, save.link, expectedBase = save.server)
                 if (result is ApiResult.Failure) warnings += "link (${result.message})"
-            }
-            if (settingsStore.current.value.parsedBaseUrl == save.server) {
-                refreshAll(reloadActiveDetail = false)
-                if ((save.listIds.isNotEmpty() || save.link != null) && _state.value.selectedSpotId == spot.id) {
+                if (settingsStore.current.value.parsedBaseUrl == save.server && _state.value.selectedSpotId == spot.id) {
                     loadSpotDetail(spot.id)
                 }
             }
@@ -738,9 +772,11 @@ class TrailmarkViewModel(
         }
     }
 
-    fun setSpotLists(spotId: String, listIds: List<String>) {
+    fun setListMembership(spotId: String, listId: String, included: Boolean) {
+        val selected = _state.value.sheetState as? SheetState.Detail
+        if (selected?.spotId != spotId || selected.loadState !is DetailLoadState.Loaded) return
         viewModelScope.launch {
-            when (val res = api.setSpotLists(spotId, listIds)) {
+            when (val res = api.setListMembership(spotId, listId, included)) {
                 is ApiResult.Failure -> showNotice(res.message)
                 is ApiResult.Success -> {
                     refreshAll(reloadActiveDetail = false)

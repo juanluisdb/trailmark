@@ -83,7 +83,7 @@ fun SpotDetailSheetContent(
     ) -> Boolean,
     onStartMovePin: () -> Unit,
     onDeleteSpot: () -> Unit,
-    onSetLists: (List<String>) -> Unit,
+    onSetListMembership: (String, Boolean) -> Unit,
     onAddLink: suspend (url: String, title: String?, labels: List<String>) -> Boolean,
     onUpdateLink: suspend (linkId: String, url: String, title: String?, labels: List<String>) -> Boolean,
     onDeleteLink: (SpotLink) -> Unit,
@@ -364,14 +364,7 @@ fun SpotDetailSheetContent(
                         val active = list.id in detail.listIds
                         FilterChip(
                             selected = active,
-                            onClick = {
-                                val next = if (active) {
-                                    detail.listIds.filter { it != list.id }
-                                } else {
-                                    detail.listIds + list.id
-                                }
-                                onSetLists(next)
-                            },
+                            onClick = { onSetListMembership(list.id, !active) },
                             label = { Text(list.name) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = SlateInk,
