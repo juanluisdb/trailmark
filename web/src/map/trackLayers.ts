@@ -3,7 +3,6 @@ import type maplibregl from 'maplibre-gl';
 import type { SpotSummary, SpotTrack, TrackBBox, TrackPoint, TrackWaypoint } from '../api/client';
 import { formatElevation } from '../lib/gpx';
 import type { ParsedGpxPreview } from '../lib/gpx';
-import type { MapPadding } from '../lib/sheetMath';
 
 export const ALL_TRACKS_SOURCE_ID = 'trailmark-all-tracks-src';
 export const HOVER_TRACK_SOURCE_ID = 'trailmark-hover-track-src';
@@ -269,7 +268,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: ALL_TRACKS_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#FFFFFF',
+        'line-color': '#FFFEF9',
         'line-width': 4.75,
         'line-opacity': 0.85,
       },
@@ -297,7 +296,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: HOVER_TRACK_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#FFFFFF',
+        'line-color': '#FFFEF9',
         'line-width': 5.5,
         'line-opacity': 0.85,
       },
@@ -325,7 +324,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: SIBLING_TRACKS_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#FFFFFF',
+        'line-color': '#FFFEF9',
         'line-width': 5,
         'line-opacity': 0.88,
       },
@@ -398,7 +397,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
         'circle-color': '#D97706',
         'circle-radius': 4.5,
         'circle-stroke-width': 1.8,
-        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-color': '#FFFEF9',
       },
     });
   }
@@ -462,14 +461,11 @@ export function buildWaypointPopupDom(name: string, eleRaw: unknown, desc: strin
   return wrap;
 }
 
-export function fitMapToBBox(map: maplibregl.Map, bbox: TrackBBox, padding?: MapPadding) {
-  const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
-  const resolvedPadding: MapPadding = padding ?? {
-    top: 88,
-    bottom: 72,
-    left: isDesktop ? 416 : 40,
-    right: 44,
-  };
+export const TRACK_FIT_MARGIN_PX = 20;
+
+// MapLibre GL JS adds fitBounds `options.padding` on top of persistent `map.setPadding(...)`
+// (`tr.padding`), so pass only breathing room here and let MapCanvas sync viewport insets via setPadding.
+export function fitMapToBBox(map: Pick<maplibregl.Map, 'easeTo' | 'fitBounds'>, bbox: TrackBBox) {
   if (
     Math.abs(bbox.max_lng - bbox.min_lng) < 1e-6 &&
     Math.abs(bbox.max_lat - bbox.min_lat) < 1e-6
@@ -477,7 +473,6 @@ export function fitMapToBBox(map: maplibregl.Map, bbox: TrackBBox, padding?: Map
     map.easeTo({
       center: [bbox.min_lng, bbox.min_lat],
       zoom: 14,
-      padding: resolvedPadding,
       duration: 450,
     });
     return;
@@ -488,7 +483,7 @@ export function fitMapToBBox(map: maplibregl.Map, bbox: TrackBBox, padding?: Map
       [bbox.max_lng, bbox.max_lat],
     ],
     {
-      padding: resolvedPadding,
+      padding: TRACK_FIT_MARGIN_PX,
       maxZoom: 15,
       duration: 500,
     },

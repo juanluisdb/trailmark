@@ -199,8 +199,11 @@ button,
 @media (max-width: 767px) {
   .maplibregl-ctrl-bottom-right {
     left: 8px;
-    right: auto;
+    right: 64px;
     bottom: calc(var(--mobile-sheet-visible, 148px) + 8px);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     transition: bottom 280ms var(--ease-drawer);
   }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
