@@ -195,8 +195,8 @@ fun HomeScreen(
                             onSave = { title, loc, summary, listIds, link ->
                                 viewModel.createSpotFromDraft(title, loc, summary, listIds, link)
                             },
-                            onAttachToSpot = { spotId ->
-                                viewModel.attachDraftToExistingSpot(spotId)
+                            onAttachToSpot = { spotId, trackName ->
+                                viewModel.attachDraftToExistingSpot(spotId, trackName)
                             },
                             onCancel = { viewModel.dismissDraft() },
                         )
@@ -346,6 +346,7 @@ fun HomeScreen(
                     results = state.mapSearchResults,
                     isSearching = state.isMapSearching,
                     focusTrigger = state.focusSearchSeq,
+                    onFocusConsumed = viewModel::consumeSearchFocus,
                     onQueryChange = viewModel::onMapSearchQueryChanged,
                     onSubmit = {
                         focusManager.clearFocus()
@@ -565,6 +566,7 @@ private fun MapSearchBar(
     results: List<GeocodeResult>,
     isSearching: Boolean,
     focusTrigger: Int,
+    onFocusConsumed: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onPickResult: (GeocodeResult) -> Unit,
@@ -575,6 +577,7 @@ private fun MapSearchBar(
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
             focusRequester.requestFocus()
+            onFocusConsumed()
         }
     }
 

@@ -331,6 +331,7 @@ class TrailmarkApi(
         gpxBytes: ByteArray,
         name: String? = null,
         filename: String? = null,
+        expectedBase: HttpUrl? = null,
     ): ApiResult<GpxPreview> = executeRequest(
         buildUrl = { base ->
             base.newBuilder()
@@ -343,6 +344,7 @@ class TrailmarkApi(
         },
         buildRequest = { it.post(gpxBytes.toRequestBody(gpxMediaType)) },
         parse = { json.decodeFromString<GpxPreview>(it) },
+        expectedBase = expectedBase,
     )
 
     suspend fun uploadTrack(

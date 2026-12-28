@@ -76,7 +76,7 @@ fun DraftSpotSheetContent(
         listIds: Set<String>,
         initialLink: DraftLinkSeed?,
     ) -> Boolean,
-    onAttachToSpot: suspend (spotId: String) -> Boolean,
+    onAttachToSpot: suspend (spotId: String, trackName: String?) -> Boolean,
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -256,7 +256,7 @@ fun DraftSpotSheetContent(
                                 attachingSpotId = match.spot.id
                                 scope.launch {
                                     try {
-                                        onAttachToSpot(match.spot.id)
+                                        onAttachToSpot(match.spot.id, title.trim().takeIf { it.isNotEmpty() })
                                     } finally {
                                         attachingSpotId = null
                                     }
@@ -408,6 +408,7 @@ fun DraftSpotSheetContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = spotQuery,
+                        enabled = !isSubmitting,
                         onValueChange = { spotQuery = it },
                         placeholder = { Text("Filter your spots…") },
                         leadingIcon = {
@@ -429,7 +430,7 @@ fun DraftSpotSheetContent(
                                     attachingSpotId = spot.id
                                     scope.launch {
                                         try {
-                                            onAttachToSpot(spot.id)
+                                            onAttachToSpot(spot.id, title.trim().takeIf { it.isNotEmpty() })
                                         } finally {
                                             attachingSpotId = null
                                         }

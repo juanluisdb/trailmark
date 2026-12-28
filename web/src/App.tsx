@@ -344,7 +344,10 @@ export function App() {
         const preview = parseGpxPreview(xmlText, file.name);
         let allSpots: Array<SpotSummary>;
         try {
-          allSpots = await queryClient.ensureQueryData(spotsQuery('all', null, ''));
+          allSpots = await queryClient.fetchQuery({
+            ...spotsQuery('all', null, ''),
+            staleTime: 0,
+          });
         } catch {
           allSpots = spots;
         }

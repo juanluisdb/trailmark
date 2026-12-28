@@ -810,10 +810,51 @@ class TrailmarkViewModelTest {
             assertEquals("Puig Ou", draft.title)
             assertEquals(2, draftState.draftTrackCoords?.size)
 
-            assertTrue(vm.attachDraftToExistingSpot("s1"))
+            assertTrue(vm.attachDraftToExistingSpot("s1", trackNameOverride = "Puig Ou Sunset"))
             val attached = vm.state.first { it.activeTrackId == "t_puig" }
             assertEquals("s1", attached.selectedSpotId)
             assertEquals(listOf("s1"), uploadedTo)
+        }
+    }
+
+    @Test
+    fun createSpotFromSharedGpx_keepsConfirmedSpotWhenTrackUploadFails() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val previewJson = """{"name":"Puig Ou","filename":"Puig_Ou.gpx","distance_m":6200.0,"elevation_gain_m":410.0,"elevation_loss_m":410.0,"min_ele_m":800.0,"max_ele_m":1210.0,"start_lat":42.24,"start_lng":1.70,"end_lat":42.24,"end_lng":1.70,"bbox":{"min_lat":42.23,"max_lat":42.25,"min_lng":1.69,"max_lng":1.71},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.24],[1.71,42.25]],"waypoints":[]}"""
+            val uploadedNames = mutableListOf<String?>()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/gpx/preview") == true && request.method == "POST" ->
+                        json(previewJson)
+                    request.path?.startsWith("/api/v1/spot-creations/") == true && request.method == "PUT" ->
+                        MockResponse().setResponseCode(201).setBody(savedSpot)
+                    request.path?.startsWith("/api/v1/spots/saved/tracks") == true && request.method == "POST" -> {
+                        uploadedNames += request.requestUrl?.queryParameter("name")
+                        failure(503, "storage full")
+                    }
+                    request.path == "/api/v1/spots/saved" -> json(savedSpot)
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.handleSharedGpx("Puig_Ou.gpx", "<gpx/>".toByteArray())
+            vm.state.first { (it.sheetState as? SheetState.Draft)?.draft?.initialGpx != null }
+
+            assertTrue(
+                vm.createSpotFromDraft(
+                    title = "Puig Ou Custom",
+                    locationLabel = "Ripollès",
+                    summary = "",
+                    listIds = emptySet(),
+                    initialLink = null,
+                ),
+            )
+            val finished = vm.state.first { it.snackbar?.message?.startsWith("Saved spot, but failed to attach GPX") == true }
+            val detail = finished.sheetState as SheetState.Detail
+            assertEquals("saved", (detail.loadState as DetailLoadState.Loaded).detail.id)
+            assertEquals(listOf("Puig Ou Custom"), uploadedNames)
         }
     }
 

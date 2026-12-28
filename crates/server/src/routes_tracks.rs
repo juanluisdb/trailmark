@@ -8,7 +8,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use domain::{GpxPreview, SpotId, SpotTrack, TrackId, TrackName, parse_gpx, sanitize_gpx_filename};
+use domain::{
+    GpxPreview, SpotId, SpotTrack, TrackId, TrackName, parse_gpx, parse_gpx_preview,
+    sanitize_gpx_filename,
+};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
@@ -48,12 +51,12 @@ pub async fn preview_gpx(
     AppQuery(query): AppQuery<UploadTrackQuery>,
     AppBytes(body): AppBytes,
 ) -> Result<Json<GpxPreview>, ApiError> {
-    let parsed = tokio::task::spawn_blocking(move || {
-        parse_gpx(&body, query.name.as_deref(), query.filename.as_deref())
+    let preview = tokio::task::spawn_blocking(move || {
+        parse_gpx_preview(&body, query.name.as_deref(), query.filename.as_deref())
     })
     .await
     .map_err(|e| ApiError::internal(format!("GPX parse worker failed: {e}")))??;
-    Ok(Json(GpxPreview::from(parsed)))
+    Ok(Json(preview))
 }
 
 #[utoipa::path(

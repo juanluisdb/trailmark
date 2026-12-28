@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 const val MAX_GPX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -11,6 +12,25 @@ sealed interface GpxReadResult {
     data class Ok(val displayName: String, val bytes: ByteArray) : GpxReadResult
     data object TooLarge : GpxReadResult
     data object Failed : GpxReadResult
+}
+
+internal fun readBoundedStream(
+    stream: InputStream,
+    displayName: String,
+    maxBytes: Int = MAX_GPX_UPLOAD_BYTES,
+): GpxReadResult {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val n = stream.read(buf)
+        if (n <= 0) break
+        total += n
+        if (total > maxBytes) return GpxReadResult.TooLarge
+        out.write(buf, 0, n)
+    }
+    val bytes = out.toByteArray()
+    return if (bytes.isEmpty()) GpxReadResult.Failed else GpxReadResult.Ok(displayName, bytes)
 }
 
 fun readBoundedGpx(
@@ -45,18 +65,7 @@ fun readBoundedGpx(
     }
     return runCatching {
         resolver.openInputStream(uri)?.use { stream ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val n = stream.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) return@use GpxReadResult.TooLarge
-                out.write(buf, 0, n)
-            }
-            val bytes = out.toByteArray()
-            if (bytes.isEmpty()) GpxReadResult.Failed else GpxReadResult.Ok(displayName, bytes)
+            readBoundedStream(stream, displayName, maxBytes)
         } ?: GpxReadResult.Failed
     }.getOrElse { GpxReadResult.Failed }
 }

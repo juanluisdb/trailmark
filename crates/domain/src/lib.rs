@@ -19,7 +19,7 @@ pub use gmaps::{
 };
 pub use gpx::{
     ELEVATION_DEADBAND_M, GpxPreview, MAX_GPX_BYTES, MAX_TRACK_NAME_LEN, ParsedGpx, SpotTrack,
-    TrackBBox, TrackName, TrackPoint, TrackWaypoint, decompress_gpx, parse_gpx,
+    TrackBBox, TrackName, TrackPoint, TrackWaypoint, decompress_gpx, parse_gpx, parse_gpx_preview,
     sanitize_gpx_filename,
 };
 pub use id::{LinkId, ListId, SpotId, TrackId, VisitId};

@@ -189,14 +189,15 @@ test('marks a spot visited in one tap with Been here', async ({ page, request })
 });
 
 test('nearby spot suggestion ignores active sidebar filter', async ({ page, request }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Visited', exact: true }).click();
+  await expect(page.getByText('No matching spots')).toBeVisible();
+
+  // Seed spot after switching to Visited so the cached unfiltered query is stale
   const createResp = await request.post('/api/v1/spots', {
     data: { title: 'Pedraforca Summit', lat: 42.2389, lng: 1.7031 },
   });
   expect(createResp.status()).toBe(201);
-
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Visited', exact: true }).click();
-  await expect(page.getByText('No matching spots')).toBeVisible();
 
   const fileChooserPromise = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Import GPX file' }).click();

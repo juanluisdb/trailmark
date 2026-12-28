@@ -19,10 +19,13 @@ import com.trailmark.app.ui.HomeScreen
 import com.trailmark.app.ui.TrailmarkViewModel
 import com.trailmark.app.ui.theme.TrailmarkTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var incomingGpxJob: Job? = null
+
     private val viewModel: TrailmarkViewModel by viewModels {
         val app = application as TrailmarkApp
         TrailmarkViewModel.Factory(
@@ -63,15 +66,19 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (streamUri != null) {
-                    loadIncomingGpxUri(streamUri)
-                    return
-                }
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-                ShareIntentParser.parseSharedText(text, subject)?.let { payload ->
-                    viewModel.handleSharedLink(payload)
+                val parsedText = ShareIntentParser.parseSharedText(text, subject)
+                val isPlainText = intent.type.equals("text/plain", ignoreCase = true)
+                val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+
+                if (isPlainText && parsedText != null) {
+                    viewModel.handleSharedLink(parsedText)
+                } else if (streamUri != null) {
+                    loadIncomingGpxUri(streamUri)
+                } else if (parsedText != null) {
+                    viewModel.handleSharedLink(parsedText)
                 }
             }
             Intent.ACTION_VIEW -> {
@@ -89,7 +96,8 @@ class MainActivity : ComponentActivity() {
 
     private fun loadIncomingGpxUri(uri: Uri) {
         val resolver = contentResolver
-        lifecycleScope.launch {
+        incomingGpxJob?.cancel()
+        incomingGpxJob = lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 readBoundedGpx(resolver, uri)
             }

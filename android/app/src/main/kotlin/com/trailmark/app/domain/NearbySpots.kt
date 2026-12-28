@@ -24,7 +24,7 @@ object NearbySpots {
         val lat2 = Math.toRadians(b.lat)
         val sinLat = sin(dLat / 2.0)
         val sinLng = sin(dLng / 2.0)
-        val h = sinLat * sinLat + cos(lat1) * cos(lat2) * sinLng * sinLng
+        val h = (sinLat * sinLat + cos(lat1) * cos(lat2) * sinLng * sinLng).coerceIn(0.0, 1.0)
         return 2.0 * EARTH_RADIUS_M * atan2(sqrt(h), sqrt(1.0 - h))
     }
 

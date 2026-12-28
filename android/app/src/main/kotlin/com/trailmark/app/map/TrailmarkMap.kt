@@ -316,6 +316,21 @@ fun TrailmarkMap(
                 },
             )
 
+            LineLayer(
+                id = DRAFT_TRACK_CASING_LAYER_ID,
+                source = draftTrackSource,
+                color = const(Color.White),
+                width = const(6.dp),
+                opacity = const(0.9f),
+            )
+            LineLayer(
+                id = DRAFT_TRACK_LAYER_ID,
+                source = draftTrackSource,
+                color = const(DraftAmber),
+                width = const(3.5.dp),
+                opacity = const(0.95f),
+            )
+
             CircleLayer(
                 id = USER_LOC_LAYER_ID,
                 source = userLocSource,
@@ -370,21 +385,6 @@ fun TrailmarkMap(
                         ClickResult.Pass
                     }
                 },
-            )
-
-            LineLayer(
-                id = DRAFT_TRACK_CASING_LAYER_ID,
-                source = draftTrackSource,
-                color = const(Color.White),
-                width = const(6.dp),
-                opacity = const(0.9f),
-            )
-            LineLayer(
-                id = DRAFT_TRACK_LAYER_ID,
-                source = draftTrackSource,
-                color = const(DraftAmber),
-                width = const(3.5.dp),
-                opacity = const(0.95f),
             )
 
             CircleLayer(

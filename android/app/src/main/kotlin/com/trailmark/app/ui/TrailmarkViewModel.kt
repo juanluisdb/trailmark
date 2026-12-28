@@ -225,6 +225,8 @@ class TrailmarkViewModel(
     private var refreshJob: Job? = null
     private var geocodeJob: Job? = null
     private var detailJob: Job? = null
+    private var sharedGpxJob: Job? = null
+    private var attachShareJob: Job? = null
     private val pendingDraftMemberships = mutableSetOf<Pair<HttpUrl, String>>()
     private var noteSearchJob: Job? = null
     private var noteSearchRevision = 0L
@@ -665,10 +667,11 @@ class TrailmarkViewModel(
                 }
             }
             if (save.gpx != null) {
+                val trackName = save.payload.title.trim().ifEmpty { save.gpx.preview.name }
                 val result = api.uploadTrack(
                     spotId = spot.id,
                     gpxBytes = save.gpx.bytes,
-                    name = save.gpx.preview.name,
+                    name = trackName,
                     filename = save.gpx.filename,
                     expectedBase = save.server,
                 )
@@ -700,24 +703,45 @@ class TrailmarkViewModel(
         }
     }
 
-    suspend fun attachDraftToExistingSpot(spotId: String): Boolean {
+    suspend fun attachDraftToExistingSpot(spotId: String, trackNameOverride: String? = null): Boolean {
         val draft = (_state.value.sheetState as? SheetState.Draft)?.draft ?: return false
+        val server = settingsStore.awaitLoaded().parsedBaseUrl
+        if (server == null) {
+            showNotice("Server URL is not configured")
+            return false
+        }
+        val draftId = draft.id
         draft.initialGpx?.let { gpx ->
-            return when (val res = api.uploadTrack(spotId, gpx.bytes, name = gpx.preview.name, filename = gpx.filename)) {
+            val resolvedName = trackNameOverride?.trim()?.takeIf { it.isNotEmpty() } ?: gpx.preview.name
+            return when (
+                val res = api.uploadTrack(
+                    spotId = spotId,
+                    gpxBytes = gpx.bytes,
+                    name = resolvedName,
+                    filename = gpx.filename,
+                    expectedBase = server,
+                )
+            ) {
                 is ApiResult.Failure -> {
                     showNotice(res.message)
                     false
                 }
                 is ApiResult.Success -> {
-                    _state.update {
-                        it.copy(
-                            sheetState = SheetState.Detail(spotId, DetailLoadState.Loading),
-                            activeTrackId = res.data.id,
-                            flyTo = flyToForTrackBBox(res.data.bbox, ++flySeq),
-                        )
+                    val stillSameServer = settingsStore.current.value.parsedBaseUrl == server
+                    val stillSameDraft = (_state.value.sheetState as? SheetState.Draft)?.draft?.id == draftId
+                    if (stillSameServer && stillSameDraft) {
+                        _state.update {
+                            it.copy(
+                                sheetState = SheetState.Detail(spotId, DetailLoadState.Loading),
+                                activeTrackId = res.data.id,
+                                flyTo = flyToForTrackBBox(res.data.bbox, ++flySeq),
+                            )
+                        }
+                        refreshAll(reloadActiveDetail = false)
+                        loadSpotDetail(spotId)
+                    } else if (stillSameServer) {
+                        refreshAll(reloadActiveDetail = false)
                     }
-                    refreshAll(reloadActiveDetail = false)
-                    loadSpotDetail(spotId)
                     showNotice("Attached \"${res.data.name}\"")
                     true
                 }
@@ -726,12 +750,13 @@ class TrailmarkViewModel(
         draft.initialLink?.let { link ->
             return when (
                 val res = api.createLink(
-                    spotId,
-                    CreateLinkRequest(
+                    spotId = spotId,
+                    req = CreateLinkRequest(
                         url = link.url,
                         title = link.title?.trim()?.takeIf { it.isNotEmpty() },
                         labels = link.labels.takeIf { it.isNotEmpty() },
                     ),
+                    expectedBase = server,
                 )
             ) {
                 is ApiResult.Failure -> {
@@ -739,9 +764,15 @@ class TrailmarkViewModel(
                     false
                 }
                 is ApiResult.Success -> {
-                    _state.update { it.copy(sheetState = SheetState.Detail(spotId, DetailLoadState.Loading)) }
-                    refreshAll(reloadActiveDetail = false)
-                    loadSpotDetail(spotId, fitTrack = true)
+                    val stillSameServer = settingsStore.current.value.parsedBaseUrl == server
+                    val stillSameDraft = (_state.value.sheetState as? SheetState.Draft)?.draft?.id == draftId
+                    if (stillSameServer && stillSameDraft) {
+                        _state.update { it.copy(sheetState = SheetState.Detail(spotId, DetailLoadState.Loading)) }
+                        refreshAll(reloadActiveDetail = false)
+                        loadSpotDetail(spotId, fitTrack = true)
+                    } else if (stillSameServer) {
+                        refreshAll(reloadActiveDetail = false)
+                    }
                     showNotice("Link attached")
                     true
                 }
@@ -1250,14 +1281,35 @@ class TrailmarkViewModel(
     }
 
     fun handleSharedGpx(filename: String, bytes: ByteArray) {
-        viewModelScope.launch {
-            settingsStore.awaitLoaded()
+        sharedGpxJob?.cancel()
+        sharedGpxJob = viewModelScope.launch {
+            val server = settingsStore.awaitLoaded().parsedBaseUrl
+            if (server == null) {
+                showNotice("Server URL is not configured")
+                return@launch
+            }
             showNotice("Reading GPX route…")
-            when (val res = api.previewTrack(bytes, filename = filename)) {
+            when (val res = api.previewTrack(bytes, filename = filename, expectedBase = server)) {
                 is ApiResult.Failure -> showNotice(res.message)
                 is ApiResult.Success -> {
+                    if (settingsStore.current.value.parsedBaseUrl != server) return@launch
+                    val existingDraft = _state.value.sheetState as? SheetState.Draft
+                    if (existingDraft != null && (existingDraft.isSaving || existingDraft.pendingSave != null)) {
+                        showNotice("Finish or cancel the active save before importing a GPX route")
+                        return@launch
+                    }
                     val preview = res.data
                     val startCoords = LatLng(preview.startLat, preview.startLng)
+                    val newDraft = DraftSpot(
+                        coords = startCoords,
+                        title = preview.name,
+                        initialGpx = DraftGpxSeed(
+                            filename = preview.filename,
+                            bytes = bytes,
+                            preview = preview,
+                        ),
+                        isResolvingPlace = true,
+                    )
                     detailJob?.cancel()
                     _state.update {
                         it.copy(
@@ -1265,28 +1317,16 @@ class TrailmarkViewModel(
                             pendingShareLink = null,
                             awaitingMapPickForShare = null,
                             flyTo = flyToForTrackBBox(preview.bbox, ++flySeq),
-                            sheetState = SheetState.Draft(
-                                DraftSpot(
-                                    coords = startCoords,
-                                    title = preview.name,
-                                    initialGpx = DraftGpxSeed(
-                                        filename = preview.filename,
-                                        bytes = bytes,
-                                        preview = preview,
-                                    ),
-                                    isResolvingPlace = true,
-                                ),
-                            ),
+                            sheetState = SheetState.Draft(newDraft),
                         )
                     }
                     val rev = (api.reverseGeocode(startCoords.lat, startCoords.lng) as? ApiResult.Success)?.data
                     _state.update { current ->
                         val sheet = current.sheetState as? SheetState.Draft ?: return@update current
-                        val draft = sheet.draft
-                        if (draft.coords != startCoords || draft.initialGpx == null) return@update current
+                        if (sheet.draft.id != newDraft.id) return@update current
                         current.copy(
                             sheetState = sheet.copy(
-                                draft = draft.copy(
+                                draft = sheet.draft.copy(
                                     locationLabel = rev?.locationLabel,
                                     isResolvingPlace = false,
                                 ),
@@ -1337,41 +1377,63 @@ class TrailmarkViewModel(
 
     fun attachPendingShareToSpot(spotId: String, title: String?, labels: List<String>) {
         val pending = _state.value.pendingShareLink ?: return
-        viewModelScope.launch {
-            val res = api.createLink(
-                spotId,
-                CreateLinkRequest(
-                    url = pending.url,
-                    title = title?.trim()?.takeIf { it.isNotEmpty() },
-                    labels = labels.takeIf { it.isNotEmpty() },
-                ),
-            )
-            when (res) {
-                is ApiResult.Failure -> showNotice(res.message)
-                is ApiResult.Success -> {
-                    _state.update { it.copy(pendingShareLink = null) }
-                    selectSpot(spotId, flyToSpot = true)
-                    showNotice("Link attached")
-                }
-            }
-        }
+        _state.update { it.copy(pendingShareLink = null) }
+        attachSharedLinkToSpot(
+            spotId = spotId,
+            url = pending.url,
+            title = title,
+            labels = labels,
+            flyToSpot = true,
+            onFailureRestore = { _state.update { it.copy(pendingShareLink = pending) } },
+        )
     }
 
     private fun attachAwaitingShareToSpot(spotId: String, awaiting: PendingShareLink) {
-        viewModelScope.launch {
+        if (attachShareJob?.isActive == true) return
+        _state.update { it.copy(awaitingMapPickForShare = null) }
+        attachSharedLinkToSpot(
+            spotId = spotId,
+            url = awaiting.url,
+            title = awaiting.suggestedTitle,
+            labels = awaiting.defaultLabels,
+            flyToSpot = false,
+            onFailureRestore = { _state.update { it.copy(awaitingMapPickForShare = awaiting) } },
+        )
+    }
+
+    private fun attachSharedLinkToSpot(
+        spotId: String,
+        url: String,
+        title: String?,
+        labels: List<String>,
+        flyToSpot: Boolean,
+        onFailureRestore: () -> Unit,
+    ) {
+        attachShareJob = viewModelScope.launch {
+            val server = settingsStore.awaitLoaded().parsedBaseUrl
+            if (server == null) {
+                onFailureRestore()
+                showNotice("Server URL is not configured")
+                return@launch
+            }
             val res = api.createLink(
-                spotId,
-                CreateLinkRequest(
-                    url = awaiting.url,
-                    title = awaiting.suggestedTitle?.trim()?.takeIf { it.isNotEmpty() },
-                    labels = awaiting.defaultLabels.takeIf { it.isNotEmpty() },
+                spotId = spotId,
+                req = CreateLinkRequest(
+                    url = url,
+                    title = title?.trim()?.takeIf { it.isNotEmpty() },
+                    labels = labels.takeIf { it.isNotEmpty() },
                 ),
+                expectedBase = server,
             )
             when (res) {
-                is ApiResult.Failure -> showNotice(res.message)
+                is ApiResult.Failure -> {
+                    onFailureRestore()
+                    showNotice(res.message)
+                }
                 is ApiResult.Success -> {
-                    _state.update { it.copy(awaitingMapPickForShare = null) }
-                    selectSpot(spotId, flyToSpot = false)
+                    if (settingsStore.current.value.parsedBaseUrl == server) {
+                        selectSpot(spotId, flyToSpot = flyToSpot)
+                    }
                     showNotice("Link attached")
                 }
             }
@@ -1394,7 +1456,14 @@ class TrailmarkViewModel(
         }
     }
 
+    fun consumeSearchFocus() {
+        if (_state.value.focusSearchSeq != 0) {
+            _state.update { it.copy(focusSearchSeq = 0) }
+        }
+    }
+
     fun cancelAwaitingMapPickForShare() {
+        attachShareJob?.cancel()
         _state.update { it.copy(awaitingMapPickForShare = null) }
     }
 
