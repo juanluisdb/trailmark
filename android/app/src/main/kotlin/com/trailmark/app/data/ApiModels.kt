@@ -307,10 +307,28 @@ data class ResolveUrlRequest(
 )
 
 @Serializable
-data class ResolvedUrlCoords(
-    val lat: Double,
-    val lng: Double,
+data class ResolveUrlResponseDto(
+    val status: String,
+    val lat: Double? = null,
+    val lng: Double? = null,
     @SerialName("resolved_url") val resolvedUrl: String,
     @SerialName("suggested_title") val suggestedTitle: String? = null,
     @SerialName("location_label") val locationLabel: String? = null,
+    @SerialName("search_query") val searchQuery: String? = null,
 )
+
+sealed interface ResolveUrlResult {
+    data class Resolved(
+        val lat: Double,
+        val lng: Double,
+        val resolvedUrl: String,
+        val suggestedTitle: String? = null,
+        val locationLabel: String? = null,
+    ) : ResolveUrlResult
+
+    data class NeedsLocation(
+        val resolvedUrl: String,
+        val suggestedTitle: String? = null,
+        val searchQuery: String? = null,
+    ) : ResolveUrlResult
+}

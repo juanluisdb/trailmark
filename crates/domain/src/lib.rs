@@ -14,8 +14,9 @@ pub mod visit;
 pub use bbox::{BBox, LngFilter};
 pub use error::DomainError;
 pub use gmaps::{
-    ResolvedUrlCoords, extract_gmaps_coords, is_allowed_gmaps_host, refine_gmaps_title,
-    strip_leading_title_from_location, unwrap_consent_url,
+    ResolveUrlResponse, ResolvedUrlCoords, extract_gmaps_coords, is_allowed_gmaps_host,
+    is_short_gmaps_host, parse_gmaps_place_slug, refine_gmaps_title,
+    strip_leading_title_from_location, unwrap_consent_url, validate_google_place_id,
 };
 pub use gpx::{
     ELEVATION_DEADBAND_M, GpxPreview, MAX_GPX_BYTES, MAX_TRACK_NAME_LEN, ParsedGpx, SpotTrack,

@@ -12,6 +12,7 @@ import com.trailmark.app.data.GeocodeResult
 import com.trailmark.app.data.GpxPreview
 import com.trailmark.app.data.PatchField
 import com.trailmark.app.data.PersistedDraftSave
+import com.trailmark.app.data.ResolveUrlResult
 import com.trailmark.app.data.ServerConfig
 import com.trailmark.app.data.SettingsRepository
 import com.trailmark.app.data.SpotDetail
@@ -92,6 +93,7 @@ data class PendingShareLink(
     val url: String,
     val suggestedTitle: String?,
     val sharedSnippet: String? = null,
+    val searchQuery: String? = null,
     val defaultLabels: List<String>,
 )
 
@@ -1573,6 +1575,8 @@ class TrailmarkViewModel(
             return
         }
         val pending = _state.value.pendingShareLink ?: return
+        val cleanedTitle = title?.trim()?.takeIf { s -> s.isNotEmpty() }
+        val prefillQuery = pending.searchQuery?.takeIf { it.isNotBlank() } ?: cleanedTitle
         detailJob?.cancel()
         _state.update {
             it.copy(
@@ -1580,10 +1584,13 @@ class TrailmarkViewModel(
                 sheetState = SheetState.SpotList,
                 focusSearchSeq = it.focusSearchSeq + 1,
                 awaitingMapPickForShare = pending.copy(
-                    suggestedTitle = title?.trim()?.takeIf { s -> s.isNotEmpty() },
+                    suggestedTitle = cleanedTitle,
                     defaultLabels = labels,
                 ),
             )
+        }
+        if (prefillQuery != null) {
+            onMapSearchQueryChanged(prefillQuery)
         }
     }
 
@@ -1615,6 +1622,7 @@ class TrailmarkViewModel(
                             pendingShareLink = PendingShareLink(
                                 url = normalizedUrl,
                                 suggestedTitle = fallbackTitle,
+                                searchQuery = null,
                                 defaultLabels = emptyList(),
                             ),
                         )
@@ -1625,26 +1633,45 @@ class TrailmarkViewModel(
                         showNotice("Finish or cancel the active save before opening a shared place")
                         return@launch
                     }
-                    val data = res.data
-                    val coords = LatLng(data.lat, data.lng)
-                    detailJob?.cancel()
-                    _state.update {
-                        it.copy(
-                            snackbar = null,
-                            flyTo = nextFlyTo(coords, zoom = 14.5),
-                            sheetState = SheetState.Draft(
-                                DraftSpot(
-                                    coords = coords,
-                                    title = data.suggestedTitle?.takeIf { s -> s.isNotBlank() }
-                                        ?: fallbackTitle.orEmpty(),
-                                    locationLabel = data.locationLabel,
-                                    initialLink = DraftLinkSeed(
-                                        url = data.resolvedUrl.ifBlank { normalizedUrl },
-                                        title = data.suggestedTitle,
+                    when (val data = res.data) {
+                        is ResolveUrlResult.Resolved -> {
+                            val coords = LatLng(data.lat, data.lng)
+                            detailJob?.cancel()
+                            _state.update {
+                                it.copy(
+                                    snackbar = null,
+                                    flyTo = nextFlyTo(coords, zoom = 14.5),
+                                    sheetState = SheetState.Draft(
+                                        DraftSpot(
+                                            coords = coords,
+                                            title = data.suggestedTitle?.takeIf { s -> s.isNotBlank() }
+                                                ?: fallbackTitle.orEmpty(),
+                                            locationLabel = data.locationLabel,
+                                            initialLink = DraftLinkSeed(
+                                                url = data.resolvedUrl.ifBlank { normalizedUrl },
+                                                title = data.suggestedTitle,
+                                            ),
+                                        ),
                                     ),
-                                ),
-                            ),
-                        )
+                                )
+                            }
+                        }
+                        is ResolveUrlResult.NeedsLocation -> {
+                            val resolvedTitle = data.suggestedTitle?.takeIf { s -> s.isNotBlank() }
+                                ?: fallbackTitle
+                            val query = data.searchQuery?.takeIf { s -> s.isNotBlank() }
+                            _state.update {
+                                it.copy(
+                                    snackbar = null,
+                                    pendingShareLink = PendingShareLink(
+                                        url = data.resolvedUrl.ifBlank { normalizedUrl },
+                                        suggestedTitle = resolvedTitle,
+                                        searchQuery = query,
+                                        defaultLabels = emptyList(),
+                                    ),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -9,6 +9,8 @@ services:
       # Set API_TOKEN for remote hosting, or ALLOW_UNAUTHENTICATED=true for trusted LAN-only use.
       API_TOKEN: "${API_TOKEN:-}"
       ALLOW_UNAUTHENTICATED: "${ALLOW_UNAUTHENTICATED:-false}"
+      # Optional: resolves Google Maps POI share links that omit coordinates (Maps Tools + Places API New).
+      GOOGLE_MAPS_API_KEY: "${GOOGLE_MAPS_API_KEY:-}"
     volumes:
       - hiking_data:/data
     restart: unless-stopped

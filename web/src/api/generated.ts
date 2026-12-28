@@ -510,13 +510,21 @@ export interface components {
         ResolveUrlRequest: {
             url: string;
         };
-        ResolvedUrlCoords: {
+        ResolveUrlResponse: {
             /** Format: double */
             lat: number;
             /** Format: double */
             lng: number;
             location_label?: string | null;
             resolved_url: string;
+            /** @enum {string} */
+            status: "resolved";
+            suggested_title?: string | null;
+        } | {
+            resolved_url: string;
+            search_query?: string | null;
+            /** @enum {string} */
+            status: "needs_location";
             suggested_title?: string | null;
         };
         ReverseGeocodeResponse: {
@@ -1325,13 +1333,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Coordinates extracted from Google Maps URL */
+            /** @description Coordinates resolved or expanded link ready for interactive placement */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResolvedUrlCoords"];
+                    "application/json": components["schemas"]["ResolveUrlResponse"];
                 };
             };
             /** @description Invalid or disallowed URL */
@@ -1352,7 +1360,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description URL did not expose extractable coordinates */
+            /** @description Short link could not be reached or was blocked upstream */
             422: {
                 headers: {
                     [name: string]: unknown;

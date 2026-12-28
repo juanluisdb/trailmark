@@ -13,16 +13,22 @@ interface SearchBarProps {
     locationLabel?: string;
     attachedUrl?: string;
   }) => void;
+  onNeedsLocation?: (info: {
+    resolvedUrl: string;
+    suggestedTitle?: string;
+    searchQuery?: string;
+  }) => void;
   onError: (msg: string) => void;
 }
 
-export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
+export function SearchBar({ onPickLocation, onNeedsLocation, onError }: SearchBarProps) {
   const [input, setInput] = useState('');
   const [results, setResults] = useState<Array<GeocodeResult>>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const resolveAbortRef = useRef<AbortController | null>(null);
   const reportSearchError = useEffectEvent(onError);
   const listboxId = useId();
 
@@ -87,7 +93,11 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     return () => document.removeEventListener('mousedown', onOutsideClick);
   }, []);
 
+  useEffect(() => () => resolveAbortRef.current?.abort(), []);
+
   const updateInput = (value: string) => {
+    resolveAbortRef.current?.abort();
+    resolveAbortRef.current = null;
     setInput(value);
     if (value.trim().length < 2 || looksLikeGoogleMapsUrl(value)) {
       setResults([]);
@@ -112,15 +122,39 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     if (!url || loading) {
       return;
     }
+    resolveAbortRef.current?.abort();
+    const controller = new AbortController();
+    resolveAbortRef.current = controller;
     setLoading(true);
     try {
       const { data, error } = await api.POST('/api/v1/resolve-url', {
         body: { url },
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) {
+        return;
+      }
       if (error || !data) {
-        onError(
-          'Could not extract coordinates from that link. Click the map to drop a pin instead.',
-        );
+        const message =
+          error && typeof error.message === 'string' && error.message.trim()
+            ? error.message
+            : 'Could not resolve that Google Maps link. Click the map to drop a pin instead.';
+        onError(message);
+        return;
+      }
+      if (data.status === 'needs_location') {
+        const nextQuery = data.search_query ?? data.suggested_title ?? '';
+        setResults([]);
+        setActiveIndex(-1);
+        setOpen(false);
+        setInput(nextQuery);
+        onNeedsLocation?.({
+          resolvedUrl: data.resolved_url,
+          ...(typeof data.suggested_title === 'string' && {
+            suggestedTitle: data.suggested_title,
+          }),
+          ...(typeof data.search_query === 'string' && { searchQuery: data.search_query }),
+        });
         return;
       }
       setInput('');
@@ -132,10 +166,18 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         ...(typeof data.location_label === 'string' && { locationLabel: data.location_label }),
         attachedUrl: data.resolved_url,
       });
-    } catch {
-      onError('Network error while resolving link. Check that the server is reachable.');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+      if (!controller.signal.aborted) {
+        onError('Network error while resolving link. Check that the server is reachable.');
+      }
     } finally {
-      setLoading(false);
+      if (resolveAbortRef.current === controller) {
+        resolveAbortRef.current = null;
+        setLoading(false);
+      }
     }
   };
 

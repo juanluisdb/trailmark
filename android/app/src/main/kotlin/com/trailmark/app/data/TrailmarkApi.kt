@@ -418,12 +418,33 @@ class TrailmarkApi(
             parse = { json.decodeFromString<ReverseGeocodeResponse>(it) },
         )
 
-    suspend fun resolveUrl(url: String): ApiResult<ResolvedUrlCoords> = executeRequest(
+    suspend fun resolveUrl(url: String): ApiResult<ResolveUrlResult> = executeRequest(
         buildUrl = { it.newBuilder().addPathSegments("api/v1/resolve-url").build() },
         buildRequest = {
             it.post(json.encodeToString(ResolveUrlRequest(url)).toRequestBody(jsonMediaType))
         },
-        parse = { json.decodeFromString<ResolvedUrlCoords>(it) },
+        parse = { raw ->
+            val dto = json.decodeFromString<ResolveUrlResponseDto>(raw)
+            when (dto.status) {
+                "resolved" -> {
+                    val lat = dto.lat ?: error("resolved response missing lat")
+                    val lng = dto.lng ?: error("resolved response missing lng")
+                    ResolveUrlResult.Resolved(
+                        lat = lat,
+                        lng = lng,
+                        resolvedUrl = dto.resolvedUrl,
+                        suggestedTitle = dto.suggestedTitle,
+                        locationLabel = dto.locationLabel,
+                    )
+                }
+                "needs_location" -> ResolveUrlResult.NeedsLocation(
+                    resolvedUrl = dto.resolvedUrl,
+                    suggestedTitle = dto.suggestedTitle,
+                    searchQuery = dto.searchQuery,
+                )
+                else -> error("unexpected resolve-url status: ${dto.status}")
+            }
+        },
     )
 
     private suspend fun <T> executeRequest(
