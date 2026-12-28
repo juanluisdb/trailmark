@@ -177,15 +177,15 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
     <div ref={containerRef} className="relative min-w-0 flex-1 max-w-md">
       <form
         onSubmit={handleSubmit}
-        className="flex h-10 items-center gap-2 rounded-xl bg-white/95 px-3 backdrop-blur"
+        className="flex h-10 items-center gap-2 rounded-xl bg-paper/95 px-3 backdrop-blur focus-within:ring-2 focus-within:ring-pine/40"
         style={{ boxShadow: 'var(--shadow-panel)' }}
       >
         {loading ? (
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#1F5E3B]" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-pine" aria-hidden="true" />
         ) : isUrl ? (
-          <Link2 className="h-4 w-4 shrink-0 text-[#1F5E3B]" aria-hidden="true" />
+          <Link2 className="h-4 w-4 shrink-0 text-pine" aria-hidden="true" />
         ) : (
-          <Search className="h-4 w-4 shrink-0 text-[#52525B]" aria-hidden="true" />
+          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
         )}
 
         <label htmlFor="place-search" className="sr-only">
@@ -209,14 +209,14 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
             }
           }}
           placeholder="Search place or Maps URL…"
-          className="min-w-0 flex-1 bg-transparent text-sm text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-subtle focus:outline-none"
         />
 
         {isUrl && (
           <button
             type="submit"
             disabled={loading}
-            className="shrink-0 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
+            className="shrink-0 rounded-lg bg-pine px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
           >
             Locate
           </button>
@@ -227,7 +227,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
             type="button"
             onClick={() => updateInput('')}
             aria-label="Clear place search"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#52525B] transition-[transform,background-color] duration-150 hover:bg-[#F7F7F5] active:scale-[0.95]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-[transform,background-color] duration-150 hover:bg-fog active:scale-[0.95]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -239,7 +239,7 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
           id={listboxId}
           role="listbox"
           aria-label="Place search results"
-          className="popover-animated absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-xl bg-white p-1"
+          className="popover-animated absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto overscroll-contain rounded-xl bg-paper p-1"
           style={{ boxShadow: 'var(--shadow-panel)' }}
         >
           {results.map((r, idx) => {
@@ -256,16 +256,14 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => selectResult(r)}
                   className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                    isActive ? 'bg-[#F2F6F3]' : 'hover:bg-[#F7F7F5]'
+                    isActive ? 'bg-pine-soft/70' : 'hover:bg-fog'
                   }`}
                 >
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#1F5E3B]" aria-hidden="true" />
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-pine" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-[#18181B]">
-                      {r.title}
-                    </span>
+                    <span className="block truncate text-sm font-medium text-ink">{r.title}</span>
                     {r.subtitle && (
-                      <span className="block truncate text-xs text-[#52525B]">{r.subtitle}</span>
+                      <span className="block truncate text-xs text-muted">{r.subtitle}</span>
                     )}
                   </span>
                 </button>

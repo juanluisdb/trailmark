@@ -88,6 +88,7 @@ import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import com.trailmark.app.ui.theme.SurfaceCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -174,7 +175,7 @@ fun HomeScreen(
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
         sheetPeekHeight = if (isMovingPin) 0.dp else 176.dp,
-        sheetContainerColor = Color.White,
+        sheetContainerColor = SurfaceCanvas,
         sheetShadowElevation = 8.dp,
         sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -364,7 +365,7 @@ fun HomeScreen(
 
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.94f),
+                    color = SurfaceCanvas.copy(alpha = 0.95f),
                     shadowElevation = 4.dp,
                 ) {
                     Row(
@@ -476,7 +477,7 @@ fun HomeScreen(
                         }
                     },
                     shape = CircleShape,
-                    containerColor = Color.White,
+                    containerColor = SurfaceCanvas,
                     contentColor = SlateInk,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -492,7 +493,7 @@ fun HomeScreen(
             if (isMovingPin) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = Color.White,
+                    color = SurfaceCanvas,
                     shadowElevation = 8.dp,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -584,7 +585,7 @@ private fun MapSearchBar(
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White.copy(alpha = 0.96f),
+            color = SurfaceCanvas.copy(alpha = 0.96f),
             shadowElevation = 5.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -650,7 +651,7 @@ private fun MapSearchBar(
             Spacer(modifier = Modifier.height(6.dp))
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = SurfaceCanvas,
                 shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {

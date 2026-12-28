@@ -52,6 +52,7 @@ import com.trailmark.app.ui.theme.DraftAmber
 import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateMuted
+import com.trailmark.app.ui.theme.SurfaceCanvas
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,7 +77,7 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White,
+        containerColor = SurfaceCanvas,
     ) {
         Column(
             modifier = Modifier

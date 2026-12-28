@@ -4,7 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.Visit
-import com.trailmark.app.ui.theme.DangerRed
+import com.trailmark.app.ui.theme.BorderLight
 import com.trailmark.app.ui.theme.DraftAmber
 import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.ForestGreenSoft
@@ -62,7 +64,9 @@ fun VisitSection(
     tracks: List<SpotTrack>,
     activeTrackId: String?,
     showAddForm: Boolean,
+    markingVisited: Boolean,
     onShowAddFormChange: (Boolean) -> Unit,
+    onMarkBeenHere: () -> Unit,
     onSelectTrack: (String) -> Unit,
     onAddVisit: suspend (visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
     onUpdateVisit: suspend (visitId: String, visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
@@ -76,39 +80,83 @@ fun VisitSection(
         else -> null
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalDivider(color = BorderLight)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Book,
-                    contentDescription = null,
-                    tint = SlateMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Visits (${visits.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SlateInk,
-                )
+            Text(
+                text = "Journal",
+                style = MaterialTheme.typography.titleMedium,
+                color = SlateInk,
+            )
+            if (visits.isNotEmpty() || showAddForm) {
+                TextButton(
+                    onClick = {
+                        editingVisitId = null
+                        onShowAddFormChange(!showAddForm)
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        text = if (showAddForm) "Close" else "Log visit",
+                        maxLines = 1,
+                    )
+                }
             }
-            TextButton(onClick = {
-                editingVisitId = null
-                onShowAddFormChange(!showAddForm)
-            }) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(if (showAddForm) "Close" else "Log visit")
+        }
+
+        if (visits.isEmpty() && !showAddForm) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onMarkBeenHere,
+                    enabled = !markingVisited,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(
+                        text = if (markingVisited) "Saving…" else "Been here",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(
+                    onClick = {
+                        editingVisitId = null
+                        onShowAddFormChange(true)
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(
+                        text = "Log visit",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -131,15 +179,10 @@ fun VisitSection(
             )
         }
 
-        if (visits.isEmpty() && !showAddForm) {
-            Text(
-                text = "Tap “Been here” above or log a visit with notes and a rating.",
-                style = MaterialTheme.typography.bodySmall,
-                color = SlateSubtle,
-            )
-        }
-
-        visits.forEach { visit ->
+        visits.forEachIndexed { index, visit ->
+            if (index > 0) {
+                HorizontalDivider(color = BorderLight.copy(alpha = 0.7f))
+            }
             if (editingVisitId == visit.id) {
                 VisitEditorCard(
                     editorKey = "edit:${visit.id}",
@@ -158,125 +201,120 @@ fun VisitSection(
                 )
             } else {
                 val linkedTrack = visit.trackId?.let { trackById[it] }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SurfaceMuted,
+                Column(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (visit.visitedOn == null) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = SlateMuted,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = "Visited",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SlateInk,
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = visit.visitedOn,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = SlateInk,
-                                    )
-                                }
-                                visit.rating?.let { r ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        repeat(r) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Star,
-                                                contentDescription = null,
-                                                tint = DraftAmber,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = {
-                                        onShowAddFormChange(false)
-                                        editingVisitId = visit.id
-                                    },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = "Edit visit",
-                                        tint = SlateMuted,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteVisit(visit) },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete visit",
-                                        tint = DangerRed,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                        if (linkedTrack != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = ForestGreenSoft,
-                                modifier = Modifier.clickable { onSelectTrack(linkedTrack.id) },
-                            ) {
+                            if (visit.visitedOn == null) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Route,
+                                        imageVector = Icons.Outlined.Check,
                                         contentDescription = null,
                                         tint = ForestGreen,
-                                        modifier = Modifier.size(13.dp),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = linkedTrack.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ForestGreen,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = "Visited",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SlateMuted,
                                     )
+                                }
+                            } else {
+                                Text(
+                                    text = visit.visitedOn,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SlateMuted,
+                                )
+                            }
+                            visit.rating?.let { r ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    repeat(r) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Star,
+                                            contentDescription = null,
+                                            tint = DraftAmber,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (visit.notes.isNotBlank()) {
-                            Text(
-                                text = visit.notes,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SlateInk,
-                            )
+                        Row {
+                            IconButton(
+                                onClick = {
+                                    onShowAddFormChange(false)
+                                    editingVisitId = visit.id
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit visit",
+                                    tint = SlateSubtle,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteVisit(visit) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete visit",
+                                    tint = SlateSubtle,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
                         }
+                    }
+                    if (linkedTrack != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ForestGreenSoft,
+                            modifier = Modifier.clickable { onSelectTrack(linkedTrack.id) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Route,
+                                    contentDescription = null,
+                                    tint = ForestGreen,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = linkedTrack.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ForestGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (visit.notes.isNotBlank()) {
+                        Text(
+                            text = visit.notes,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = SlateInk,
+                        )
                     }
                 }
             }
@@ -324,7 +362,8 @@ private fun VisitEditorCard(
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
-                    label = { Text("Date (optional, YYYY-MM-DD)") },
+                    label = { Text("Date") },
+                    placeholder = { Text("YYYY-MM-DD") },
                     isError = !dateValid,
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -340,7 +379,7 @@ private fun VisitEditorCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Route:", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+                    Text("Route", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
                     FilterChip(
                         selected = trackId == only.id,
                         onClick = { trackId = if (trackId == only.id) null else only.id },
@@ -395,7 +434,7 @@ private fun VisitEditorCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Rating:",
+                    text = "Rating",
                     style = MaterialTheme.typography.labelMedium,
                     color = SlateMuted,
                     modifier = Modifier.padding(end = 4.dp),
@@ -417,8 +456,8 @@ private fun VisitEditorCard(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("Private notes") },
-                placeholder = { Text("How was the trail, conditions, parking, food…") },
+                label = { Text("Notes") },
+                placeholder = { Text("Conditions, highlights, what you loved…") },
                 minLines = 2,
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth(),

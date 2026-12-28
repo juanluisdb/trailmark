@@ -36,6 +36,7 @@ import { AuthGate } from './components/AuthGate';
 import { DraftSpotForm } from './components/DraftSpotForm';
 import type { DraftState } from './components/DraftSpotForm';
 import { ListManager } from './components/ListManager';
+import { RouteTrace } from './components/RouteTrace';
 import { SearchBar } from './components/SearchBar';
 import { SpotDetailDrawer } from './components/SpotDetailDrawer';
 import {
@@ -607,7 +608,7 @@ export function App() {
 
   if (authError || !authChecked) {
     return (
-      <main className="flex h-full w-full items-center justify-center bg-[#F7F7F5] text-xs text-[#52525B]">
+      <main className="flex h-full w-full items-center justify-center bg-canvas text-xs text-muted">
         {authError ? (
           <div className="text-center">
             <p role="alert">Could not reach Trailmark to check your session.</p>
@@ -632,7 +633,7 @@ export function App() {
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#F7F7F5]"
+      className="relative h-full w-full overflow-hidden bg-canvas"
       onDragEnter={(e) => {
         if (!isFileDrag(e)) {
           return;
@@ -696,16 +697,13 @@ export function App() {
 
       {isDraggingGpx && (
         <div
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#1F5E3B]/12 backdrop-blur-[2px]"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-pine/12 backdrop-blur-[2px]"
           role="status"
           aria-live="polite"
         >
-          <div className="drop-overlay-animated flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-[#1F5E3B] bg-white/95 px-8 py-6 text-center shadow-xl">
-            <Route className="h-7 w-7 text-[#1F5E3B]" />
-            <p className="text-sm font-semibold text-[#18181B]">Drop GPX file to import route</p>
-            <p className="text-xs text-[#52525B]">
-              Preview on the map, then save as a new hike or attach to a nearby spot
-            </p>
+          <div className="drop-overlay-animated flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-pine bg-paper/95 px-8 py-6 text-center shadow-xl">
+            <Route className="h-7 w-7 text-rust" />
+            <p className="text-sm font-semibold text-ink">Drop GPX file to preview route</p>
           </div>
         </div>
       )}
@@ -760,7 +758,7 @@ export function App() {
             onClick={() => setSidebarOpenMobile((v) => !v)}
             aria-label={sidebarOpenMobile ? 'Hide spots panel' : 'Show spots panel'}
             aria-expanded={sidebarOpenMobile}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur transition-transform active:scale-[0.96] md:hidden"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-paper/95 text-ink backdrop-blur transition-transform active:scale-[0.96] md:hidden"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
             {sidebarOpenMobile ? (
@@ -801,12 +799,12 @@ export function App() {
         {/* Desktop Unified View Switcher + Tracks + 3D Relief */}
         <div className="pointer-events-auto hidden items-center gap-1.5 lg:flex">
           <div
-            className="flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
+            className="flex items-center gap-1 rounded-xl bg-paper/95 p-1 backdrop-blur"
             style={{ boxShadow: 'var(--shadow-panel)' }}
             role="group"
             aria-label="Map view"
           >
-            <Layers className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
+            <Layers className="ml-1.5 mr-0.5 h-3.5 w-3.5 text-muted" aria-hidden="true" />
             {MAP_VIEWS.map((view) => (
               <button
                 key={view.id}
@@ -815,8 +813,8 @@ export function App() {
                 aria-pressed={mapView === view.id}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
                   mapView === view.id
-                    ? 'bg-[#1F5E3B] text-white'
-                    : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
+                    ? 'bg-pine text-white'
+                    : 'text-muted hover:bg-fog hover:text-ink'
                 }`}
               >
                 {view.label}
@@ -830,9 +828,7 @@ export function App() {
             aria-pressed={showAllTracks}
             title="Show all GPX routes on the map"
             className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium backdrop-blur transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-              showAllTracks
-                ? 'bg-[#1F5E3B] text-white'
-                : 'bg-white/95 text-[#52525B] hover:text-[#18181B]'
+              showAllTracks ? 'bg-pine text-white' : 'bg-paper/95 text-muted hover:text-ink'
             }`}
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
@@ -845,9 +841,7 @@ export function App() {
             aria-pressed={terrain3d}
             title="Toggle 3D mountain terrain"
             className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium backdrop-blur transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-              terrain3d
-                ? 'bg-[#18181B] text-white'
-                : 'bg-white/95 text-[#52525B] hover:text-[#18181B]'
+              terrain3d ? 'bg-ink text-white' : 'bg-paper/95 text-muted hover:text-ink'
             }`}
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
@@ -862,7 +856,7 @@ export function App() {
               <button
                 type="button"
                 aria-label="Map view options"
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/95 text-[#18181B] backdrop-blur transition-transform active:scale-[0.96]"
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-paper/95 text-ink backdrop-blur transition-transform active:scale-[0.96]"
                 style={{ boxShadow: 'var(--shadow-panel)' }}
               >
                 <Layers className="h-4 w-4" />
@@ -872,10 +866,10 @@ export function App() {
               <PopoverContent
                 align="end"
                 sideOffset={8}
-                className="popover-animated z-30 w-52 rounded-xl bg-white p-2.5"
+                className="popover-animated z-30 w-52 rounded-xl bg-paper p-2.5"
                 style={{ boxShadow: 'var(--shadow-panel)' }}
               >
-                <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[#71717A]">
+                <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-subtle">
                   Map view
                 </p>
                 <div className="grid grid-cols-3 gap-1" role="group" aria-label="Map view">
@@ -886,22 +880,20 @@ export function App() {
                       onClick={() => setMapView(view.id)}
                       aria-pressed={mapView === view.id}
                       className={`rounded-lg px-2 py-2 text-xs font-medium transition-[transform,background-color,color] duration-150 active:scale-[0.97] ${
-                        mapView === view.id
-                          ? 'bg-[#1F5E3B] text-white'
-                          : 'bg-[#F7F7F5] text-[#52525B]'
+                        mapView === view.id ? 'bg-pine text-white' : 'bg-fog text-muted'
                       }`}
                     >
                       {view.label}
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 space-y-1.5 border-t border-[#E5E5E0] pt-2">
+                <div className="mt-2 space-y-1.5 border-t border-rule pt-2">
                   <button
                     type="button"
                     onClick={() => setShowAllTracks((v) => !v)}
                     aria-pressed={showAllTracks}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
-                      showAllTracks ? 'bg-[#1F5E3B] text-white' : 'bg-[#F7F7F5] text-[#52525B]'
+                      showAllTracks ? 'bg-pine text-white' : 'bg-fog text-muted'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -914,7 +906,7 @@ export function App() {
                     onClick={() => setTerrain3d((v) => !v)}
                     aria-pressed={terrain3d}
                     className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
-                      terrain3d ? 'bg-[#18181B] text-white' : 'bg-[#F7F7F5] text-[#52525B]'
+                      terrain3d ? 'bg-ink text-white' : 'bg-fog text-muted'
                     }`}
                   >
                     <span className="flex items-center gap-1.5">
@@ -933,7 +925,7 @@ export function App() {
       <aside
         className={`${
           sidebarOpenMobile ? 'mobile-sheet-animated flex' : 'hidden md:flex'
-        } absolute inset-x-0 bottom-0 z-20 max-h-[78dvh] flex-col overflow-hidden rounded-t-2xl bg-white/96 backdrop-blur md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:max-h-[calc(100dvh-2rem)] md:w-[368px] md:rounded-2xl`}
+        } absolute inset-x-0 bottom-0 z-20 max-h-[78dvh] flex-col overflow-hidden rounded-t-2xl bg-paper/97 backdrop-blur md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:max-h-[calc(100dvh-2rem)] md:w-[376px] md:rounded-2xl`}
         style={{
           boxShadow: 'var(--shadow-panel)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
@@ -946,31 +938,33 @@ export function App() {
             type="button"
             onClick={() => setSidebarOpenMobile(false)}
             aria-label="Close spots sheet"
-            className="h-1.5 w-10 rounded-full bg-[#D4D4CE]"
+            className="h-1.5 w-10 rounded-full bg-rule"
           />
         </div>
 
         {selectedSpot ? (
           <>
             {pending === 'saving' && (
-              <p role="status" className="px-4 py-2 text-xs">
+              <p role="status" className="px-4 py-2 text-xs text-muted">
                 Spot saved. Adding attachments…
               </p>
             )}
             {pending && pending !== 'saving' && (
-              <div className="border-b border-[#E5E5E0] px-4 py-2 text-xs">
-                <p role="status">Spot saved. GPX route still pending.</p>
-                {pending.gpx && <p className="truncate text-[#52525B]">{pending.gpx.filename}</p>}
+              <div className="border-b border-rule px-4 py-2 text-xs">
+                <p role="status" className="text-ink">
+                  Spot saved. GPX route still pending.
+                </p>
+                {pending.gpx && <p className="truncate text-muted">{pending.gpx.filename}</p>}
                 <button
                   type="button"
-                  className="mt-1 font-medium text-[#1F5E3B] underline"
+                  className="mt-1 font-medium text-pine underline"
                   onClick={() => void saveAttachments(selectedSpot, pending, true)}
                 >
                   Retry attachments
                 </button>
                 <button
                   type="button"
-                  className="ml-3 underline"
+                  className="ml-3 text-muted underline"
                   onClick={() => clearAttachments(selectedSpot.id)}
                 >
                   Dismiss
@@ -1047,28 +1041,31 @@ export function App() {
           />
         ) : (
           <>
-            <header className="shrink-0 border-b border-[#E5E5E0] px-4 py-3">
+            <header className="shrink-0 border-b border-rule px-5 pt-4 pb-3">
               <div className="flex items-center justify-between gap-2">
-                <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Trailmark</h1>
+                <div className="flex items-center gap-2">
+                  <img src="/mark.svg" alt="" className="h-5 w-auto" />
+                  <h1 className="text-lg font-bold tracking-tight text-pine">Trailmark</h1>
+                </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs tabular-nums text-[#52525B]">
-                    {spots.length} {spots.length === 1 ? 'spot' : 'spots'}
-                  </span>
+                  {spots.length > 0 && (
+                    <span className="text-xs tabular-nums text-subtle">{spots.length}</span>
+                  )}
                   <button
                     type="button"
                     onClick={() => gpxInputRef.current?.click()}
                     aria-label="Import GPX file"
                     title="Import .gpx route"
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#EBF3EE] px-2 py-1 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 hover:bg-[#1F5E3B] hover:text-white active:scale-[0.97]"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-fog px-2.5 text-xs font-medium text-pine transition-[transform,background-color,color] duration-150 hover:bg-pine hover:text-white active:scale-[0.97]"
                   >
-                    <Upload className="h-3 w-3" aria-hidden="true" /> GPX
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" /> GPX
                   </button>
                   {authRequired && (
                     <button
                       type="button"
                       onClick={() => void handleLogout()}
                       aria-label="Lock map"
-                      className="rounded p-1 text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-fog hover:text-ink"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                     </button>
@@ -1076,155 +1073,199 @@ export function App() {
                 </div>
               </div>
 
-              <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-2.5 py-1.5">
-                <Search className="h-3.5 w-3.5 shrink-0 text-[#71717A]" aria-hidden="true" />
-                <label htmlFor="spot-filter-q" className="sr-only">
-                  Filter saved spots, regions, and visit notes
-                </label>
-                <input
-                  id="spot-filter-q"
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter spots, regions & notes…"
-                  className="min-w-0 flex-1 bg-transparent text-xs text-[#18181B] placeholder:text-[#71717A] focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear filter"
-                    className="rounded p-0.5 text-[#52525B] hover:bg-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by visit status">
+              <div
+                className="mt-3 flex items-center gap-5 border-b border-rule"
+                role="group"
+                aria-label="Filter by visit status"
+              >
                 {(
                   [
                     ['all', 'All'],
                     ['unvisited', 'To explore'],
                     ['visited', 'Visited'],
                   ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={visitFilter === value}
-                    onClick={() => setVisitFilter(value)}
-                    className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                      visitFilter === value
-                        ? 'bg-[#1F5E3B] text-white'
-                        : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                ).map(([value, label]) => {
+                  const active = visitFilter === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setVisitFilter(value)}
+                      className={`relative pb-2.5 text-xs font-medium transition-colors ${
+                        active ? 'font-semibold text-pine' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-pine"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              <ListManager
-                lists={lists}
-                selectedListId={listFilter}
-                onSelectList={setListFilter}
-                onChanged={() => invalidateJournal(queryClient)}
-                onError={notifyError}
-              />
-            </header>
-
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-              {spotResults.isPending ? (
-                <p className="p-3 text-xs text-[#52525B]">Loading spots…</p>
-              ) : spots.length === 0 ? (
-                <div className="px-4 py-6 text-center">
-                  <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
-                  <p className="text-sm font-medium text-[#18181B]">
-                    {debouncedQuery || listFilter || visitFilter !== 'all'
-                      ? 'No matching spots'
-                      : 'No spots yet'}
-                  </p>
-                  <p className="mt-1 text-xs text-[#52525B]">
-                    {debouncedQuery || listFilter || visitFilter !== 'all'
-                      ? 'Try clearing your search or filter.'
-                      : 'Click the map, search a place, or drop a .gpx file anywhere.'}
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-1">
-                  {spots.map((s) => (
-                    <li key={s.id}>
+              {(spots.length > 0 ||
+                lists.length > 0 ||
+                Boolean(searchQuery) ||
+                listFilter !== null ||
+                visitFilter !== 'all') && (
+                <>
+                  <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+                    <label htmlFor="spot-filter-q" className="sr-only">
+                      Filter saved spots, regions, and visit notes
+                    </label>
+                    <input
+                      id="spot-filter-q"
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter spots & notes…"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
+                    />
+                    {searchQuery && (
                       <button
                         type="button"
-                        onMouseEnter={() => setHoveredSpotId(s.id)}
-                        onMouseLeave={() => setHoveredSpotId((cur) => (cur === s.id ? null : cur))}
-                        onClick={() => {
-                          if (savingRef.current || saveAttempt) {
-                            return;
-                          }
-                          abandonDraft();
-                          setMovingPin(null);
-                          setActiveTrackId(null);
-                          setScrubPoint(null);
-                          setSelectedId(s.id);
-                          if (s.track_count === 0) {
-                            setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
-                          }
-                        }}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] active:scale-[0.99]"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear filter"
+                        className="rounded p-0.5 text-muted hover:bg-paper"
                       >
-                        <span
-                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
-                            s.visit_count > 0 ? 'bg-[#334155]' : 'bg-[#1F5E3B]'
-                          }`}
-                          aria-hidden="true"
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <ListManager
+                    lists={lists}
+                    selectedListId={listFilter}
+                    onSelectList={setListFilter}
+                    onChanged={() => invalidateJournal(queryClient)}
+                    onError={notifyError}
+                  />
+                </>
+              )}
+            </header>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1">
+              {spotResults.isPending ? (
+                <p className="p-4 text-xs text-muted">Loading spots…</p>
+              ) : spots.length === 0 ? (
+                <div className="px-4 py-8 text-center">
+                  {debouncedQuery || listFilter || visitFilter !== 'all' ? (
+                    <>
+                      <p className="text-sm font-medium text-ink">No matching spots</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setListFilter(null);
+                          setVisitFilter('all');
+                        }}
+                        className="mt-2.5 rounded-lg bg-fog px-3 py-1.5 text-xs font-medium text-pine transition-transform hover:bg-pine-soft active:scale-[0.97]"
+                      >
+                        Clear filters
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <img src="/mark.svg" alt="" className="mx-auto mb-3 h-7 w-auto opacity-90" />
+                      <p className="text-sm font-semibold text-ink">Your trail map is empty</p>
+                      <p className="mt-1 text-xs text-muted">
+                        Tap the map, search a place, or drop a .gpx file.
+                      </p>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <ul className="divide-y divide-rule">
+                  {spots.map((s) => {
+                    const visited = s.visit_count > 0;
+                    const hasPreview = Boolean(s.primary_preview_coords?.length);
+                    return (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          onMouseEnter={() => setHoveredSpotId(s.id)}
+                          onMouseLeave={() =>
+                            setHoveredSpotId((cur) => (cur === s.id ? null : cur))
+                          }
+                          onClick={() => {
+                            if (savingRef.current || saveAttempt) {
+                              return;
+                            }
+                            abandonDraft();
+                            setMovingPin(null);
+                            setActiveTrackId(null);
+                            setScrubPoint(null);
+                            setSelectedId(s.id);
+                            if (s.track_count === 0) {
+                              setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
+                            }
+                          }}
+                          className="flex w-full items-center gap-3 rounded-xl px-2.5 py-3 text-left transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-fog active:scale-[0.99]"
                         >
-                          {s.visit_count > 0 ? (
-                            <Check className="h-3 w-3" />
-                          ) : s.track_count > 0 ? (
-                            <Route className="h-3 w-3" />
-                          ) : (
-                            <MapPin className="h-3 w-3" />
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="truncate text-sm font-medium text-[#18181B]">
-                              {s.title}
-                            </span>
-                            {s.last_rating !== null && s.last_rating !== undefined && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-amber-700">
-                                <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
-                                {s.last_rating}
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-[15px] font-semibold tracking-tight text-ink">
+                                {s.title}
                               </span>
-                            )}
-                          </span>
-                          {s.location_label && (
-                            <span className="block truncate text-[11px] text-[#71717A]">
-                              {s.location_label}
+                              {s.last_rating !== null && s.last_rating !== undefined && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium tabular-nums text-amber-800">
+                                  <Star className="h-3 w-3 fill-amber text-amber" />
+                                  {s.last_rating}
+                                </span>
+                              )}
                             </span>
-                          )}
-                          {s.track_count > 0 &&
+                            <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                              {visited ? (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-pine">
+                                  <Check className="h-3 w-3" strokeWidth={2.75} />
+                                  Visited
+                                </span>
+                              ) : (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 text-subtle">
+                                  <MapPin className="h-3 w-3" />
+                                  To explore
+                                </span>
+                              )}
+                              {s.location_label && (
+                                <>
+                                  <span aria-hidden="true" className="text-subtle">
+                                    ·
+                                  </span>
+                                  <span className="truncate">{s.location_label}</span>
+                                </>
+                              )}
+                            </span>
+                            {s.track_count > 0 &&
                             s.primary_distance_m !== null &&
-                            s.primary_distance_m !== undefined && (
-                              <span className="mt-0.5 block truncate font-mono text-[11px] font-medium tabular-nums text-[#1F5E3B]">
+                            s.primary_distance_m !== undefined ? (
+                              <span className="mt-1 block truncate font-mono text-xs font-medium tabular-nums text-pine">
                                 {formatDistance(s.primary_distance_m)}
                                 {s.primary_elevation_gain_m !== null &&
                                   s.primary_elevation_gain_m !== undefined &&
                                   ` · +${formatElevation(s.primary_elevation_gain_m)}`}
-                                {s.track_count > 1 && ` · ${s.track_count} tracks`}
+                                {s.track_count > 1 && ` · ${s.track_count} routes`}
                               </span>
+                            ) : (
+                              s.summary && (
+                                <span className="mt-1 block truncate text-xs text-subtle">
+                                  {s.summary}
+                                </span>
+                              )
                             )}
-                          {s.summary && (
-                            <span className="block truncate text-xs text-[#52525B]">
-                              {s.summary}
-                            </span>
+                          </span>
+                          {hasPreview && s.primary_preview_coords && (
+                            <RouteTrace coords={s.primary_preview_coords} latitude={s.lat} />
                           )}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
