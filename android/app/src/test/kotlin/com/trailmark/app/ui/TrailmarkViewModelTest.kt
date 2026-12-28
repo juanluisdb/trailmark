@@ -1,6 +1,7 @@
 package com.trailmark.app.ui
 
 import androidx.lifecycle.viewModelScope
+import com.trailmark.app.data.PersistedDraftSave
 import com.trailmark.app.data.ScopedAuthInterceptor
 import com.trailmark.app.data.ServerConfig
 import com.trailmark.app.data.SettingsRepository
@@ -72,9 +73,11 @@ class TrailmarkViewModelTest {
 
     private class FakeSettingsRepo(
         private val gate: CompletableDeferred<ServerConfig>,
+        initialPendingDraft: PersistedDraftSave? = null,
     ) : SettingsRepository {
         private val _current = MutableStateFlow(ServerConfig())
         override val current: StateFlow<ServerConfig> = _current.asStateFlow()
+        private var persistedDraft: PersistedDraftSave? = initialPendingDraft
 
         override val configFlow: Flow<ServerConfig> = flow {
             awaitLoaded()
@@ -89,6 +92,18 @@ class TrailmarkViewModelTest {
 
         override suspend fun update(serverUrl: String, apiToken: String) {
             _current.value = ServerConfig(serverUrl, apiToken)
+        }
+
+        override suspend fun loadPendingDraftSave(): PersistedDraftSave? = persistedDraft
+
+        override suspend fun savePendingDraftSave(pending: PersistedDraftSave) {
+            persistedDraft = pending
+        }
+
+        override suspend fun clearPendingDraftSave(requestId: String?) {
+            if (requestId == null || persistedDraft?.requestId == requestId) {
+                persistedDraft = null
+            }
         }
     }
 
@@ -421,6 +436,150 @@ class TrailmarkViewModelTest {
             vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
             assertTrue(vm.createSpotFromDraft("Original", null, "", setOf("weekends"), null))
             assertEquals("Saved \"Original\"", vm.state.value.snackbar?.message)
+        }
+    }
+
+    @Test
+    fun coldRestart_afterLostSaveResponseRestoresDraftAndReplaysSameRequestId() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val creations = mutableListOf<RecordedRequest>()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/spot-creations/") == true -> synchronized(creations) {
+                        creations += request
+                        if (creations.size == 1) {
+                            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                        } else {
+                            json(
+                                """{"id":"saved","title":"Mist Ridge","location_label":"Pyrenees","lat":42.4,"lng":2.8,"summary":"Foggy ridge","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":["weekends"],"links":[{"id":"l1","spot_id":"saved","url":"https://example.com/mist","kind":"web","title":null,"labels":["route"],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"visits":[],"tracks":[]}""",
+                                200,
+                            )
+                        }
+                    }
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val settings = FakeSettingsRepo(
+                CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))),
+            )
+            val client = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+            val api = TrailmarkApi(client) { settings.awaitLoaded() }
+
+            val vm1 = model(api, settings)
+            vm1.state.first { !it.isLoading }
+            vm1.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertFalse(
+                vm1.createSpotFromDraft(
+                    title = "Mist Ridge",
+                    locationLabel = "Pyrenees",
+                    summary = "Foggy ridge",
+                    listIds = setOf("weekends"),
+                    initialLink = DraftLinkSeed("https://example.com/mist", labels = listOf("route")),
+                ),
+            )
+            val persisted = settings.loadPendingDraftSave()
+            assertTrue(persisted != null)
+
+            // Simulate full process death and cold restart with a brand-new ViewModel reading the same store.
+            val vm2 = model(api, settings)
+            val restored = vm2.state.first { it.sheetState is SheetState.Draft }
+            val restoredSheet = restored.sheetState as SheetState.Draft
+            assertEquals(persisted!!.requestId, restoredSheet.pendingSave?.requestId?.toString())
+            assertEquals("Mist Ridge", restoredSheet.draft.title)
+            assertEquals(setOf("weekends"), restoredSheet.draft.listIds)
+            assertEquals("https://example.com/mist", restoredSheet.draft.initialLink?.url)
+
+            assertTrue(vm2.createSpotFromDraft("Ignored", null, "", emptySet(), null))
+            val detail = vm2.state.value.sheetState as SheetState.Detail
+            assertEquals("saved", (detail.loadState as DetailLoadState.Loaded).detail.id)
+            assertEquals(null, settings.loadPendingDraftSave())
+
+            val (first, replay) = synchronized(creations) {
+                assertEquals(2, creations.size)
+                creations[0] to creations[1]
+            }
+            assertEquals(first.path, replay.path)
+            assertEquals(
+                Json.parseToJsonElement(first.body.readUtf8()),
+                Json.parseToJsonElement(replay.body.readUtf8()),
+            )
+        }
+    }
+
+    @Test
+    fun coldRestart_dismissingRestoredDraftClearsPersistenceAndRefusesDifferentServer() = runTest(testDispatcher) {
+        MockWebServer().use { original ->
+            MockWebServer().use { replacement ->
+                original.dispatcher = responding { request ->
+                    if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                        MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    } else {
+                        incidentalResponse(request)
+                    }
+                }
+                val replacementHits = AtomicInteger()
+                replacement.dispatcher = responding { request ->
+                    if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                        replacementHits.incrementAndGet()
+                    }
+                    incidentalResponse(request)
+                }
+
+                val settings = FakeSettingsRepo(
+                    CompletableDeferred(ServerConfig(original.url("/").toString().trimEnd('/'))),
+                )
+                val client = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+                val api = TrailmarkApi(client) { settings.awaitLoaded() }
+
+                val vm1 = model(api, settings)
+                vm1.state.first { !it.isLoading }
+                vm1.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+                assertFalse(vm1.createSpotFromDraft("Original", null, "", emptySet(), null))
+                assertTrue(settings.loadPendingDraftSave() != null)
+
+                settings.update(replacement.url("/").toString().trimEnd('/'), "")
+                val vm2 = model(api, settings)
+                vm2.state.first { it.sheetState is SheetState.Draft }
+                assertFalse(vm2.createSpotFromDraft("Original", null, "", emptySet(), null))
+                assertEquals(0, replacementHits.get())
+                assertEquals(
+                    "Switch back to the original server to finish saving this spot",
+                    vm2.state.value.snackbar?.message,
+                )
+
+                vm2.dismissDraft()
+                runCurrent()
+                assertEquals(null, settings.loadPendingDraftSave())
+
+                val vm3 = model(api, settings)
+                vm3.state.first { !it.isLoading }
+                assertEquals(SheetState.SpotList, vm3.state.value.sheetState)
+            }
+        }
+    }
+
+    @Test
+    fun firstDraftSave_terminalRejectionClearsPersistedDraft() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            server.dispatcher = responding { request ->
+                if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                    failure(404, "list not found")
+                } else {
+                    incidentalResponse(request)
+                }
+            }
+            val settings = FakeSettingsRepo(
+                CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))),
+            )
+            val api = TrailmarkApi(OkHttpClient.Builder().retryOnConnectionFailure(false).build()) {
+                settings.awaitLoaded()
+            }
+            val vm = model(api, settings)
+            vm.state.first { !it.isLoading }
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertFalse(vm.createSpotFromDraft("Original", null, "", setOf("missing"), null))
+            assertEquals(null, settings.loadPendingDraftSave())
         }
     }
 

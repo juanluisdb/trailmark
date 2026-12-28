@@ -22,7 +22,15 @@ import { api, uploadTrackGpx } from './api/client';
 import type { SpotDetail, SpotSummary, TrackBBox, TrackPoint } from './api/client';
 import { invalidateJournal, listsQuery, spotQuery, spotsQuery } from './api/queries';
 import type { VisitFilter } from './api/queries';
-import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './api/saveSpot';
+import {
+  attachToSpot,
+  beginSpotSave,
+  clearPendingSpotSave,
+  createSpot,
+  loadPendingSpotSave,
+  persistPendingSpotSave,
+  retrySpotAttachments,
+} from './api/saveSpot';
 import type { AttachmentResult, SpotSaveAttempt } from './api/saveSpot';
 import { AuthGate } from './components/AuthGate';
 import { DraftSpotForm } from './components/DraftSpotForm';
@@ -74,26 +82,46 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
+  const [initialRecovered] = useState<SpotSaveAttempt | null>(() => loadPendingSpotSave());
+
   const [mapView, setMapView] = useState<MapViewId>('map');
   const [terrain3d, setTerrain3d] = useState(false);
   const [showAllTracks, setShowAllTracks] = useState(false);
-  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
+  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(() => Boolean(initialRecovered));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredSpotId, setHoveredSpotId] = useState<string | null>(null);
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [scrubPoint, setScrubPoint] = useState<TrackPoint | null>(null);
   const [movingPin, setMovingPin] = useState<{ lat: number; lng: number } | null>(null);
 
-  const [draft, setDraft] = useState<DraftState | null>(null);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftLocationLabel, setDraftLocationLabel] = useState('');
-  const [draftSummary, setDraftSummary] = useState('');
-  const [draftLinkUrl, setDraftLinkUrl] = useState('');
-  const [draftAttachListId, setDraftAttachListId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<DraftState | null>(() =>
+    initialRecovered
+      ? {
+          lat: initialRecovered.body.lat,
+          lng: initialRecovered.body.lng,
+          rawCoords: { lat: initialRecovered.body.lat, lng: initialRecovered.body.lng },
+          snappedCoords: null,
+          snappedTitle: null,
+          usingSnapped: false,
+          reverseSuggestion: null,
+        }
+      : null,
+  );
+  const [draftTitle, setDraftTitle] = useState(() => initialRecovered?.body.title ?? '');
+  const [draftLocationLabel, setDraftLocationLabel] = useState(
+    () => initialRecovered?.body.location_label ?? '',
+  );
+  const [draftSummary, setDraftSummary] = useState(() => initialRecovered?.body.summary ?? '');
+  const [draftLinkUrl, setDraftLinkUrl] = useState(
+    () => initialRecovered?.body.links?.[0]?.url ?? '',
+  );
+  const [draftAttachListId, setDraftAttachListId] = useState<string | null>(
+    () => initialRecovered?.body.list_ids?.[0] ?? null,
+  );
   const [creatingSpot, setCreatingSpot] = useState(false);
   const [attachingGpx, setAttachingGpx] = useState(false);
   const [isDraggingGpx, setIsDraggingGpx] = useState(false);
-  const [saveAttempt, setSaveAttempt] = useState<SpotSaveAttempt | null>(null);
+  const [saveAttempt, setSaveAttempt] = useState<SpotSaveAttempt | null>(() => initialRecovered);
   const [saveConflict, setSaveConflict] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     Record<string, AttachmentResult | 'saving'>
@@ -170,6 +198,7 @@ export function App() {
 
   const abandonDraft = useCallback(() => {
     reverseAbortRef.current?.abort();
+    clearPendingSpotSave();
     setSaveAttempt(null);
     setSaveConflict(false);
     setDraft(null);
@@ -424,6 +453,7 @@ export function App() {
     savingRef.current = true;
     setCreatingSpot(true);
     reverseAbortRef.current?.abort();
+    let attempt: SpotSaveAttempt | null = null;
     try {
       const gpxAttachment = draft.gpxFile
         ? {
@@ -433,7 +463,7 @@ export function App() {
           }
         : null;
       const trimmedLinkUrl = draftLinkUrl.trim();
-      const attempt =
+      attempt =
         saveAttempt ??
         beginSpotSave(
           {
@@ -450,12 +480,16 @@ export function App() {
           { gpx: gpxAttachment },
         );
 
+      persistPendingSpotSave(attempt);
       const result = await createSpot(attempt);
       switch (result.kind) {
         case 'unknown':
           setSaveAttempt(result.attempt);
           return;
         case 'unsupported':
+          if (!saveAttempt) {
+            clearPendingSpotSave();
+          }
           notifyError('This server version cannot save spots from this web client.');
           return;
         case 'conflict':
@@ -463,6 +497,9 @@ export function App() {
           setSaveConflict(true);
           return;
         case 'too-large':
+          if (!saveAttempt) {
+            clearPendingSpotSave();
+          }
           notifyError(
             saveAttempt
               ? 'The server rejected the retry. Check the journal before discarding this draft.'
@@ -470,6 +507,9 @@ export function App() {
           );
           return;
         case 'rejected':
+          if (!saveAttempt) {
+            clearPendingSpotSave();
+          }
           notifyError(
             result.message ?? 'Could not save spot. Check your session, title and coordinates.',
           );
@@ -486,6 +526,8 @@ export function App() {
         notifyError(
           'Spot saved, but this server version ignored initial lists or links. Add them in spot details or update the server.',
         );
+      } else if (attempt.hadGpxBeforeReload && !attempt.attachments.gpx) {
+        toast.success(`Saved "${spot.title}". Re-attach your GPX file from spot details.`);
       } else {
         toast.success(`Saved "${spot.title}"`);
       }
@@ -497,6 +539,9 @@ export function App() {
         void saveAttachments(spot, attempt.attachments);
       }
     } catch {
+      if (attempt) {
+        setSaveAttempt(attempt);
+      }
       notifyError('Could not finish saving. Check your connection and try again.');
     } finally {
       savingRef.current = false;
@@ -973,6 +1018,7 @@ export function App() {
             creating={creatingSpot}
             attachingToExisting={attachingGpx}
             recovery={saveConflict ? 'conflict' : saveAttempt ? 'unknown' : null}
+            gpxLostAfterReload={Boolean(saveAttempt?.hadGpxBeforeReload)}
             onTitleChange={setDraftTitle}
             onClearLocationLabel={() => setDraftLocationLabel('')}
             onLinkUrlChange={setDraftLinkUrl}

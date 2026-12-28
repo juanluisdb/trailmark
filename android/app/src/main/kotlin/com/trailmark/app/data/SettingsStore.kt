@@ -15,7 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
+import java.util.UUID
 
 private val Context.trailmarkDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "trailmark_settings",
@@ -26,11 +30,31 @@ interface SettingsRepository {
     val configFlow: Flow<ServerConfig>
     suspend fun awaitLoaded(): ServerConfig
     suspend fun update(serverUrl: String, apiToken: String)
+    suspend fun loadPendingDraftSave(): PersistedDraftSave?
+    suspend fun savePendingDraftSave(pending: PersistedDraftSave)
+    suspend fun clearPendingDraftSave(requestId: String? = null)
+}
+
+private val pendingDraftJson = Json { ignoreUnknownKeys = true }
+
+internal fun encodePersistedDraftSave(pending: PersistedDraftSave): String =
+    pendingDraftJson.encodeToString(pending)
+
+internal fun decodePersistedDraftSave(raw: String): PersistedDraftSave? {
+    val parsed = runCatching { pendingDraftJson.decodeFromString<PersistedDraftSave>(raw) }.getOrNull()
+        ?: return null
+    val valid = runCatching { UUID.fromString(parsed.requestId) }.isSuccess &&
+        parsed.serverUrl.toHttpUrlOrNull() != null &&
+        parsed.payload.title.isNotBlank() &&
+        parsed.payload.lat.isFinite() &&
+        parsed.payload.lng.isFinite()
+    return if (valid) parsed else null
 }
 
 class SettingsStore(private val context: Context) : SettingsRepository {
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val apiTokenKey = stringPreferencesKey("api_token")
+    private val pendingDraftSaveKey = stringPreferencesKey("pending_draft_save")
 
     private val _current = MutableStateFlow(ServerConfig())
     override val current: StateFlow<ServerConfig> = _current.asStateFlow()
@@ -68,5 +92,41 @@ class SettingsStore(private val context: Context) : SettingsRepository {
         val config = ServerConfig(serverUrl = cleanedUrl, apiToken = cleanedToken)
         _current.value = config
         loaded.complete(config)
+    }
+
+    override suspend fun loadPendingDraftSave(): PersistedDraftSave? {
+        val raw = context.trailmarkDataStore.data
+            .catch { err ->
+                if (err is IOException) emit(emptyPreferences()) else throw err
+            }
+            .first()[pendingDraftSaveKey]
+            ?: return null
+        val parsed = decodePersistedDraftSave(raw)
+        if (parsed == null) {
+            clearPendingDraftSave()
+            return null
+        }
+        return parsed
+    }
+
+    override suspend fun savePendingDraftSave(pending: PersistedDraftSave) {
+        val encoded = encodePersistedDraftSave(pending)
+        context.trailmarkDataStore.edit { prefs ->
+            prefs[pendingDraftSaveKey] = encoded
+        }
+    }
+
+    override suspend fun clearPendingDraftSave(requestId: String?) {
+        context.trailmarkDataStore.edit { prefs ->
+            if (requestId == null) {
+                prefs.remove(pendingDraftSaveKey)
+                return@edit
+            }
+            val raw = prefs[pendingDraftSaveKey] ?: return@edit
+            val storedId = decodePersistedDraftSave(raw)?.requestId
+            if (storedId == null || storedId == requestId) {
+                prefs.remove(pendingDraftSaveKey)
+            }
+        }
     }
 }

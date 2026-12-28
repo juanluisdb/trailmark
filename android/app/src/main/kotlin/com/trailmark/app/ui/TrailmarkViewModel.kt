@@ -11,6 +11,7 @@ import com.trailmark.app.data.CreateVisitRequest
 import com.trailmark.app.data.GeocodeResult
 import com.trailmark.app.data.GpxPreview
 import com.trailmark.app.data.PatchField
+import com.trailmark.app.data.PersistedDraftSave
 import com.trailmark.app.data.ServerConfig
 import com.trailmark.app.data.SettingsRepository
 import com.trailmark.app.data.SpotDetail
@@ -43,6 +44,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
 import java.util.UUID
 
 enum class VisitFilter(val label: String) {
@@ -80,6 +83,7 @@ data class DraftSave(
     val server: HttpUrl,
     val payload: CreateSpotRequest,
     val gpx: DraftGpxSeed? = null,
+    val hadGpxBeforeRestart: Boolean = false,
 )
 
 data class PendingShareLink(
@@ -230,6 +234,7 @@ class TrailmarkViewModel(
 
     init {
         viewModelScope.launch {
+            var restoredDraft = false
             settingsStore.configFlow.collect { config ->
                 val changed = config != _state.value.serverConfig
                 _state.update {
@@ -239,9 +244,70 @@ class TrailmarkViewModel(
                         it.copy(serverConfig = config)
                     }
                 }
+                if (!restoredDraft) {
+                    restoredDraft = true
+                    restorePendingDraftSave()
+                }
                 if (changed || _state.value.isLoading) {
                     refreshAll()
                 }
+            }
+        }
+    }
+
+    private suspend fun restorePendingDraftSave() {
+        val persisted = try {
+            settingsStore.loadPendingDraftSave()
+        } catch (_: IOException) {
+            return
+        } ?: return
+        val requestId = runCatching { UUID.fromString(persisted.requestId) }.getOrNull() ?: run {
+            try {
+                settingsStore.clearPendingDraftSave(persisted.requestId)
+            } catch (_: IOException) {
+            }
+            return
+        }
+        val server = persisted.serverUrl.toHttpUrlOrNull() ?: run {
+            try {
+                settingsStore.clearPendingDraftSave(persisted.requestId)
+            } catch (_: IOException) {
+            }
+            return
+        }
+        val payload = persisted.payload
+        val recoveredSave = DraftSave(
+            requestId = requestId,
+            server = server,
+            payload = payload,
+            gpx = null,
+            hadGpxBeforeRestart = persisted.hadGpx,
+        )
+        val recoveredDraft = DraftSpot(
+            coords = LatLng(payload.lat, payload.lng),
+            title = payload.title,
+            locationLabel = payload.locationLabel,
+            summary = payload.summary.orEmpty(),
+            listIds = payload.listIds.toSet(),
+            initialLink = payload.links.firstOrNull()?.let {
+                DraftLinkSeed(url = it.url, title = it.title, labels = it.labels.orEmpty())
+            },
+        )
+        _state.update { current ->
+            if (current.sheetState !is SheetState.SpotList ||
+                current.pendingShareLink != null ||
+                current.awaitingMapPickForShare != null ||
+                sharedGpxJob?.isActive == true
+            ) {
+                current
+            } else {
+                current.copy(
+                    sheetState = SheetState.Draft(
+                        draft = recoveredDraft,
+                        pendingSave = recoveredSave,
+                    ),
+                    flyTo = nextFlyTo(recoveredDraft.coords, zoom = 14.0),
+                )
             }
         }
     }
@@ -479,6 +545,7 @@ class TrailmarkViewModel(
     }
 
     fun onMapPick(event: MapPickEvent) {
+        if ((_state.value.sheetState as? SheetState.Draft)?.pendingSave != null) return
         val shareSeed = _state.value.awaitingMapPickForShare
         val coords = event.snappedPlace?.coords ?: event.rawCoords
         val snappedTitle = event.snappedPlace?.title.orEmpty()
@@ -526,7 +593,16 @@ class TrailmarkViewModel(
     }
 
     fun dismissDraft() {
+        val pendingRequestId = (_state.value.sheetState as? SheetState.Draft)?.pendingSave?.requestId?.toString()
         _state.update { it.copy(sheetState = SheetState.SpotList, awaitingMapPickForShare = null) }
+        if (pendingRequestId != null) {
+            viewModelScope.launch {
+                try {
+                    settingsStore.clearPendingDraftSave(pendingRequestId)
+                } catch (_: IOException) {
+                }
+            }
+        }
     }
 
     suspend fun createSpotFromDraft(
@@ -574,6 +650,20 @@ class TrailmarkViewModel(
         _state.update { it.copy(sheetState = sheet.copy(pendingSave = save, isSaving = true)) }
 
         try {
+            if (sheet.pendingSave == null) {
+                try {
+                    settingsStore.savePendingDraftSave(
+                        PersistedDraftSave(
+                            requestId = save.requestId.toString(),
+                            serverUrl = save.server.toString(),
+                            payload = save.payload,
+                            hadGpx = save.gpx != null,
+                        ),
+                    )
+                } catch (_: IOException) {
+                    // Disk persistence is best-effort; in-memory recovery still works.
+                }
+            }
             return when (val created = api.createSpot(save.requestId, save.payload, save.server)) {
                 is ApiResult.Failure -> {
                     if (activeDraftSave(save)) {
@@ -583,6 +673,10 @@ class TrailmarkViewModel(
                             else -> false
                         }
                         if (sheet.pendingSave == null && rejected) {
+                            try {
+                                settingsStore.clearPendingDraftSave(save.requestId.toString())
+                            } catch (_: IOException) {
+                            }
                             _state.update {
                                 val active = it.sheetState as SheetState.Draft
                                 it.copy(sheetState = active.copy(pendingSave = null))
@@ -592,6 +686,10 @@ class TrailmarkViewModel(
                     false
                 }
                 is ApiResult.Success -> {
+                    try {
+                        settingsStore.clearPendingDraftSave(save.requestId.toString())
+                    } catch (_: IOException) {
+                    }
                     finishDraftSave(save, created.data, created = created.statusCode == 201)
                     true
                 }
@@ -628,11 +726,12 @@ class TrailmarkViewModel(
         refreshAll(reloadActiveDetail = false)
         val gpx = save.gpx
         if (gpx == null) {
-            if (droppedInitialFields) {
-                showNotice("Saved spot, but this server version ignored initial lists or links")
-            } else {
-                showNotice("Saved \"${spot.title}\"")
+            val message = when {
+                droppedInitialFields -> "Saved spot, but this server version ignored initial lists or links"
+                save.hadGpxBeforeRestart -> "Saved \"${spot.title}\". Re-attach your GPX file from spot details."
+                else -> "Saved \"${spot.title}\""
             }
+            showNotice(message)
             return
         }
 

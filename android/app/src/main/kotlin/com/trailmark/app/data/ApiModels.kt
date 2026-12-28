@@ -198,6 +198,14 @@ data class CreateSpotRequest(
     val links: List<CreateLinkRequest> = emptyList(),
 )
 
+@Serializable
+data class PersistedDraftSave(
+    @SerialName("request_id") val requestId: String,
+    @SerialName("server_url") val serverUrl: String,
+    val payload: CreateSpotRequest,
+    @SerialName("had_gpx") val hadGpx: Boolean = false,
+)
+
 data class UpdateSpotRequest(
     val title: String? = null,
     val locationLabel: PatchField<String> = PatchField.Missing,
