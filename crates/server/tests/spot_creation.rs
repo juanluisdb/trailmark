@@ -123,10 +123,17 @@ async fn invalid_request_id_is_a_documented_validation_error() {
     assert_eq!(body["code"], "validation_error");
     let (_, schema) = send(&api, Method::GET, "/openapi.json", Value::Null).await;
     let responses = &schema["paths"]["/api/v1/spot-creations/{request_id}"]["put"]["responses"];
-    for code in ["200", "201", "400", "401", "409"] {
+    for code in ["200", "201", "400", "401", "404", "409"] {
         assert!(
             responses[code].is_object(),
             "missing documented response {code}"
+        );
+    }
+    let post_responses = &schema["paths"]["/api/v1/spots"]["post"]["responses"];
+    for code in ["201", "400", "401", "404", "409"] {
+        assert!(
+            post_responses[code].is_object(),
+            "missing documented POST response {code}"
         );
     }
 }
@@ -167,7 +174,7 @@ async fn oversized_creation_rejects_before_reserving_the_request_id() {
 #[tokio::test]
 async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
     let api = app(Storage::open_in_memory().unwrap());
-    let (list_status, list) = send(
+    let (list_status, list_a) = send(
         &api,
         Method::POST,
         "/api/v1/lists",
@@ -175,7 +182,17 @@ async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
     )
     .await;
     assert_eq!(list_status, StatusCode::CREATED);
-    let list_id = list["id"].as_str().unwrap();
+    let list_a_id = list_a["id"].as_str().unwrap();
+
+    let (list_b_status, list_b) = send(
+        &api,
+        Method::POST,
+        "/api/v1/lists",
+        json!({"name":"Weekends"}),
+    )
+    .await;
+    assert_eq!(list_b_status, StatusCode::CREATED);
+    let list_b_id = list_b["id"].as_str().unwrap();
 
     let key = Uuid::now_v7();
     let path = format!("/api/v1/spot-creations/{key}");
@@ -183,7 +200,7 @@ async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
         "title": "Puig Ou",
         "lat": 42.24,
         "lng": 1.70,
-        "list_ids": [list_id],
+        "list_ids": [list_a_id, list_b_id],
         "links": [
             { "url": "https://www.wikiloc.com/hiking-trails/puig-ou-1", "title": "Main loop", "labels": ["route"] }
         ]
@@ -191,7 +208,16 @@ async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
 
     let (status, created) = send(&api, Method::PUT, &path, payload.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(created["list_ids"], json!([list_id]));
+    let mut created_lists: Vec<&str> = created["list_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    created_lists.sort();
+    let mut expected_lists = vec![list_a_id, list_b_id];
+    expected_lists.sort();
+    assert_eq!(created_lists, expected_lists);
     assert_eq!(created["links"].as_array().unwrap().len(), 1);
     assert_eq!(created["links"][0]["kind"], "wikiloc");
     assert_eq!(created["links"][0]["labels"], json!(["route"]));
@@ -200,6 +226,19 @@ async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(replayed["id"], created["id"]);
     assert_eq!(replayed["links"].as_array().unwrap().len(), 1);
+
+    let reordered_deduped = json!({
+        "title": "Puig Ou",
+        "lat": 42.24,
+        "lng": 1.70,
+        "list_ids": [list_b_id, list_a_id, list_b_id],
+        "links": [
+            { "url": "https://www.wikiloc.com/hiking-trails/puig-ou-1", "title": "Main loop", "labels": ["route"] }
+        ]
+    });
+    let (status, reordered_replay) = send(&api, Method::PUT, &path, reordered_deduped).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reordered_replay["id"], created["id"]);
 
     let different = json!({
         "title": "Puig Ou",
@@ -217,6 +256,16 @@ async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
 #[tokio::test]
 async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
     let api = app(Storage::open_in_memory().unwrap());
+    let (list_status, list) = send(
+        &api,
+        Method::POST,
+        "/api/v1/lists",
+        json!({"name":"Pyrenees"}),
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::CREATED);
+    let list_id = list["id"].as_str().unwrap();
+
     let key = Uuid::now_v7();
     let path = format!("/api/v1/spot-creations/{key}");
 
@@ -224,7 +273,7 @@ async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
         "title": "Ghost List Spot",
         "lat": 42.24,
         "lng": 1.70,
-        "list_ids": [Uuid::now_v7().to_string()]
+        "list_ids": [list_id, Uuid::now_v7().to_string()]
     });
     assert_eq!(
         send(&api, Method::PUT, &path, missing_list).await.0,
@@ -235,6 +284,7 @@ async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
         "title": "Bad Link Spot",
         "lat": 42.24,
         "lng": 1.70,
+        "list_ids": [list_id],
         "links": [{ "url": "ftp://example.com/nope" }]
     });
     assert_eq!(
@@ -246,6 +296,7 @@ async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
         "title": "Dup Link Spot",
         "lat": 42.24,
         "lng": 1.70,
+        "list_ids": [list_id],
         "links": [
             { "url": "https://example.com/trail" },
             { "url": "https://example.com/trail" }
@@ -258,8 +309,46 @@ async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
 
     let (_, spots) = send(&api, Method::GET, "/api/v1/spots", Value::Null).await;
     assert_eq!(spots["items"], json!([]));
+    let (_, fts_spots) = send(&api, Method::GET, "/api/v1/spots?q=Dup", Value::Null).await;
+    assert_eq!(fts_spots["items"], json!([]));
+    let (_, lists) = send(&api, Method::GET, "/api/v1/lists", Value::Null).await;
+    assert_eq!(lists["items"][0]["spot_count"], 0);
     assert_eq!(
         send(&api, Method::PUT, &path, spot()).await.0,
         StatusCode::CREATED
     );
+}
+
+#[tokio::test]
+async fn post_spots_supports_atomic_composite_lists_and_links() {
+    let api = app(Storage::open_in_memory().unwrap());
+    let (list_status, list) =
+        send(&api, Method::POST, "/api/v1/lists", json!({"name":"Alps"})).await;
+    assert_eq!(list_status, StatusCode::CREATED);
+    let list_id = list["id"].as_str().unwrap();
+
+    let bad = json!({
+        "title": "Ghost Post Spot",
+        "lat": 46.5,
+        "lng": 7.9,
+        "list_ids": [Uuid::now_v7().to_string()]
+    });
+    assert_eq!(
+        send(&api, Method::POST, "/api/v1/spots", bad).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, empty_spots) = send(&api, Method::GET, "/api/v1/spots", Value::Null).await;
+    assert_eq!(empty_spots["items"], json!([]));
+
+    let good = json!({
+        "title": "Eiger Trail",
+        "lat": 46.58,
+        "lng": 8.0,
+        "list_ids": [list_id, list_id],
+        "links": [{ "url": "https://example.com/eiger", "labels": ["route"] }]
+    });
+    let (status, created) = send(&api, Method::POST, "/api/v1/spots", good).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["list_ids"], json!([list_id]));
+    assert_eq!(created["links"].as_array().unwrap().len(), 1);
 }

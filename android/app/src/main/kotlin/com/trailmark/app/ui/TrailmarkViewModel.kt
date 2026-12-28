@@ -592,7 +592,7 @@ class TrailmarkViewModel(
                     false
                 }
                 is ApiResult.Success -> {
-                    finishDraftSave(save, created.data)
+                    finishDraftSave(save, created.data, created = created.statusCode == 201)
                     true
                 }
             }
@@ -611,7 +611,7 @@ class TrailmarkViewModel(
     private fun activeDraftSave(save: DraftSave): Boolean =
         (_state.value.sheetState as? SheetState.Draft)?.pendingSave?.requestId == save.requestId
 
-    private fun finishDraftSave(save: DraftSave, spot: SpotDetail) {
+    private fun finishDraftSave(save: DraftSave, spot: SpotDetail, created: Boolean) {
         if (!activeDraftSave(save)) return
         if (settingsStore.current.value.parsedBaseUrl != save.server) {
             dismissDraft()
@@ -619,12 +619,20 @@ class TrailmarkViewModel(
             return
         }
 
+        val droppedInitialFields = created && (
+            !save.payload.listIds.all { it in spot.listIds } ||
+                spot.links.size < save.payload.links.size
+            )
         detailJob?.cancel()
         _state.update { it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(spot))) }
         refreshAll(reloadActiveDetail = false)
         val gpx = save.gpx
         if (gpx == null) {
-            showNotice("Saved \"${spot.title}\"")
+            if (droppedInitialFields) {
+                showNotice("Saved spot, but this server version ignored initial lists or links")
+            } else {
+                showNotice("Saved \"${spot.title}\"")
+            }
             return
         }
 
@@ -640,7 +648,12 @@ class TrailmarkViewModel(
                 )
             ) {
                 is ApiResult.Failure -> {
-                    showNotice("Saved spot, but failed to attach GPX route (${result.message})")
+                    val detail = if (droppedInitialFields) {
+                        "Saved spot, but server ignored initial lists/links and failed to attach GPX (${result.message})"
+                    } else {
+                        "Saved spot, but failed to attach GPX route (${result.message})"
+                    }
+                    showNotice(detail)
                 }
                 is ApiResult.Success -> {
                     if (settingsStore.current.value.parsedBaseUrl == save.server) {
@@ -657,7 +670,11 @@ class TrailmarkViewModel(
                         refreshAll(reloadActiveDetail = false)
                         loadSpotDetail(spot.id)
                     }
-                    showNotice("Saved \"${spot.title}\"")
+                    if (droppedInitialFields) {
+                        showNotice("Saved spot, but this server version ignored initial lists or links")
+                    } else {
+                        showNotice("Saved \"${spot.title}\"")
+                    }
                 }
             }
         }

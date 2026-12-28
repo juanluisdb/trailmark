@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 sealed class ApiResult<out T> {
-    data class Success<T>(val data: T) : ApiResult<T>()
+    data class Success<T>(val data: T, val statusCode: Int = 200) : ApiResult<T>()
     data class Failure(
         val message: String,
         val statusCode: Int? = null,
@@ -451,7 +451,7 @@ class TrailmarkApi(
                 if (!resp.isSuccessful) {
                     return@withContext parseFailure(resp.code, body)
                 }
-                ApiResult.Success(parse(body))
+                ApiResult.Success(parse(body), resp.code)
             }
         } catch (e: CancellationException) {
             throw e

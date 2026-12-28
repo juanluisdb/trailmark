@@ -78,14 +78,33 @@ describe('idempotent composite spot creation', () => {
       .mockResolvedValueOnce(
         Response.json({ code: 'not_found', message: 'list missing' }, { status: 404 }),
       )
+      .mockResolvedValueOnce(
+        Response.json({ code: 'not_found', message: 'endpoint not found' }, { status: 404 }),
+      )
       .mockResolvedValueOnce(new Response('Not found', { status: 404 }))
       .mockResolvedValueOnce(Response.json(null, { status: 409 }))
       .mockResolvedValueOnce(Response.json(null, { status: 502 }));
     expect(await createSpot(attempt)).toEqual({ kind: 'rejected', message: 'bad link' });
     expect(await createSpot(attempt)).toEqual({ kind: 'rejected', message: 'list missing' });
     expect(await createSpot(attempt)).toEqual({ kind: 'unsupported' });
+    expect(await createSpot(attempt)).toEqual({ kind: 'unsupported' });
     expect(await createSpot(attempt)).toEqual({ kind: 'conflict' });
     expect(await createSpot(attempt)).toEqual({ kind: 'unknown', attempt });
+  });
+
+  it('flags dropped initial lists or links on 201 from an older server but not on 200 replay', async () => {
+    const attempt = beginSpotSave({
+      title: 'Ridge route',
+      lat: 42.375,
+      lng: -0.8125,
+      list_ids: ['weekend-ideas'],
+      links: [{ url: 'https://routes.example/ridge', labels: ['route'] }],
+    });
+    transport
+      .mockResolvedValueOnce(Response.json(spot, { status: 201 }))
+      .mockResolvedValueOnce(Response.json(spot, { status: 200 }));
+    expect(await createSpot(attempt)).toEqual({ kind: 'saved', spot, droppedFields: true });
+    expect(await createSpot(attempt)).toEqual({ kind: 'saved', spot });
   });
 
   it('lets the user shorten an oversized draft', async () => {

@@ -155,11 +155,13 @@ class TrailmarkApiTest {
             server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Spot has been deleted"}"""))
 
             val created = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Success
-            val replay = api.createSpot(key, payload, config.parsedBaseUrl!!)
+            val replay = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Success
             val conflict = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Failure
             assertEquals("spot_42", created.data.id)
             assertEquals(listOf("walks"), created.data.listIds)
-            assertEquals(created, replay)
+            assertEquals(201, created.statusCode)
+            assertEquals(200, replay.statusCode)
+            assertEquals(created.data, replay.data)
             assertEquals(409, conflict.statusCode)
             assertEquals("Spot has been deleted", conflict.message)
             assertEquals(3, server.requestCount)

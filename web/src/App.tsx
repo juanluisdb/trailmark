@@ -478,11 +478,17 @@ export function App() {
           break;
       }
 
-      const { spot } = result;
+      const { spot, droppedFields } = result;
       abandonDraft();
       queryClient.setQueryData(spotQuery(spot.id).queryKey, spot);
       setSelectedId(spot.id);
-      toast.success(`Saved "${spot.title}"`);
+      if (droppedFields) {
+        notifyError(
+          'Spot saved, but this server version ignored initial lists or links. Add them in spot details or update the server.',
+        );
+      } else {
+        toast.success(`Saved "${spot.title}"`);
+      }
 
       void invalidateJournal(queryClient, spot.id).catch(() =>
         notifyError('Could not refresh the journal.'),

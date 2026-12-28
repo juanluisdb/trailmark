@@ -22,7 +22,7 @@ export interface SpotSaveAttempt {
 }
 
 export type SpotCreationResult =
-  | { kind: 'saved'; spot: SpotDetail }
+  | { kind: 'saved'; spot: SpotDetail; droppedFields?: boolean }
   | { kind: 'unknown'; attempt: SpotSaveAttempt }
   | { kind: 'rejected'; message?: string }
   | { kind: 'conflict' | 'unsupported' | 'too-large' };
@@ -59,13 +59,21 @@ export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreation
       body: attempt.body,
     });
     if (response.ok && data?.id) {
-      return { kind: 'saved', spot: data };
+      const requestedListIds = attempt.body.list_ids ?? [];
+      const requestedLinks = attempt.body.links ?? [];
+      const droppedFields =
+        response.status === 201 &&
+        (requestedListIds.some((id) => !data.list_ids.includes(id)) ||
+          data.links.length < requestedLinks.length);
+      return { kind: 'saved', spot: data, ...(droppedFields && { droppedFields: true }) };
     }
     if (response.status === 405) {
       return { kind: 'unsupported' };
     }
     if (response.status === 404) {
-      if (error?.code === 'not_found') {
+      // Trailmark's `/api/{*rest}` fallback returns JSON `{ code: 'not_found', message: 'endpoint not found' }`
+      // when an older server lacks `PUT /api/v1/spot-creations/{request_id}`.
+      if (error?.code === 'not_found' && error.message !== 'endpoint not found') {
         return { kind: 'rejected', ...(error.message && { message: error.message }) };
       }
       return { kind: 'unsupported' };

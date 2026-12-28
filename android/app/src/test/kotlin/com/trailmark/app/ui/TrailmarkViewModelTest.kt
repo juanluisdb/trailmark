@@ -355,6 +355,76 @@ class TrailmarkViewModelTest {
     }
 
     @Test
+    fun firstDraftSave_rejectedForMissingListOrConflictAllowsCorrection() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val creations = mutableListOf<RecordedRequest>()
+            server.dispatcher = responding { request ->
+                if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                    synchronized(creations) {
+                        creations += request
+                        when (creations.size) {
+                            1 -> failure(404, "list not found")
+                            2 -> failure(409, "duplicate link")
+                            else -> json(savedSpot, 201)
+                        }
+                    }
+                } else {
+                    incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertFalse(vm.createSpotFromDraft("Original", null, "", setOf("missing"), null))
+            assertEquals(null, (vm.state.value.sheetState as SheetState.Draft).pendingSave)
+            assertEquals("list not found", vm.state.value.snackbar?.message)
+
+            assertFalse(vm.createSpotFromDraft("Original", null, "", emptySet(), DraftLinkSeed("https://example.com/a")))
+            assertEquals(null, (vm.state.value.sheetState as SheetState.Draft).pendingSave)
+            assertEquals("duplicate link", vm.state.value.snackbar?.message)
+
+            assertTrue(vm.createSpotFromDraft("Corrected", null, "", emptySet(), null))
+            synchronized(creations) {
+                assertEquals(3, creations.size)
+                assertEquals(3, creations.map { it.path }.toSet().size)
+            }
+        }
+    }
+
+    @Test
+    fun compositeCreate_warnsWhenOlderServerDropsListsOrLinksOn201ButNotOn200Replay() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val creations = AtomicInteger()
+            server.dispatcher = responding { request ->
+                if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                    if (creations.incrementAndGet() == 1) {
+                        json(savedSpot, 201)
+                    } else {
+                        json(savedSpot, 200)
+                    }
+                } else {
+                    incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertTrue(vm.createSpotFromDraft("Original", null, "", setOf("weekends"), null))
+            assertEquals(
+                "Saved spot, but this server version ignored initial lists or links",
+                vm.state.value.snackbar?.message,
+            )
+
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertTrue(vm.createSpotFromDraft("Original", null, "", setOf("weekends"), null))
+            assertEquals("Saved \"Original\"", vm.state.value.snackbar?.message)
+        }
+    }
+
+    @Test
     fun retryDraft_refusesToSendAnUnconfirmedSaveToADifferentServer() = runTest(testDispatcher) {
         MockWebServer().use { original ->
             MockWebServer().use { replacement ->
@@ -846,7 +916,7 @@ class TrailmarkViewModelTest {
         """{"items":[{"id":"$id","title":"Ridgeline","lat":42.4,"lng":2.8,"list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}]}""",
     )
 
-    private fun json(body: String) = MockResponse().setResponseCode(200).setBody(body)
+    private fun json(body: String, code: Int = 200) = MockResponse().setResponseCode(code).setBody(body)
 
     private fun failure(status: Int, message: String) =
         MockResponse().setResponseCode(status).setBody("""{"message":"$message"}""")
