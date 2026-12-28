@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   DialogClose,
   DialogContent,
@@ -18,20 +18,26 @@ import {
   Move,
   Navigation,
   Pencil,
+  Plus,
+  Star,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '../api/client';
-import type { List, SpotDetail, SpotStatus } from '../api/client';
+import type { List, SpotDetail, TrackPoint } from '../api/client';
 import { buildExternalMapsUrl } from '../lib/links';
 import { LinkSection } from './LinkSection';
+import { TrackSection } from './TrackSection';
 import { VisitSection } from './VisitSection';
 
 interface SpotDetailDrawerProps {
   spot: SpotDetail;
   allLists: Array<List>;
   movingPin: { lat: number; lng: number } | null;
+  activeTrackId: string | null;
+  onSelectTrack: (trackId: string) => void;
+  onHoverTrackPoint: (point: TrackPoint | null) => void;
   onStartMovePin: () => void;
   onCancelMovePin: () => void;
   onSaveMovePin: () => Promise<void>;
@@ -45,6 +51,9 @@ export function SpotDetailDrawer({
   spot,
   allLists,
   movingPin,
+  activeTrackId,
+  onSelectTrack,
+  onHoverTrackPoint,
   onStartMovePin,
   onCancelMovePin,
   onSaveMovePin,
@@ -61,8 +70,11 @@ export function SpotDetailDrawer({
 
   const [copiedCoords, setCopiedCoords] = useState(false);
   const [savingPin, setSavingPin] = useState(false);
+  const [markingVisited, setMarkingVisited] = useState(false);
+  const [addingVisit, setAddingVisit] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingSpot, setDeletingSpot] = useState(false);
+  const visitAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const handleSaveHeader = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,20 +128,54 @@ export function SpotDetailDrawer({
     }
   };
 
-  const handleStatusChange = async (next: SpotStatus) => {
+  const handleBeenHere = async () => {
+    if (markingVisited) {
+      return;
+    }
+    setMarkingVisited(true);
     try {
-      const { error } = await api.PATCH('/api/v1/spots/{id}', {
+      const { data, error } = await api.POST('/api/v1/spots/{id}/visits', {
         params: { path: { id: spot.id } },
-        body: { status: next },
+        body: { visited_on: null, track_id: null, rating: null, notes: '' },
       });
-      if (error) {
-        onError('Could not update spot status.');
+      if (error || !data) {
+        onError('Could not mark spot as visited.');
         return;
       }
       await onChanged();
+      toast.success(`Marked "${spot.title}" visited`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void (async () => {
+              try {
+                const { error: delErr } = await api.DELETE('/api/v1/visits/{visit_id}', {
+                  params: { path: { visit_id: data.id } },
+                });
+                if (delErr) {
+                  onError('Could not undo visit.');
+                  return;
+                }
+                await onChanged();
+              } catch {
+                onError('Network error while undoing visit.');
+              }
+            })();
+          },
+        },
+      });
     } catch {
-      onError('Network error while updating spot status.');
+      onError('Network error while marking spot visited.');
+    } finally {
+      setMarkingVisited(false);
     }
+  };
+
+  const openVisitComposer = () => {
+    setAddingVisit(true);
+    window.requestAnimationFrame(() => {
+      visitAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const handleToggleList = async (listId: string) => {
@@ -342,26 +388,70 @@ export function SpotDetailDrawer({
               </a>
             </div>
 
-            <div className="mt-3 flex gap-1.5" role="group" aria-label="Spot status">
-              {(['want_to_go', 'done', 'archived'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => void handleStatusChange(st)}
-                  aria-pressed={spot.status === st}
-                  className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                    spot.status === st
-                      ? st === 'done'
-                        ? 'bg-[#334155] text-white'
-                        : st === 'archived'
-                          ? 'bg-[#71717A] text-white'
-                          : 'bg-[#1F5E3B] text-white'
-                      : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  {st === 'want_to_go' ? 'Want to go' : st === 'done' ? 'Done' : 'Archived'}
-                </button>
-              ))}
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] px-3 py-2">
+              {spot.visits.length === 0 ? (
+                <>
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#52525B]">
+                    <span className="h-2 w-2 rounded-full bg-[#1F5E3B]" aria-hidden="true" />
+                    To explore
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={markingVisited}
+                      onClick={() => void handleBeenHere()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-[#18181B] shadow-xs transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#ECECE7] active:scale-[0.97] disabled:opacity-60"
+                    >
+                      <Check className="h-3.5 w-3.5 text-[#1F5E3B]" aria-hidden="true" />
+                      {markingVisited ? 'Saving…' : 'Been here'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openVisitComposer}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97]"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log visit
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#334155] px-2 py-0.5 text-[11px] font-medium text-white">
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                      {spot.visits.length === 1 ? 'Visited' : `Visited ${spot.visits.length}×`}
+                    </span>
+                    {(() => {
+                      const latestDate = spot.visits.find((v) => v.visited_on)?.visited_on;
+                      const latestRating = spot.visits.find(
+                        (v) => v.rating !== null && v.rating !== undefined,
+                      )?.rating;
+                      return (
+                        <>
+                          {latestDate && (
+                            <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
+                              {latestDate}
+                            </span>
+                          )}
+                          {latestRating !== undefined && latestRating !== null && (
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium tabular-nums text-amber-700">
+                              <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                              {latestRating}
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openVisitComposer}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-[#1F5E3B] shadow-xs transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#EBF3EE] active:scale-[0.97]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log visit
+                  </button>
+                </>
+              )}
             </div>
 
             {spot.summary && (
@@ -371,6 +461,17 @@ export function SpotDetailDrawer({
             )}
           </div>
         )}
+
+        <TrackSection
+          spotId={spot.id}
+          tracks={spot.tracks}
+          visits={spot.visits}
+          activeTrackId={activeTrackId}
+          onSelectTrack={onSelectTrack}
+          onHoverPoint={onHoverTrackPoint}
+          onChanged={onChanged}
+          onError={onError}
+        />
 
         <section className="mt-5 border-t border-[#E5E5E0] pt-4" aria-label="Lists">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
@@ -407,12 +508,19 @@ export function SpotDetailDrawer({
 
         <LinkSection spotId={spot.id} links={spot.links} onChanged={onChanged} onError={onError} />
 
-        <VisitSection
-          spotId={spot.id}
-          visits={spot.visits}
-          onChanged={onChanged}
-          onError={onError}
-        />
+        <div ref={visitAnchorRef}>
+          <VisitSection
+            spotId={spot.id}
+            visits={spot.visits}
+            tracks={spot.tracks}
+            activeTrackId={activeTrackId}
+            adding={addingVisit}
+            onAddingChange={setAddingVisit}
+            onSelectTrack={onSelectTrack}
+            onChanged={onChanged}
+            onError={onError}
+          />
+        </div>
 
         <div className="mt-6 border-t border-[#E5E5E0] pt-4">
           <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -434,8 +542,8 @@ export function SpotDetailDrawer({
                   Delete “{spot.title}”?
                 </DialogTitle>
                 <DialogDescription className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
-                  This permanently removes the spot along with its attached links and private visit
-                  journal entries.
+                  This permanently removes the spot along with its attached GPX routes, links, and
+                  private visit journal entries.
                 </DialogDescription>
                 <div className="mt-4 flex justify-end gap-2">
                   <DialogClose asChild>

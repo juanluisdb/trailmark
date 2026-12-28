@@ -4,7 +4,6 @@ import androidx.lifecycle.viewModelScope
 import com.trailmark.app.data.ScopedAuthInterceptor
 import com.trailmark.app.data.ServerConfig
 import com.trailmark.app.data.SettingsRepository
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.TrailmarkApi
 import com.trailmark.app.domain.SharedLinkPayload
 import com.trailmark.app.map.LatLng
@@ -106,7 +105,7 @@ class TrailmarkViewModelTest {
                 return when {
                     request.path?.startsWith("/api/v1/spots") == true ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"status":"done","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"status":"want_to_go","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"list_ids":[],"visit_count":1,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
                         )
                     request.path?.startsWith("/api/v1/lists") == true ->
                         MockResponse().setResponseCode(200).setBody("""{"items":[]}""")
@@ -165,13 +164,13 @@ class TrailmarkViewModelTest {
                 return when {
                     request.path == "/api/v1/spots/s1" ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"status":"done","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[]}""",
+                            """{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
                         )
                     request.path == "/api/v1/spots/s2" ->
                         MockResponse().setResponseCode(500).setBody("""{"code":"internal","message":"db unavailable"}""")
                     request.path?.startsWith("/api/v1/spots") == true ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"status":"done","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"status":"want_to_go","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"list_ids":[],"visit_count":1,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
                         )
                     request.path?.startsWith("/api/v1/lists") == true ->
                         MockResponse().setResponseCode(200).setBody("""{"items":[]}""")
@@ -222,7 +221,7 @@ class TrailmarkViewModelTest {
                         MockResponse().setResponseCode(200).setBody("""{"title":"Spot","location_label":"Girona"}""")
                     request.path?.startsWith("/api/v1/spots") == true ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"status":"done","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"status":"want_to_go","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                            """{"items":[{"id":"s1","title":"Banyoles","lat":42.1,"lng":2.7,"list_ids":[],"visit_count":1,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Pedraforca","lat":42.2,"lng":1.7,"list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
                         )
                     request.path?.startsWith("/api/v1/lists") == true ->
                         MockResponse().setResponseCode(200).setBody("""{"items":[]}""")
@@ -243,7 +242,6 @@ class TrailmarkViewModelTest {
             val ok = vm.createSpotFromDraft(
                 title = "Too long",
                 locationLabel = null,
-                status = SpotStatus.WANT_TO_GO,
                 summary = "My notes",
                 listIds = emptySet(),
                 initialLink = null,
@@ -288,21 +286,21 @@ class TrailmarkViewModelTest {
             vm.state.first { !it.isLoading }
             vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
             val seed = DraftLinkSeed("https://example.com/route")
-            assertFalse(vm.createSpotFromDraft("Original", "Pyrenees", SpotStatus.DONE, "First note", setOf("weekends"), seed))
+            assertFalse(vm.createSpotFromDraft("Original", "Pyrenees", "First note", setOf("weekends"), seed))
             assertTrue(vm.state.value.sheetState is SheetState.Draft)
             val pending = (vm.state.value.sheetState as SheetState.Draft).pendingSave
-            assertFalse(vm.createSpotFromDraft("Changed", null, SpotStatus.WANT_TO_GO, "Replacement", emptySet(), null))
+            assertFalse(vm.createSpotFromDraft("Changed", null, "Replacement", emptySet(), null))
             assertEquals(pending, (vm.state.value.sheetState as SheetState.Draft).pendingSave)
             assertEquals("Request body too large", vm.state.value.snackbar?.message)
-            assertTrue(vm.createSpotFromDraft("Changed", null, SpotStatus.WANT_TO_GO, "Replacement", emptySet(), null))
+            assertTrue(vm.createSpotFromDraft("Changed", null, "Replacement", emptySet(), null))
             val completed = vm.state.first { it.snackbar?.message?.startsWith("Saved spot") == true }
             val detail = completed.sheetState as SheetState.Detail
             assertEquals("saved", (detail.loadState as DetailLoadState.Loaded).detail.id)
             assertEquals("Saved spot, but failed to attach link (link unavailable)", completed.snackbar?.message)
-            assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
+            assertFalse(vm.createSpotFromDraft("Original", null, "", emptySet(), null))
 
             vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
-            assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
+            assertTrue(vm.createSpotFromDraft("Original", null, "", emptySet(), null))
             val (first, oversizedRetry, replay, nextDraft) = synchronized(creations) {
                 assertEquals(4, creations.size)
                 creations.toList()
@@ -316,7 +314,7 @@ class TrailmarkViewModelTest {
             assertEquals(first.path, replay.path)
             val body = Json.parseToJsonElement(first.body.readUtf8())
             assertEquals(
-                Json.parseToJsonElement("""{"title":"Original","location_label":"Pyrenees","lat":42.4,"lng":2.8,"status":"done","summary":"First note"}"""),
+                Json.parseToJsonElement("""{"title":"Original","location_label":"Pyrenees","lat":42.4,"lng":2.8,"summary":"First note"}"""),
                 body,
             )
             assertEquals(body, Json.parseToJsonElement(oversizedRetry.body.readUtf8()))
@@ -354,13 +352,13 @@ class TrailmarkViewModelTest {
             val vm = model(server)
             vm.state.first { !it.isLoading }
             vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
-            assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "x".repeat(1024), emptySet(), null))
+            assertFalse(vm.createSpotFromDraft("Original", null, "x".repeat(1024), emptySet(), null))
             val draft = vm.state.value.sheetState as SheetState.Draft
             assertFalse(draft.isSaving)
             assertEquals(null, draft.pendingSave)
             assertEquals("Request body too large", vm.state.value.snackbar?.message)
 
-            assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "Shortened", emptySet(), null))
+            assertTrue(vm.createSpotFromDraft("Original", null, "Shortened", emptySet(), null))
             synchronized(creations) {
                 val (first, corrected) = creations
                 assertTrue(first.path != corrected.path)
@@ -414,8 +412,8 @@ class TrailmarkViewModelTest {
                 vm.state.first { !it.isLoading }
                 vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
                 val link = DraftLinkSeed("https://example.com/route")
-                assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", setOf("weekends"), link))
-                assertTrue(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", setOf("weekends"), null))
+                assertFalse(vm.createSpotFromDraft("Original", null, "", setOf("weekends"), link))
+                assertTrue(vm.createSpotFromDraft("Original", null, "", setOf("weekends"), null))
                 membershipStarted.await()
                 assertEquals(DetailLoadState.Loading, (vm.state.value.sheetState as SheetState.Detail).loadState)
 
@@ -467,13 +465,13 @@ class TrailmarkViewModelTest {
                 vm.state.first { !it.isLoading }
                 vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
                 vm.state.first { (it.sheetState as? SheetState.Draft)?.draft?.isResolvingPlace == false }
-                assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
+                assertFalse(vm.createSpotFromDraft("Original", null, "", emptySet(), null))
 
                 val newBase = replacement.url("/").toString().trimEnd('/')
                 vm.saveServerSettings(newBase, "")
                 vm.state.first { it.serverConfig.serverUrl == newBase && !it.isLoading }
                 val requestCount = replacement.requestCount
-                assertFalse(vm.createSpotFromDraft("Original", null, SpotStatus.DONE, "", emptySet(), null))
+                assertFalse(vm.createSpotFromDraft("Original", null, "", emptySet(), null))
                 assertEquals(requestCount, replacement.requestCount)
                 assertTrue(vm.state.value.sheetState is SheetState.Draft)
             }
@@ -596,6 +594,189 @@ class TrailmarkViewModelTest {
         }
     }
 
+    @Test
+    fun markBeenHere_logsDatelessVisitAndRefreshesDetail() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val visitBodies = mutableListOf<String>()
+            var visited = false
+            server.dispatcher = responding { request ->
+                when {
+                    request.path == "/api/v1/spots/s1/visits" && request.method == "POST" -> {
+                        visitBodies += request.body.readUtf8()
+                        visited = true
+                        MockResponse().setResponseCode(201).setBody(
+                            """{"id":"v1","spot_id":"s1","track_id":null,"visited_on":null,"rating":null,"notes":"","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}""",
+                        )
+                    }
+                    request.path == "/api/v1/spots/s1" -> {
+                        val visitsJson = if (visited) {
+                            """[{"id":"v1","spot_id":"s1","track_id":null,"visited_on":null,"rating":null,"notes":"","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}]"""
+                        } else {
+                            "[]"
+                        }
+                        json(
+                            """{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":$visitsJson,"tracks":[]}""",
+                        )
+                    }
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.7,"list_ids":[],"visit_count":${if (visited) 1 else 0},"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.selectSpot("s1", flyToSpot = false)
+            vm.state.first { (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded }
+
+            assertTrue(vm.markBeenHere("s1", "Pedraforca"))
+            val updated = vm.state.first { state ->
+                val loaded = (state.sheetState as? SheetState.Detail)?.loadState as? DetailLoadState.Loaded
+                loaded?.detail?.visits?.size == 1
+            }
+            assertEquals("Marked \"Pedraforca\" visited", updated.snackbar?.message)
+            assertEquals("Undo", updated.snackbar?.actionLabel)
+            assertEquals(1, visitBodies.size)
+            assertEquals(Json.parseToJsonElement("""{"notes":""}"""), Json.parseToJsonElement(visitBodies.single()))
+        }
+    }
+
+    @Test
+    fun trackManagement_uploadsSelectsRenamesDeletesAndTogglesAllTracks() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val track1 = """{"id":"t1","spot_id":"s1","name":"Enforcadura Loop","filename":"loop.gpx","distance_m":9400.0,"elevation_gain_m":910.0,"elevation_loss_m":910.0,"min_ele_m":1550.0,"max_ele_m":2460.0,"start_lat":42.23,"start_lng":1.70,"end_lat":42.23,"end_lng":1.70,"bbox":{"min_lat":42.22,"max_lat":42.25,"min_lng":1.69,"max_lng":1.72},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.23],[1.71,42.24]],"detail_points":[{"lat":42.23,"lng":1.70,"ele_m":1550.0,"dist_m":0.0},{"lat":42.24,"lng":1.71,"ele_m":2460.0,"dist_m":9400.0}],"waypoints":[],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}"""
+            var tracksState = mutableListOf<String>()
+
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/spots/s1/tracks") == true && request.method == "POST" -> {
+                        tracksState = mutableListOf(track1)
+                        MockResponse().setResponseCode(201).setBody(track1)
+                    }
+                    request.path == "/api/v1/tracks/t1" && request.method == "PATCH" -> {
+                        val renamed = track1.replace("Enforcadura Loop", "Classic Loop")
+                        tracksState = mutableListOf(renamed)
+                        json(renamed)
+                    }
+                    request.path == "/api/v1/tracks/t1" && request.method == "DELETE" -> {
+                        tracksState = mutableListOf()
+                        MockResponse().setResponseCode(204)
+                    }
+                    request.path == "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[${tracksState.joinToString(",")}]}""",
+                    )
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.7,"list_ids":[],"visit_count":0,"track_count":${tracksState.size},"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            assertFalse(vm.state.value.showAllTracks)
+            vm.toggleShowAllTracks()
+            assertTrue(vm.state.value.showAllTracks)
+
+            vm.selectSpot("s1", flyToSpot = false)
+            vm.state.first { (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded }
+
+            vm.uploadTrack("s1", "<gpx/>".toByteArray(), "loop.gpx")
+            val afterUpload = vm.state.first { state ->
+                val loaded = (state.sheetState as? SheetState.Detail)?.loadState as? DetailLoadState.Loaded
+                state.activeTrackId == "t1" && loaded?.detail?.tracks?.size == 1
+            }
+            val loadedAfterUpload = (afterUpload.sheetState as SheetState.Detail).loadState as DetailLoadState.Loaded
+            assertEquals("Enforcadura Loop", loadedAfterUpload.detail.tracks.single().name)
+            assertTrue(afterUpload.flyTo != null)
+
+            assertTrue(vm.renameTrack("s1", "t1", "Classic Loop"))
+            val afterRename = vm.state.first { state ->
+                val loaded = (state.sheetState as? SheetState.Detail)?.loadState as? DetailLoadState.Loaded
+                loaded?.detail?.tracks?.singleOrNull()?.name == "Classic Loop"
+            }
+            assertEquals("t1", afterRename.activeTrackId)
+            val renamedTrack = ((afterRename.sheetState as SheetState.Detail).loadState as DetailLoadState.Loaded)
+                .detail.tracks.single()
+
+            vm.deleteTrack("s1", renamedTrack)
+            val afterDelete = vm.state.first { state ->
+                val loaded = (state.sheetState as? SheetState.Detail)?.loadState as? DetailLoadState.Loaded
+                loaded?.detail?.tracks?.isEmpty() == true
+            }
+            assertEquals(null, afterDelete.activeTrackId)
+        }
+    }
+
+    @Test
+    fun uploadTrack_completingAfterSpotSwitchDoesNotCancelOrHijackSelectedSpot() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val uploadStarted = CompletableDeferred<Unit>()
+            val releaseUpload = CountDownLatch(1)
+            val detailBStarted = CompletableDeferred<Unit>()
+            val releaseDetailB = CountDownLatch(1)
+            val track1 = """{"id":"t1","spot_id":"s1","name":"Loop","filename":"loop.gpx","distance_m":9400.0,"elevation_gain_m":910.0,"elevation_loss_m":910.0,"min_ele_m":1550.0,"max_ele_m":2460.0,"start_lat":42.23,"start_lng":1.70,"end_lat":42.23,"end_lng":1.70,"bbox":{"min_lat":42.22,"max_lat":42.25,"min_lng":1.69,"max_lng":1.72},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.23],[1.71,42.24]],"detail_points":[{"lat":42.23,"lng":1.70,"ele_m":1550.0,"dist_m":0.0},{"lat":42.24,"lng":1.71,"ele_m":2460.0,"dist_m":9400.0}],"waypoints":[],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}"""
+
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/spots/s1/tracks") == true && request.method == "POST" -> {
+                        uploadStarted.complete(Unit)
+                        check(releaseUpload.await(10, TimeUnit.SECONDS))
+                        MockResponse().setResponseCode(201).setBody(track1)
+                    }
+                    request.path == "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Spot A","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
+                    )
+                    request.path == "/api/v1/spots/s2" -> {
+                        detailBStarted.complete(Unit)
+                        check(releaseDetailB.await(10, TimeUnit.SECONDS))
+                        json(
+                            """{"id":"s2","title":"Spot B","lat":42.10,"lng":2.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
+                        )
+                    }
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Spot A","lat":42.24,"lng":1.7,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Spot B","lat":42.10,"lng":2.7,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            try {
+                val vm = model(server)
+                vm.state.first { !it.isLoading }
+                vm.selectSpot("s1", flyToSpot = false)
+                vm.state.first { (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded }
+
+                vm.uploadTrack("s1", "<gpx/>".toByteArray(), "loop.gpx")
+                uploadStarted.await()
+
+                // Switch to s2 while s1's upload is still in flight
+                vm.selectSpot("s2", flyToSpot = false)
+                detailBStarted.await()
+                val flyBeforeUploadFinish = vm.state.value.flyTo
+
+                // Release s1's upload before s2's detail finishes
+                releaseUpload.countDown()
+                vm.state.first { !it.isUploadingTrack }
+
+                // s1's upload must NOT hijack activeTrackId, flyTo, or cancel s2's fetch
+                assertEquals(null, vm.state.value.activeTrackId)
+                assertEquals(flyBeforeUploadFinish, vm.state.value.flyTo)
+
+                releaseDetailB.countDown()
+                val loadedB = vm.state.first { state ->
+                    val detail = state.sheetState as? SheetState.Detail
+                    detail?.spotId == "s2" && detail.loadState is DetailLoadState.Loaded
+                }
+                assertEquals("Spot B", ((loadedB.sheetState as SheetState.Detail).loadState as DetailLoadState.Loaded).detail.title)
+            } finally {
+                releaseUpload.countDown()
+                releaseDetailB.countDown()
+            }
+        }
+    }
+
     private fun model(server: MockWebServer, listener: EventListener = EventListener.NONE): TrailmarkViewModel {
         val settings = FakeSettingsRepo(CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))))
         val client = OkHttpClient.Builder()
@@ -625,7 +806,7 @@ class TrailmarkViewModelTest {
         }
 
     private fun spotPage(id: String) = json(
-        """{"items":[{"id":"$id","title":"Ridgeline","lat":42.4,"lng":2.8,"status":"done","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}]}""",
+        """{"items":[{"id":"$id","title":"Ridgeline","lat":42.4,"lng":2.8,"list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}]}""",
     )
 
     private fun json(body: String) = MockResponse().setResponseCode(200).setBody(body)
@@ -634,6 +815,6 @@ class TrailmarkViewModelTest {
         MockResponse().setResponseCode(status).setBody("""{"message":"$message"}""")
 
     private val savedSpot =
-        """{"id":"saved","title":"Original","lat":42.4,"lng":2.8,"status":"done","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[]}"""
+        """{"id":"saved","title":"Original","lat":42.4,"lng":2.8,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}"""
 
 }

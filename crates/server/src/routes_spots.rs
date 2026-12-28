@@ -9,7 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use domain::spot::normalize_summary;
 use domain::{
     BBox, Coordinates, CreateSpotInput, ListId, ListSpotsFilter, Paginated, PatchField, SpotDetail,
-    SpotId, SpotStatus, SpotSummary, SpotTitle, UpdateSpotInput, normalize_location_label,
+    SpotId, SpotSummary, SpotTitle, UpdateSpotInput, normalize_location_label,
 };
 
 use crate::AppState;
@@ -23,7 +23,7 @@ use uuid::Uuid;
 pub struct ListSpotsQuery {
     /// Bounding box `minLng,minLat,maxLng,maxLat`
     pub bbox: Option<String>,
-    pub status: Option<SpotStatus>,
+    pub visited: Option<bool>,
     pub list_id: Option<String>,
     /// Full-text search across spot title, location_label, summary, and private visit notes
     pub q: Option<String>,
@@ -37,8 +37,6 @@ pub struct CreateSpotRequest {
     pub location_label: Option<String>,
     pub lat: f64,
     pub lng: f64,
-    #[serde(default)]
-    pub status: SpotStatus,
     pub summary: Option<String>,
 }
 
@@ -56,9 +54,6 @@ pub struct UpdateSpotRequest {
     #[serde(default, deserialize_with = "deserialize_non_null_opt")]
     #[schema(nullable = false)]
     pub lng: Option<f64>,
-    #[serde(default, deserialize_with = "deserialize_non_null_opt")]
-    #[schema(nullable = false)]
-    pub status: Option<SpotStatus>,
     #[serde(default)]
     #[schema(value_type = Option<String>, nullable)]
     pub summary: PatchField<String>,
@@ -88,7 +83,7 @@ pub async fn list_spots(
         .storage
         .list_spots(ListSpotsFilter {
             bbox,
-            status: q.status,
+            visited: q.visited,
             list_id,
             query: q.q,
             limit,
@@ -123,7 +118,6 @@ impl CreateSpotRequest {
             title: SpotTitle::parse(self.title)?,
             location_label: normalize_location_label(self.location_label)?,
             coords: Coordinates::new(self.lat, self.lng)?,
-            status: self.status,
             summary: normalize_summary(self.summary)?,
         })
     }
@@ -234,7 +228,6 @@ pub async fn update_spot(
                 title,
                 location_label,
                 coords,
-                status: req.status,
                 summary,
             },
         )

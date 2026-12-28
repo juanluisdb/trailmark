@@ -1,6 +1,5 @@
 package com.trailmark.app.ui
 
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.SpotSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -14,7 +13,6 @@ class TrailmarkFilterTest {
             locationLabel = "Banyoles, Catalonia, Spain",
             lat = 42.126,
             lng = 2.755,
-            status = SpotStatus.DONE,
             summary = "Easy sunrise walk around the lake",
             listIds = listOf("l_favs", "l_girona"),
             visitCount = 2,
@@ -28,7 +26,6 @@ class TrailmarkFilterTest {
             locationLabel = "Saldes, Catalonia, Spain",
             lat = 42.240,
             lng = 1.703,
-            status = SpotStatus.WANT_TO_GO,
             summary = "Classic alpine ridge scramble",
             listIds = listOf("l_pyrenees"),
             visitCount = 0,
@@ -42,7 +39,6 @@ class TrailmarkFilterTest {
             locationLabel = "Occitanie, France",
             lat = 42.643,
             lng = 2.456,
-            status = SpotStatus.WANT_TO_GO,
             summary = null,
             listIds = listOf("l_favs"),
             visitCount = 0,
@@ -53,18 +49,26 @@ class TrailmarkFilterTest {
     )
 
     @Test
-    fun spotFilter_combinesStatusListAndSearchQuery() {
-        val wantInFavs = filterSpots(
+    fun spotFilter_combinesVisitFilterListAndSearchQuery() {
+        val unvisitedInFavs = filterSpots(
             spots = spots,
-            statusFilter = SpotStatus.WANT_TO_GO,
+            visitFilter = VisitFilter.TO_EXPLORE,
             listFilterId = "l_favs",
             query = "",
         )
-        assertEquals(listOf("s3"), wantInFavs.map { it.id })
+        assertEquals(listOf("s3"), unvisitedInFavs.map { it.id })
+
+        val visited = filterSpots(
+            spots = spots,
+            visitFilter = VisitFilter.VISITED,
+            listFilterId = null,
+            query = "",
+        )
+        assertEquals(listOf("s1"), visited.map { it.id })
 
         val queryByLocation = filterSpots(
             spots = spots,
-            statusFilter = null,
+            visitFilter = VisitFilter.ALL,
             listFilterId = null,
             query = "france",
         )
@@ -72,7 +76,7 @@ class TrailmarkFilterTest {
 
         val queryBySummary = filterSpots(
             spots = spots,
-            statusFilter = SpotStatus.WANT_TO_GO,
+            visitFilter = VisitFilter.TO_EXPLORE,
             listFilterId = null,
             query = "scramble",
         )

@@ -1,10 +1,14 @@
 package com.trailmark.app.ui
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.BottomSheetScaffold
@@ -81,8 +87,11 @@ import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.compose.map.MapRuntime
+import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,6 +121,24 @@ fun HomeScreen(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             viewModel.locateUser()
+        }
+    }
+
+    val gpxFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val spotId = state.selectedSpotId ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                readBoundedGpx(resolver, uri, maxBytes = 10 * 1024 * 1024)
+            }
+            when (loaded) {
+                is GpxReadResult.Ok -> viewModel.uploadTrack(spotId, loaded.bytes, loaded.displayName)
+                GpxReadResult.TooLarge -> viewModel.notify("GPX file exceeds the 10 MB limit")
+                GpxReadResult.Failed -> viewModel.notify("Could not read GPX file")
+            }
         }
     }
 
@@ -164,8 +191,8 @@ fun HomeScreen(
                             lists = state.lists,
                             pendingSave = sheet.pendingSave,
                             saving = sheet.isSaving,
-                            onSave = { title, loc, status, summary, listIds, link ->
-                                viewModel.createSpotFromDraft(title, loc, status, summary, listIds, link)
+                            onSave = { title, loc, summary, listIds, link ->
+                                viewModel.createSpotFromDraft(title, loc, summary, listIds, link)
                             },
                             onCancel = { viewModel.dismissDraft() },
                         )
@@ -176,16 +203,24 @@ fun HomeScreen(
                                 SpotDetailSheetContent(
                                     detail = load.detail,
                                     lists = state.lists,
+                                    activeTrackId = state.resolvedActiveTrackId,
+                                    uploadingTrack = state.isUploadingTrack,
                                     onClose = {
                                         viewModel.clearSelection()
                                         scope.launch { bottomSheetState.partialExpand() }
                                     },
-                                    onUpdateMeta = { title, loc, status, summary ->
-                                        viewModel.updateSpotMeta(load.detail.id, title, loc, status, summary)
+                                    onUpdateMeta = { title, loc, summary ->
+                                        viewModel.updateSpotMeta(load.detail.id, title, loc, summary)
                                     },
                                     onStartMovePin = { viewModel.startMovePin(load.detail) },
-                                    onDeleteSpot = { viewModel.deleteSpotWithUndo(load.detail) },
+                                    onDeleteSpot = { viewModel.deleteSpot(load.detail) },
                                     onSetListMembership = { listId, included -> viewModel.setListMembership(load.detail.id, listId, included) },
+                                    onSelectTrack = viewModel::selectTrack,
+                                    onPickGpxFile = { gpxFileLauncher.launch(arrayOf("*/*")) },
+                                    onRenameTrack = { trackId, name ->
+                                        viewModel.renameTrack(load.detail.id, trackId, name)
+                                    },
+                                    onDeleteTrack = { track -> viewModel.deleteTrack(load.detail.id, track) },
                                     onAddLink = { url, title, labels ->
                                         viewModel.addLink(load.detail.id, url, title, labels)
                                     },
@@ -193,11 +228,12 @@ fun HomeScreen(
                                         viewModel.updateLink(load.detail.id, linkId, url, title, labels)
                                     },
                                     onDeleteLink = { link -> viewModel.deleteLinkWithUndo(load.detail.id, link) },
-                                    onAddVisit = { date, rating, notes ->
-                                        viewModel.addVisit(load.detail.id, date, rating, notes)
+                                    onMarkBeenHere = { viewModel.markBeenHere(load.detail.id, load.detail.title) },
+                                    onAddVisit = { date, trackId, rating, notes ->
+                                        viewModel.addVisit(load.detail.id, date, trackId, rating, notes)
                                     },
-                                    onUpdateVisit = { visitId, date, rating, notes ->
-                                        viewModel.updateVisit(load.detail.id, visitId, date, rating, notes)
+                                    onUpdateVisit = { visitId, date, trackId, rating, notes ->
+                                        viewModel.updateVisit(load.detail.id, visitId, date, trackId, rating, notes)
                                     },
                                     onDeleteVisit = { visit -> viewModel.deleteVisitWithUndo(load.detail.id, visit) },
                                     onCopiedCoords = { viewModel.notify("Coordinates copied") },
@@ -252,11 +288,11 @@ fun HomeScreen(
                             spots = state.visibleSpots,
                             totalCount = state.spots.size,
                             lists = state.lists,
-                            statusFilter = state.statusFilter,
+                            visitFilter = state.visitFilter,
                             listFilterId = state.listFilterId,
                             filterQuery = state.spotFilterQuery,
                             isLoading = state.isLoading,
-                            onStatusFilterChange = viewModel::setStatusFilter,
+                            onVisitFilterChange = viewModel::setVisitFilter,
                             onListFilterChange = viewModel::setListFilter,
                             onFilterQueryChange = viewModel::setSpotFilterQuery,
                             onSelectSpot = { id -> viewModel.selectSpot(id, flyToSpot = true) },
@@ -274,14 +310,19 @@ fun HomeScreen(
                 serverBaseUrl = state.serverConfig.normalizedBaseUrl,
                 tileReloadKey = state.tileReloadKey,
                 mapView = state.mapView,
+                showAllTracks = state.showAllTracks,
                 spots = state.visibleSpots,
                 selectedSpotId = state.selectedSpotId,
+                selectedSpotTracks = state.selectedSpotTracks,
+                activeTrackId = state.resolvedActiveTrackId,
                 draftCoords = state.draftCoords,
                 movingCoords = state.movingPinCoords,
                 userLocation = state.userLocation,
                 flyTo = state.flyTo,
                 contentPadding = PaddingValues(top = 136.dp, bottom = 180.dp),
                 onSelectSpot = { id -> viewModel.selectSpot(id, flyToSpot = false) },
+                onSelectTrack = viewModel::selectTrack,
+                onTapTrackMarker = { label -> viewModel.notify(label) },
                 onPickMap = viewModel::onMapPick,
                 onMovePinCoords = viewModel::onMovePinCoords,
             )
@@ -320,7 +361,9 @@ fun HomeScreen(
                     shadowElevation = 4.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         MapViewMode.entries.forEach { mode ->
@@ -336,6 +379,25 @@ fun HomeScreen(
                                 border = null,
                             )
                         }
+                        FilterChip(
+                            selected = state.showAllTracks,
+                            onClick = viewModel::toggleShowAllTracks,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Route,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            label = { Text("Tracks", style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SlateInk,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White,
+                                labelColor = SlateInk,
+                            ),
+                            border = null,
+                        )
                     }
                 }
 
@@ -656,4 +718,58 @@ private fun ConnectionAlertBanner(
             }
         }
     }
+}
+
+private sealed interface GpxReadResult {
+    data class Ok(val displayName: String, val bytes: ByteArray) : GpxReadResult
+    data object TooLarge : GpxReadResult
+    data object Failed : GpxReadResult
+}
+
+private fun readBoundedGpx(
+    resolver: ContentResolver,
+    uri: Uri,
+    maxBytes: Int,
+): GpxReadResult {
+    var displayName = "track.gpx"
+    var reportedSize: Long? = null
+    runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    reportedSize = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+    }
+    if (reportedSize != null && reportedSize > maxBytes.toLong()) {
+        return GpxReadResult.TooLarge
+    }
+    return runCatching {
+        resolver.openInputStream(uri)?.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return@use GpxReadResult.TooLarge
+                out.write(buf, 0, n)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) GpxReadResult.Failed else GpxReadResult.Ok(displayName, bytes)
+        } ?: GpxReadResult.Failed
+    }.getOrElse { GpxReadResult.Failed }
 }

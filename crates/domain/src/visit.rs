@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 
-use crate::{DomainError, PatchField, SpotId, VisitId};
+use crate::{DomainError, PatchField, SpotId, TrackId, VisitId};
 
 pub const MAX_VISIT_NOTES_LEN: usize = 20_000;
 
@@ -66,8 +66,9 @@ pub fn normalize_visit_notes(raw: String) -> Result<String, DomainError> {
 pub struct Visit {
     pub id: VisitId,
     pub spot_id: SpotId,
-    /// Calendar date `YYYY-MM-DD`.
-    pub visited_on: String,
+    pub track_id: Option<TrackId>,
+    /// Optional calendar date `YYYY-MM-DD`.
+    pub visited_on: Option<String>,
     #[schema(minimum = 1, maximum = 5)]
     pub rating: Option<u8>,
     pub notes: String,
@@ -79,14 +80,16 @@ pub struct Visit {
 
 #[derive(Debug, Clone)]
 pub struct CreateVisitInput {
-    pub visited_on: VisitDate,
+    pub visited_on: Option<VisitDate>,
+    pub track_id: Option<TrackId>,
     pub rating: Option<Rating>,
     pub notes: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateVisitInput {
-    pub visited_on: Option<VisitDate>,
+    pub visited_on: PatchField<VisitDate>,
+    pub track_id: PatchField<TrackId>,
     pub rating: PatchField<Rating>,
     pub notes: Option<String>,
 }

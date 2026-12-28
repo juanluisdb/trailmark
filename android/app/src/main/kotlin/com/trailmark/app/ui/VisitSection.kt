@@ -1,20 +1,27 @@
 package com.trailmark.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,11 +38,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.Visit
 import com.trailmark.app.ui.theme.DangerRed
 import com.trailmark.app.ui.theme.DraftAmber
+import com.trailmark.app.ui.theme.ForestGreen
+import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
@@ -47,12 +59,22 @@ import java.time.LocalDate
 fun VisitSection(
     spotId: String,
     visits: List<Visit>,
-    onAddVisit: suspend (visitedOn: String, rating: Int?, notes: String) -> Boolean,
-    onUpdateVisit: suspend (visitId: String, visitedOn: String, rating: Int?, notes: String) -> Boolean,
+    tracks: List<SpotTrack>,
+    activeTrackId: String?,
+    showAddForm: Boolean,
+    onShowAddFormChange: (Boolean) -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onAddVisit: suspend (visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
+    onUpdateVisit: suspend (visitId: String, visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
     onDeleteVisit: (Visit) -> Unit,
 ) {
-    var showAddForm by remember(spotId) { mutableStateOf(false) }
     var editingVisitId by remember(spotId) { mutableStateOf<String?>(null) }
+    val trackById = remember(tracks) { tracks.associateBy { it.id } }
+    val defaultTrackId = when {
+        tracks.size == 1 -> tracks.first().id
+        tracks.size > 1 -> activeTrackId ?: tracks.first().id
+        else -> null
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -79,7 +101,7 @@ fun VisitSection(
             }
             TextButton(onClick = {
                 editingVisitId = null
-                showAddForm = !showAddForm
+                onShowAddFormChange(!showAddForm)
             }) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
@@ -91,23 +113,27 @@ fun VisitSection(
         }
 
         if (showAddForm) {
+            val today = remember(spotId, showAddForm) { LocalDate.now().toString() }
             VisitEditorCard(
-                initialDate = LocalDate.now().toString(),
+                editorKey = "add:$spotId",
+                tracks = tracks,
+                initialDate = today,
+                initialTrackId = defaultTrackId,
                 initialRating = null,
                 initialNotes = "",
                 submitLabel = "Save visit",
-                onSubmit = { date, rating, notes ->
-                    val ok = onAddVisit(date, rating, notes)
-                    if (ok) showAddForm = false
+                onSubmit = { date, trackId, rating, notes ->
+                    val ok = onAddVisit(date, trackId, rating, notes)
+                    if (ok) onShowAddFormChange(false)
                     ok
                 },
-                onCancel = { showAddForm = false },
+                onCancel = { onShowAddFormChange(false) },
             )
         }
 
         if (visits.isEmpty() && !showAddForm) {
             Text(
-                text = "Log a private note and rating once you hike or visit this spot.",
+                text = "Tap “Been here” above or log a visit with notes and a rating.",
                 style = MaterialTheme.typography.bodySmall,
                 color = SlateSubtle,
             )
@@ -116,18 +142,22 @@ fun VisitSection(
         visits.forEach { visit ->
             if (editingVisitId == visit.id) {
                 VisitEditorCard(
-                    initialDate = visit.visitedOn,
+                    editorKey = "edit:${visit.id}",
+                    tracks = tracks,
+                    initialDate = visit.visitedOn.orEmpty(),
+                    initialTrackId = visit.trackId,
                     initialRating = visit.rating,
                     initialNotes = visit.notes,
                     submitLabel = "Save changes",
-                    onSubmit = { date, rating, notes ->
-                        val ok = onUpdateVisit(visit.id, date, rating, notes)
+                    onSubmit = { date, trackId, rating, notes ->
+                        val ok = onUpdateVisit(visit.id, date, trackId, rating, notes)
                         if (ok) editingVisitId = null
                         ok
                     },
                     onCancel = { editingVisitId = null },
                 )
             } else {
+                val linkedTrack = visit.trackId?.let { trackById[it] }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = SurfaceMuted,
@@ -146,12 +176,32 @@ fun VisitSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = visit.visitedOn,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = SlateInk,
-                                )
+                                if (visit.visitedOn == null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = SlateMuted,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "Visited",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SlateInk,
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = visit.visitedOn,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SlateInk,
+                                    )
+                                }
                                 visit.rating?.let { r ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         repeat(r) {
@@ -168,7 +218,7 @@ fun VisitSection(
                             Row {
                                 IconButton(
                                     onClick = {
-                                        showAddForm = false
+                                        onShowAddFormChange(false)
                                         editingVisitId = visit.id
                                     },
                                     modifier = Modifier.size(34.dp),
@@ -193,6 +243,33 @@ fun VisitSection(
                                 }
                             }
                         }
+                        if (linkedTrack != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ForestGreenSoft,
+                                modifier = Modifier.clickable { onSelectTrack(linkedTrack.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Route,
+                                        contentDescription = null,
+                                        tint = ForestGreen,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = linkedTrack.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ForestGreen,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                         if (visit.notes.isNotBlank()) {
                             Text(
                                 text = visit.notes,
@@ -209,21 +286,26 @@ fun VisitSection(
 
 @Composable
 private fun VisitEditorCard(
+    editorKey: String,
+    tracks: List<SpotTrack>,
     initialDate: String,
+    initialTrackId: String?,
     initialRating: Int?,
     initialNotes: String,
     submitLabel: String,
-    onSubmit: suspend (date: String, rating: Int?, notes: String) -> Boolean,
+    onSubmit: suspend (date: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var date by remember(initialDate) { mutableStateOf(initialDate) }
-    var rating by remember(initialRating) { mutableStateOf(initialRating) }
-    var notes by remember(initialNotes) { mutableStateOf(initialNotes) }
-    var submitting by remember { mutableStateOf(false) }
+    var date by remember(editorKey) { mutableStateOf(initialDate) }
+    var trackId by remember(editorKey) { mutableStateOf(initialTrackId) }
+    var rating by remember(editorKey) { mutableStateOf(initialRating) }
+    var notes by remember(editorKey) { mutableStateOf(initialNotes) }
+    var submitting by remember(editorKey) { mutableStateOf(false) }
 
     val dateValid = remember(date) {
-        runCatching { LocalDate.parse(date.trim()) }.isSuccess
+        val trimmed = date.trim()
+        trimmed.isEmpty() || runCatching { LocalDate.parse(trimmed) }.isSuccess
     }
 
     Surface(
@@ -235,14 +317,79 @@ private fun VisitEditorCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(
-                value = date,
-                onValueChange = { date = it },
-                label = { Text("Date (YYYY-MM-DD)") },
-                isError = date.isNotBlank() && !dateValid,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = date,
+                    onValueChange = { date = it },
+                    label = { Text("Date (optional, YYYY-MM-DD)") },
+                    isError = !dateValid,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                if (date.isNotBlank()) {
+                    TextButton(onClick = { date = "" }) { Text("Clear") }
+                }
+            }
+
+            if (tracks.size == 1) {
+                val only = tracks.first()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Route:", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+                    FilterChip(
+                        selected = trackId == only.id,
+                        onClick = { trackId = if (trackId == only.id) null else only.id },
+                        label = {
+                            Text(
+                                text = if (trackId == only.id) only.name else "Place only",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ForestGreen,
+                            selectedLabelColor = Color.White,
+                        ),
+                    )
+                }
+            } else if (tracks.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Route hiked", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        tracks.forEach { track ->
+                            FilterChip(
+                                selected = trackId == track.id,
+                                onClick = { trackId = track.id },
+                                label = {
+                                    Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ForestGreen,
+                                    selectedLabelColor = Color.White,
+                                ),
+                            )
+                        }
+                        FilterChip(
+                            selected = trackId == null,
+                            onClick = { trackId = null },
+                            label = { Text("Place only") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SlateInk,
+                                selectedLabelColor = Color.White,
+                            ),
+                        )
+                    }
+                }
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -293,7 +440,7 @@ private fun VisitEditorCard(
                         submitting = true
                         scope.launch {
                             try {
-                                onSubmit(date, rating, notes)
+                                onSubmit(date.trim().ifEmpty { null }, trackId, rating, notes)
                             } finally {
                                 submitting = false
                             }

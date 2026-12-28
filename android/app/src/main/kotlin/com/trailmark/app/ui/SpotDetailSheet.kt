@@ -5,9 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,15 +19,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -47,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -56,16 +64,18 @@ import androidx.compose.ui.unit.dp
 import com.trailmark.app.data.PatchField
 import com.trailmark.app.data.SpotDetail
 import com.trailmark.app.data.SpotLink
-import com.trailmark.app.data.SpotStatus
+import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.data.Visit
 import com.trailmark.app.domain.LinkHelpers
 import com.trailmark.app.ui.theme.BorderLight
 import com.trailmark.app.ui.theme.DangerRed
+import com.trailmark.app.ui.theme.DraftAmber
 import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import com.trailmark.app.ui.theme.SpotVisited
 import com.trailmark.app.ui.theme.SurfaceMuted
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -74,21 +84,27 @@ import java.util.Locale
 fun SpotDetailSheetContent(
     detail: SpotDetail,
     lists: List<TrailList>,
+    activeTrackId: String?,
+    uploadingTrack: Boolean,
     onClose: () -> Unit,
     onUpdateMeta: suspend (
         title: String?,
         locationLabel: PatchField<String>,
-        status: SpotStatus?,
         summary: PatchField<String>,
     ) -> Boolean,
     onStartMovePin: () -> Unit,
     onDeleteSpot: () -> Unit,
     onSetListMembership: (String, Boolean) -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onPickGpxFile: () -> Unit,
+    onRenameTrack: suspend (trackId: String, name: String) -> Boolean,
+    onDeleteTrack: (SpotTrack) -> Unit,
     onAddLink: suspend (url: String, title: String?, labels: List<String>) -> Boolean,
     onUpdateLink: suspend (linkId: String, url: String, title: String?, labels: List<String>) -> Boolean,
     onDeleteLink: (SpotLink) -> Unit,
-    onAddVisit: suspend (visitedOn: String, rating: Int?, notes: String) -> Boolean,
-    onUpdateVisit: suspend (visitId: String, visitedOn: String, rating: Int?, notes: String) -> Boolean,
+    onMarkBeenHere: suspend () -> Boolean,
+    onAddVisit: suspend (visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
+    onUpdateVisit: suspend (visitId: String, visitedOn: String?, trackId: String?, rating: Int?, notes: String) -> Boolean,
     onDeleteVisit: (Visit) -> Unit,
     onCopiedCoords: () -> Unit,
 ) {
@@ -101,6 +117,9 @@ fun SpotDetailSheetContent(
     }
     var editSummary by remember(detail.id, detail.summary) { mutableStateOf(detail.summary.orEmpty()) }
     var savingMeta by remember(detail.id) { mutableStateOf(false) }
+    var markingVisited by remember(detail.id) { mutableStateOf(false) }
+    var showAddVisitForm by remember(detail.id) { mutableStateOf(false) }
+    var confirmDeleteSpot by remember(detail.id) { mutableStateOf(false) }
 
     val coordsText = remember(detail.lat, detail.lng) {
         String.format(Locale.US, "%.5f, %.5f", detail.lat, detail.lng)
@@ -108,6 +127,12 @@ fun SpotDetailSheetContent(
     val scrollState = rememberScrollState()
     LaunchedEffect(detail.id) {
         scrollState.scrollTo(0)
+    }
+    val openLogVisit: () -> Unit = {
+        showAddVisitForm = true
+        scope.launch {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     Column(
@@ -171,7 +196,6 @@ fun SpotDetailSheetContent(
                                     val ok = onUpdateMeta(
                                         editTitle.trim(),
                                         PatchField.ofNullable(editLocationLabel.trim().ifEmpty { null }),
-                                        null,
                                         PatchField.ofNullable(editSummary.trim().ifEmpty { null }),
                                     )
                                     if (ok) editingMeta = false
@@ -330,28 +354,145 @@ fun SpotDetailSheetContent(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = SurfaceMuted,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            SpotStatus.entries.forEach { status ->
-                FilterChip(
-                    selected = detail.status == status,
-                    onClick = {
-                        if (detail.status != status) {
-                            scope.launch {
-                                onUpdateMeta(null, PatchField.Missing, status, PatchField.Missing)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (detail.visits.isEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(ForestGreen),
+                        )
+                        Text(
+                            text = "To explore",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SlateMuted,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (markingVisited) return@OutlinedButton
+                                markingVisited = true
+                                scope.launch {
+                                    try {
+                                        onMarkBeenHere()
+                                    } finally {
+                                        markingVisited = false
+                                    }
+                                }
+                            },
+                            enabled = !markingVisited,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(if (markingVisited) "Saving…" else "Been here")
+                        }
+                        Button(onClick = openLogVisit) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Log visit")
+                        }
+                    }
+                } else {
+                    val latestDate = detail.visits.firstOrNull { !it.visitedOn.isNullOrBlank() }?.visitedOn
+                    val latestRating = detail.visits.firstOrNull { it.rating != null }?.rating
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SpotVisited,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = if (detail.visits.size == 1) "Visited" else "Visited ${detail.visits.size}×",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
                             }
                         }
-                    },
-                    label = { Text(status.displayLabel) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ForestGreen,
-                        selectedLabelColor = Color.White,
-                    ),
-                )
+                        latestDate?.let { d ->
+                            Text(
+                                text = d,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = SlateMuted,
+                            )
+                        }
+                        latestRating?.let { r ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = null,
+                                    tint = DraftAmber,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "$r",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateInk,
+                                )
+                            }
+                        }
+                    }
+                    TextButton(onClick = openLogVisit) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text("Log visit")
+                    }
+                }
             }
         }
+
+        TrackSection(
+            spotId = detail.id,
+            tracks = detail.tracks,
+            visits = detail.visits,
+            activeTrackId = activeTrackId,
+            uploading = uploadingTrack,
+            onSelectTrack = onSelectTrack,
+            onPickGpxFile = onPickGpxFile,
+            onRenameTrack = onRenameTrack,
+            onDeleteTrack = onDeleteTrack,
+        )
 
         if (lists.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -391,6 +532,11 @@ fun SpotDetailSheetContent(
         VisitSection(
             spotId = detail.id,
             visits = detail.visits,
+            tracks = detail.tracks,
+            activeTrackId = activeTrackId,
+            showAddForm = showAddVisitForm,
+            onShowAddFormChange = { showAddVisitForm = it },
+            onSelectTrack = onSelectTrack,
             onAddVisit = onAddVisit,
             onUpdateVisit = onUpdateVisit,
             onDeleteVisit = onDeleteVisit,
@@ -399,7 +545,7 @@ fun SpotDetailSheetContent(
         HorizontalDivider(color = BorderLight)
 
         TextButton(
-            onClick = onDeleteSpot,
+            onClick = { confirmDeleteSpot = true },
             modifier = Modifier.align(Alignment.Start),
         ) {
             Icon(
@@ -411,5 +557,30 @@ fun SpotDetailSheetContent(
             Spacer(modifier = Modifier.size(6.dp))
             Text("Delete spot", color = DangerRed)
         }
+    }
+
+    if (confirmDeleteSpot) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSpot = false },
+            title = { Text("Delete \"${detail.title}\"?") },
+            text = {
+                Text("This permanently deletes this spot along with its GPX routes, links, and visit journal.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteSpot = false
+                        onDeleteSpot()
+                    },
+                ) {
+                    Text("Delete", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteSpot = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }

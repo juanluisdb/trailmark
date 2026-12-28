@@ -68,3 +68,4 @@ define_id!(SpotId, "spot id");
 define_id!(LinkId, "link id");
 define_id!(ListId, "list id");
 define_id!(VisitId, "visit id");
+define_id!(TrackId, "track id");

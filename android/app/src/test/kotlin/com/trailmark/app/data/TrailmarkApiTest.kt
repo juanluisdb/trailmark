@@ -77,11 +77,16 @@ class TrailmarkApiTest {
             )
             val visitRes = api.updateVisit(
                 "v1",
-                UpdateVisitRequest(visitedOn = "2026-12-20", rating = PatchField.Null, notes = "ok"),
+                UpdateVisitRequest(
+                    visitedOn = PatchField.Value("2026-12-20"),
+                    trackId = PatchField.Null,
+                    rating = PatchField.Null,
+                    notes = "ok",
+                ),
             )
             assertTrue(visitRes is ApiResult.Success)
             assertEquals(
-                Json.parseToJsonElement("""{"visited_on":"2026-12-20","rating":null,"notes":"ok"}"""),
+                Json.parseToJsonElement("""{"visited_on":"2026-12-20","track_id":null,"rating":null,"notes":"ok"}"""),
                 Json.parseToJsonElement(server.takeRequest().body.readUtf8()),
             )
 
@@ -106,13 +111,13 @@ class TrailmarkApiTest {
                 MockResponse()
                     .setResponseCode(200)
                     .setBody(
-                        """{"id":"s1","title":"Banyoles","location_label":"Girona","lat":42.1,"lng":2.7,"status":"done","summary":"keep","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}""",
+                        """{"id":"s1","title":"Banyoles","location_label":"Girona","lat":42.1,"lng":2.7,"summary":"updated","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}""",
                     ),
             )
-            val spotRes = api.updateSpot("s1", UpdateSpotRequest(status = SpotStatus.DONE))
+            val spotRes = api.updateSpot("s1", UpdateSpotRequest(summary = PatchField.Value("updated")))
             assertTrue(spotRes is ApiResult.Success)
             assertEquals(
-                Json.parseToJsonElement("""{"status":"done"}"""),
+                Json.parseToJsonElement("""{"summary":"updated"}"""),
                 Json.parseToJsonElement(server.takeRequest().body.readUtf8()),
             )
         } finally {
@@ -129,8 +134,8 @@ class TrailmarkApiTest {
                 .build()
             val api = TrailmarkApi(client) { config }
             val key = UUID.fromString("6f932cec-31ea-4dc9-b558-f550b9a404a7")
-            val payload = CreateSpotRequest("Ridgeline", "Saldes", 42.24, 1.7, SpotStatus.DONE, "North approach")
-            val detail = """{"id":"spot_42","title":"Ridgeline","lat":42.24,"lng":1.7,"status":"done","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":["walks"],"links":[],"visits":[]}"""
+            val payload = CreateSpotRequest("Ridgeline", "Saldes", 42.24, 1.7, "North approach")
+            val detail = """{"id":"spot_42","title":"Ridgeline","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":["walks"],"links":[],"visits":[],"tracks":[]}"""
             server.enqueue(MockResponse().setResponseCode(201).setBody(detail))
             server.enqueue(MockResponse().setResponseCode(200).setBody(detail))
             server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Spot has been deleted"}"""))
@@ -150,7 +155,7 @@ class TrailmarkApiTest {
                 assertEquals("Bearer configured-token", request.getHeader("Authorization"))
                 assertEquals("/api/v1/spot-creations/6f932cec-31ea-4dc9-b558-f550b9a404a7", request.path)
                 assertEquals(
-                    Json.parseToJsonElement("""{"title":"Ridgeline","location_label":"Saldes","lat":42.24,"lng":1.7,"status":"done","summary":"North approach"}"""),
+                    Json.parseToJsonElement("""{"title":"Ridgeline","location_label":"Saldes","lat":42.24,"lng":1.7,"summary":"North approach"}"""),
                     Json.parseToJsonElement(request.body.readUtf8()),
                 )
             }
@@ -191,14 +196,14 @@ class TrailmarkApiTest {
                 MockResponse()
                     .setResponseCode(200)
                     .setBody(
-                        """{"items":[{"id":"s1","title":"One","lat":42.1,"lng":2.1,"status":"want_to_go","list_ids":[],"visit_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":"cur_2"}""",
+                        """{"items":[{"id":"s1","title":"One","lat":42.1,"lng":2.1,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":"cur_2"}""",
                     ),
             )
             server.enqueue(
                 MockResponse()
                     .setResponseCode(200)
                     .setBody(
-                        """{"items":[{"id":"s2","title":"Two","lat":42.2,"lng":2.2,"status":"done","list_ids":[],"visit_count":1,"created_at":"2026-12-21T00:00:00Z","updated_at":"2026-12-21T00:00:00Z"}],"next_cursor":null}""",
+                        """{"items":[{"id":"s2","title":"Two","lat":42.2,"lng":2.2,"list_ids":[],"visit_count":1,"track_count":0,"created_at":"2026-12-21T00:00:00Z","updated_at":"2026-12-21T00:00:00Z"}],"next_cursor":null}""",
                     ),
             )
 
@@ -238,7 +243,6 @@ class TrailmarkApiTest {
                           "location_label": "Banyoles, Catalonia, Spain",
                           "lat": 42.126,
                           "lng": 2.755,
-                          "status": "done",
                           "summary": "Great morning loop",
                           "created_at": "2026-12-20T10:00:00Z",
                           "updated_at": "2026-12-21T10:00:00Z",
@@ -259,11 +263,40 @@ class TrailmarkApiTest {
                             {
                               "id": "visit_01",
                               "spot_id": "spot_01",
+                              "track_id": "trk_01",
                               "visited_on": "2026-12-21",
                               "rating": 5,
                               "notes": "Calm water at sunrise",
                               "created_at": "2026-12-21T10:00:00Z",
                               "updated_at": "2026-12-21T10:00:00Z"
+                            }
+                          ],
+                          "tracks": [
+                            {
+                              "id": "trk_01",
+                              "spot_id": "spot_01",
+                              "name": "Lake Loop",
+                              "filename": "lake_loop.gpx",
+                              "distance_m": 6400.0,
+                              "elevation_gain_m": 45.0,
+                              "elevation_loss_m": 45.0,
+                              "min_ele_m": 170.0,
+                              "max_ele_m": 195.0,
+                              "start_lat": 42.126,
+                              "start_lng": 2.755,
+                              "end_lat": 42.126,
+                              "end_lng": 2.755,
+                              "bbox": {"min_lat": 42.11, "max_lat": 42.14, "min_lng": 2.74, "max_lng": 2.77},
+                              "is_loop": true,
+                              "point_count": 2,
+                              "preview_coords": [[2.755, 42.126], [2.756, 42.127]],
+                              "detail_points": [
+                                {"lat": 42.126, "lng": 2.755, "ele_m": 170.0, "dist_m": 0.0},
+                                {"lat": 42.127, "lng": 2.756, "ele_m": 195.0, "dist_m": 6400.0}
+                              ],
+                              "waypoints": [],
+                              "created_at": "2026-12-20T10:00:00Z",
+                              "updated_at": "2026-12-20T10:00:00Z"
                             }
                           ]
                         }
@@ -276,15 +309,17 @@ class TrailmarkApiTest {
             val detail = (result as ApiResult.Success).data
             assertEquals("Estany de Banyoles", detail.title)
             assertEquals("Banyoles, Catalonia, Spain", detail.locationLabel)
-            assertEquals(SpotStatus.DONE, detail.status)
             assertEquals(listOf("list_favs"), detail.listIds)
             assertEquals(1, detail.links.size)
             assertEquals(LinkKind.WIKILOC, detail.links[0].kind)
             assertEquals("Banyoles perimeter loop", detail.links[0].title)
             assertEquals(listOf("route", "parking"), detail.links[0].labels)
             assertEquals(1, detail.visits.size)
+            assertEquals("trk_01", detail.visits[0].trackId)
             assertEquals(5, detail.visits[0].rating)
             assertEquals("Calm water at sunrise", detail.visits[0].notes)
+            assertEquals(1, detail.tracks.size)
+            assertEquals("Lake Loop", detail.tracks[0].name)
         } finally {
             server.shutdown()
         }
@@ -311,6 +346,90 @@ class TrailmarkApiTest {
             assertEquals("Missing or invalid API token", failure.message)
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun listSpots_passesVisitedQueryParam() = runTest {
+        MockWebServer().use { server ->
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val api = TrailmarkApi(OkHttpClient(), configProvider = { ServerConfig(baseUrl) })
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"items":[],"next_cursor":null}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"items":[],"next_cursor":null}"""))
+
+            assertTrue(api.listSpots(visited = true) is ApiResult.Success)
+            assertTrue(api.listSpots(visited = false) is ApiResult.Success)
+            assertEquals("true", server.takeRequest().requestUrl?.queryParameter("visited"))
+            assertEquals("false", server.takeRequest().requestUrl?.queryParameter("visited"))
+        }
+    }
+
+    @Test
+    fun trackLifecycle_uploadsRenamesAndDeletesTracks() = runTest {
+        MockWebServer().use { server ->
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val api = TrailmarkApi(OkHttpClient(), configProvider = { ServerConfig(baseUrl) })
+            val trackJson = """
+                {
+                  "id": "trk_01",
+                  "spot_id": "s1",
+                  "name": "Ridge Loop",
+                  "filename": "ridge.gpx",
+                  "distance_m": 8200.0,
+                  "elevation_gain_m": 450.0,
+                  "elevation_loss_m": 450.0,
+                  "min_ele_m": 1200.0,
+                  "max_ele_m": 1650.0,
+                  "start_lat": 42.2,
+                  "start_lng": 1.7,
+                  "end_lat": 42.2,
+                  "end_lng": 1.7,
+                  "bbox": {"min_lat": 42.19, "max_lat": 42.21, "min_lng": 1.69, "max_lng": 1.71},
+                  "is_loop": true,
+                  "point_count": 2,
+                  "preview_coords": [[1.7, 42.2], [1.71, 42.21]],
+                  "detail_points": [
+                    {"lat": 42.2, "lng": 1.7, "ele_m": 1200.0, "dist_m": 0.0},
+                    {"lat": 42.21, "lng": 1.71, "ele_m": 1650.0, "dist_m": 8200.0}
+                  ],
+                  "waypoints": [],
+                  "created_at": "2026-12-20T10:00:00Z",
+                  "updated_at": "2026-12-20T10:00:00Z"
+                }
+            """.trimIndent()
+            val renamedJson = trackJson.replace("Ridge Loop", "North Ridge")
+
+            server.enqueue(MockResponse().setResponseCode(201).setBody(trackJson))
+            server.enqueue(MockResponse().setResponseCode(200).setBody(renamedJson))
+            server.enqueue(MockResponse().setResponseCode(204))
+
+            val gpxBytes = "<gpx version=\"1.1\"/>".toByteArray()
+            val uploaded = api.uploadTrack("s1", gpxBytes, filename = "ridge.gpx") as ApiResult.Success
+            assertEquals("trk_01", uploaded.data.id)
+            assertEquals("Ridge Loop", uploaded.data.name)
+
+            val uploadReq = server.takeRequest()
+            assertEquals("POST", uploadReq.method)
+            assertEquals("/api/v1/spots/s1/tracks", uploadReq.requestUrl?.encodedPath)
+            assertEquals("ridge.gpx", uploadReq.requestUrl?.queryParameter("filename"))
+            assertTrue(uploadReq.getHeader("Content-Type")?.startsWith("application/gpx+xml") == true)
+            assertEquals("<gpx version=\"1.1\"/>", uploadReq.body.readUtf8())
+
+            val renamed = api.renameTrack("trk_01", "North Ridge") as ApiResult.Success
+            assertEquals("North Ridge", renamed.data.name)
+            val renameReq = server.takeRequest()
+            assertEquals("PATCH", renameReq.method)
+            assertEquals("/api/v1/tracks/trk_01", renameReq.requestUrl?.encodedPath)
+            assertEquals(
+                Json.parseToJsonElement("""{"name":"North Ridge"}"""),
+                Json.parseToJsonElement(renameReq.body.readUtf8()),
+            )
+
+            assertTrue(api.deleteTrack("trk_01") is ApiResult.Success)
+            val deleteReq = server.takeRequest()
+            assertEquals("DELETE", deleteReq.method)
+            assertEquals("/api/v1/tracks/trk_01", deleteReq.requestUrl?.encodedPath)
         }
     }
 }

@@ -9,16 +9,19 @@ import {
   Mountain,
   PanelLeftClose,
   PanelLeftOpen,
+  Route,
   Search,
   Star,
+  Upload,
   X,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 
 import { readAuthStatus } from './api/auth';
-import { api } from './api/client';
-import type { SpotDetail, SpotStatus } from './api/client';
+import { api, uploadTrackGpx } from './api/client';
+import type { SpotDetail, SpotSummary, TrackBBox, TrackPoint } from './api/client';
 import { invalidateJournal, listsQuery, spotQuery, spotsQuery } from './api/queries';
+import type { VisitFilter } from './api/queries';
 import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './api/saveSpot';
 import type { AttachmentResult, SpotSaveAttempt } from './api/saveSpot';
 import { AuthGate } from './components/AuthGate';
@@ -27,10 +30,23 @@ import type { DraftState } from './components/DraftSpotForm';
 import { ListManager } from './components/ListManager';
 import { SearchBar } from './components/SearchBar';
 import { SpotDetailDrawer } from './components/SpotDetailDrawer';
+import {
+  findNearbySpots,
+  formatDistance,
+  formatElevation,
+  MAX_GPX_UPLOAD_BYTES,
+  parseGpxPreview,
+} from './lib/gpx';
 import { MAP_VIEWS } from './map/basemaps';
 import type { MapViewId } from './map/basemaps';
 import { MapCanvas } from './map/MapCanvas';
 import type { MapPickEvent } from './map/MapCanvas';
+
+const EMPTY_SPOTS: Array<SpotSummary> = [];
+
+function isFileDrag(e: React.DragEvent): boolean {
+  return Array.from(e.dataTransfer.types).includes('Files');
+}
 
 function cleanLocationLabel(title: string, location: string): string {
   const target = title.trim().toLowerCase();
@@ -52,15 +68,19 @@ export function App() {
 
   const [authError, setAuthError] = useState(false);
   const queryClient = useQueryClient();
-  const [statusFilter, setStatusFilter] = useState<SpotStatus | 'all'>('all');
+  const [visitFilter, setVisitFilter] = useState<VisitFilter>('all');
   const [listFilter, setListFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
   const [mapView, setMapView] = useState<MapViewId>('map');
   const [terrain3d, setTerrain3d] = useState(false);
+  const [showAllTracks, setShowAllTracks] = useState(false);
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredSpotId, setHoveredSpotId] = useState<string | null>(null);
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
+  const [scrubPoint, setScrubPoint] = useState<TrackPoint | null>(null);
   const [movingPin, setMovingPin] = useState<{ lat: number; lng: number } | null>(null);
 
   const [draft, setDraft] = useState<DraftState | null>(null);
@@ -70,12 +90,16 @@ export function App() {
   const [draftLinkUrl, setDraftLinkUrl] = useState('');
   const [draftAttachListId, setDraftAttachListId] = useState<string | null>(null);
   const [creatingSpot, setCreatingSpot] = useState(false);
+  const [attachingGpx, setAttachingGpx] = useState(false);
+  const [isDraggingGpx, setIsDraggingGpx] = useState(false);
   const [saveAttempt, setSaveAttempt] = useState<SpotSaveAttempt | null>(null);
   const [saveConflict, setSaveConflict] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     Record<string, AttachmentResult | 'saving'>
   >({});
   const savingRef = useRef(false);
+  const dragDepthRef = useRef(0);
+  const gpxInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentRequests = useRef(new Map<string, AbortController>());
 
   const [flyTo, setFlyTo] = useState<{
@@ -84,17 +108,21 @@ export function App() {
     zoom?: number;
     seq: number;
   } | null>(null);
+  const [fitBounds, setFitBounds] = useState<{ bbox: TrackBBox; seq: number } | null>(null);
   const reverseAbortRef = useRef<AbortController | null>(null);
   const ready = authChecked && (!authRequired || authenticated);
   const spotResults = useQuery({
-    ...spotsQuery(statusFilter, listFilter, debouncedQuery),
+    ...spotsQuery(visitFilter, listFilter, debouncedQuery),
     enabled: ready,
   });
   const listResults = useQuery({ ...listsQuery, enabled: ready });
   const detail = useQuery({ ...spotQuery(selectedId), enabled: ready && selectedId !== null });
-  const spots = spotResults.data ?? [];
+  const spots = spotResults.data ?? EMPTY_SPOTS;
   const lists = listResults.data ?? [];
   const selectedSpot = detail.data;
+  const selectedSpotTracks = selectedSpot?.tracks ?? [];
+  const resolvedActiveTrackId =
+    selectedSpotTracks.find((t) => t.id === activeTrackId)?.id ?? selectedSpotTracks[0]?.id ?? null;
 
   const notifyError = useCallback((msg: string) => {
     toast.error(msg);
@@ -151,6 +179,13 @@ export function App() {
     setDraftAttachListId(null);
   }, []);
 
+  const clearSpotSelection = useCallback(() => {
+    setSelectedId(null);
+    setActiveTrackId(null);
+    setScrubPoint(null);
+    setMovingPin(null);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) {
@@ -166,12 +201,12 @@ export function App() {
           abandonDraft();
         }
       } else if (selectedId) {
-        setSelectedId(null);
+        clearSpotSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft]);
+  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft, clearSpotSelection]);
 
   const fetchReverseForDraft = useCallback(
     async (lat: number, lng: number, snappedTitle: string | null) => {
@@ -207,8 +242,7 @@ export function App() {
       if (savingRef.current || saveAttempt) {
         return;
       }
-      setSelectedId(null);
-      setMovingPin(null);
+      clearSpotSelection();
       const snapped = event.snappedPlace;
       const activeCoords = snapped ? snapped.coords : event.rawCoords;
       const snappedDiffers =
@@ -237,7 +271,7 @@ export function App() {
       setSidebarOpenMobile(true);
       void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
     },
-    [listFilter, fetchReverseForDraft, saveAttempt],
+    [listFilter, fetchReverseForDraft, saveAttempt, clearSpotSelection],
   );
 
   function clearAttachments(id: string) {
@@ -273,7 +307,10 @@ export function App() {
           'Spot saved. The list is unavailable. Choose another list in the spot details.',
         );
       }
-      if (result.linkUrl || result.listId) {
+      if (result.rejected?.gpx) {
+        notifyError('Spot saved. GPX route was rejected. Attach it from the spot details.');
+      }
+      if (result.linkUrl || result.listId || result.gpx) {
         setPendingAttachments((previous) => ({ ...previous, [id]: result }));
       } else {
         clearAttachments(id);
@@ -293,6 +330,93 @@ export function App() {
     }
   }
 
+  const handleGpxFile = useCallback(
+    async (file: File) => {
+      if (savingRef.current || saveAttempt || attachingGpx) {
+        return;
+      }
+      if (file.size > MAX_GPX_UPLOAD_BYTES) {
+        notifyError('GPX file exceeds the 10 MB limit.');
+        return;
+      }
+      try {
+        const xmlText = await file.text();
+        const preview = parseGpxPreview(xmlText, file.name);
+        const allSpots =
+          queryClient.getQueryData<Array<SpotSummary>>(spotsQuery('all', null, '').queryKey) ??
+          spots;
+        const nearbyMatches = findNearbySpots(preview.start, allSpots);
+        abandonDraft();
+        clearSpotSelection();
+        setDraft({
+          lat: preview.start.lat,
+          lng: preview.start.lng,
+          rawCoords: preview.start,
+          snappedCoords: null,
+          snappedTitle: null,
+          usingSnapped: false,
+          reverseSuggestion: null,
+          gpxPreview: preview,
+          gpxFile: file,
+          nearbyMatches,
+        });
+        setDraftTitle(preview.name);
+        setDraftLocationLabel('');
+        setDraftSummary('');
+        setDraftLinkUrl('');
+        setDraftAttachListId(listFilter);
+        setSidebarOpenMobile(true);
+        setFitBounds({ bbox: preview.bbox, seq: Date.now() });
+        void fetchReverseForDraft(preview.start.lat, preview.start.lng, preview.name);
+      } catch (error) {
+        notifyError(error instanceof Error ? error.message : 'Could not parse GPX file.');
+      }
+    },
+    [
+      abandonDraft,
+      attachingGpx,
+      clearSpotSelection,
+      fetchReverseForDraft,
+      listFilter,
+      notifyError,
+      queryClient,
+      saveAttempt,
+      spots,
+    ],
+  );
+
+  const handleAttachDraftGpxToExisting = async (spotId: string) => {
+    if (!draft?.gpxFile || attachingGpx || savingRef.current) {
+      return;
+    }
+    setAttachingGpx(true);
+    try {
+      const { data, response } = await uploadTrackGpx(spotId, draft.gpxFile, {
+        name: draftTitle.trim() || draft.gpxPreview?.name || null,
+        filename: draft.gpxFile.name,
+      });
+      if (response.status === 409) {
+        notifyError('This exact GPX track is already attached to that spot.');
+        return;
+      }
+      if (!response.ok || !data) {
+        notifyError('Could not attach GPX route to that spot.');
+        return;
+      }
+      abandonDraft();
+      setSelectedId(spotId);
+      setActiveTrackId(data.id);
+      setScrubPoint(null);
+      setFitBounds({ bbox: data.bbox, seq: Date.now() });
+      await invalidateJournal(queryClient, spotId);
+      toast.success(`Attached "${data.name}"`);
+    } catch {
+      notifyError('Network error while attaching GPX route.');
+    } finally {
+      setAttachingGpx(false);
+    }
+  };
+
   const handleCreateSpot = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft || !draftTitle.trim() || savingRef.current || saveConflict) {
@@ -302,6 +426,13 @@ export function App() {
     setCreatingSpot(true);
     reverseAbortRef.current?.abort();
     try {
+      const gpxAttachment = draft.gpxFile
+        ? {
+            content: draft.gpxFile,
+            filename: draft.gpxFile.name,
+            name: draftTitle.trim() || draft.gpxPreview?.name || null,
+          }
+        : null;
       const attempt =
         saveAttempt ??
         beginSpotSave(
@@ -310,10 +441,13 @@ export function App() {
             location_label: draftLocationLabel.trim() || null,
             lat: draft.lat,
             lng: draft.lng,
-            status: 'want_to_go',
             summary: draftSummary.trim() || null,
           },
-          { linkUrl: draftLinkUrl.trim() || null, listId: draftAttachListId },
+          {
+            linkUrl: draftLinkUrl.trim() || null,
+            listId: draftAttachListId,
+            gpx: gpxAttachment,
+          },
         );
 
       const result = await createSpot(attempt);
@@ -351,7 +485,7 @@ export function App() {
       void invalidateJournal(queryClient, spot.id).catch(() =>
         notifyError('Could not refresh the journal.'),
       );
-      if (attempt.attachments.linkUrl || attempt.attachments.listId) {
+      if (attempt.attachments.linkUrl || attempt.attachments.listId || attempt.attachments.gpx) {
         void saveAttachments(spot, attempt.attachments);
       }
     } catch {
@@ -403,12 +537,15 @@ export function App() {
     setAuthenticated(false);
     queryClient.clear();
     setSelectedId(null);
+    setHoveredSpotId(null);
+    setActiveTrackId(null);
+    setScrubPoint(null);
     setMovingPin(null);
     abandonDraft();
     setPendingAttachments({});
     setSearchQuery('');
     setDebouncedQuery('');
-    setStatusFilter('all');
+    setVisitFilter('all');
     setListFilter(null);
   };
 
@@ -436,28 +573,132 @@ export function App() {
   const draftTargetList = lists.find((l) => l.id === draftAttachListId) ?? null;
 
   const pending = selectedId ? pendingAttachments[selectedId] : undefined;
+  const pendingSummary =
+    pending && pending !== 'saving'
+      ? [
+          pending.linkUrl ? 'Link' : null,
+          pending.listId ? 'list' : null,
+          pending.gpx ? 'GPX route' : null,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : '';
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#F7F7F5]">
-      <Toaster position="bottom-center" richColors closeButton />
+    <div
+      className="relative h-full w-full overflow-hidden bg-[#F7F7F5]"
+      onDragEnter={(e) => {
+        if (!isFileDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setIsDraggingGpx(true);
+      }}
+      onDragOver={(e) => {
+        if (!isFileDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!isFileDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) {
+          setIsDraggingGpx(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!isFileDrag(e)) {
+          return;
+        }
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setIsDraggingGpx(false);
+        const files = Array.from(e.dataTransfer.files);
+        const gpxFile = files.find((f) => f.name.toLowerCase().endsWith('.gpx')) ?? files[0];
+        if (gpxFile) {
+          void handleGpxFile(gpxFile);
+        }
+      }}
+    >
+      <Toaster
+        position="bottom-right"
+        offset={{ bottom: 44, right: 56 }}
+        mobileOffset={{ bottom: 56 }}
+        richColors
+        closeButton
+      />
+
+      <input
+        ref={gpxInputRef}
+        type="file"
+        accept=".gpx,application/gpx+xml,text/xml,application/xml"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) {
+            void handleGpxFile(file);
+          }
+        }}
+      />
+
+      {isDraggingGpx && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#1F5E3B]/12 backdrop-blur-[2px]"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="drop-overlay-animated flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-[#1F5E3B] bg-white/95 px-8 py-6 text-center shadow-xl">
+            <Route className="h-7 w-7 text-[#1F5E3B]" />
+            <p className="text-sm font-semibold text-[#18181B]">Drop GPX file to import route</p>
+            <p className="text-xs text-[#52525B]">
+              Preview on the map, then save as a new hike or attach to a nearby spot
+            </p>
+          </div>
+        </div>
+      )}
 
       <MapCanvas
         spots={spots}
         selectedSpotId={selectedId}
+        hoveredSpotId={hoveredSpotId}
+        showAllTracks={showAllTracks}
+        selectedSpotTracks={selectedSpotTracks}
+        activeTrackId={resolvedActiveTrackId}
         draftPoint={draft ? { lat: draft.lat, lng: draft.lng } : null}
+        draftGpxPreview={draft?.gpxPreview ?? null}
+        scrubPoint={scrubPoint}
         movingPin={movingPin}
         mapView={mapView}
         terrain3d={terrain3d}
         flyTo={flyTo}
+        fitBounds={fitBounds}
         onSelectSpot={(id) => {
           if (savingRef.current || saveAttempt) {
             return;
           }
           abandonDraft();
           setMovingPin(null);
+          setActiveTrackId(null);
+          setScrubPoint(null);
           setSelectedId(id);
           setSidebarOpenMobile(true);
         }}
+        onSelectTrack={(trackId) => {
+          setActiveTrackId(trackId);
+          setScrubPoint(null);
+          const chosen = selectedSpotTracks.find((t) => t.id === trackId);
+          if (chosen) {
+            setFitBounds({ bbox: chosen.bbox, seq: Date.now() });
+          }
+        }}
+        onHoverSpot={setHoveredSpotId}
         onPickPoint={handleMapPick}
         onMovePinCoords={(coords) => setMovingPin(coords)}
       />
@@ -489,8 +730,7 @@ export function App() {
                 return;
               }
               abandonDraft();
-              setSelectedId(null);
-              setMovingPin(null);
+              clearSpotSelection();
               setDraft({
                 lat: picked.lat,
                 lng: picked.lng,
@@ -512,8 +752,8 @@ export function App() {
           />
         </div>
 
-        {/* Desktop Unified View Switcher + 3D Relief */}
-        <div className="pointer-events-auto hidden items-center gap-1.5 md:flex">
+        {/* Desktop Unified View Switcher + Tracks + 3D Relief */}
+        <div className="pointer-events-auto hidden items-center gap-1.5 lg:flex">
           <div
             className="flex items-center gap-1 rounded-xl bg-white/95 p-1 backdrop-blur"
             style={{ boxShadow: 'var(--shadow-panel)' }}
@@ -540,6 +780,21 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setShowAllTracks((v) => !v)}
+            aria-pressed={showAllTracks}
+            title="Show all GPX routes on the map"
+            className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium backdrop-blur transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+              showAllTracks
+                ? 'bg-[#1F5E3B] text-white'
+                : 'bg-white/95 text-[#52525B] hover:text-[#18181B]'
+            }`}
+            style={{ boxShadow: 'var(--shadow-panel)' }}
+          >
+            <Route className="h-3.5 w-3.5" aria-hidden="true" /> Tracks
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTerrain3d((v) => !v)}
             aria-pressed={terrain3d}
             title="Toggle 3D mountain terrain"
@@ -554,8 +809,8 @@ export function App() {
           </button>
         </div>
 
-        {/* Mobile Compact Layers Popover */}
-        <div className="pointer-events-auto md:hidden">
+        {/* Compact Layers Popover on narrow viewports */}
+        <div className="pointer-events-auto lg:hidden">
           <Popover>
             <PopoverTrigger asChild>
               <button
@@ -594,7 +849,20 @@ export function App() {
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 border-t border-[#E5E5E0] pt-2">
+                <div className="mt-2 space-y-1.5 border-t border-[#E5E5E0] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTracks((v) => !v)}
+                    aria-pressed={showAllTracks}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                      showAllTracks ? 'bg-[#1F5E3B] text-white' : 'bg-[#F7F7F5] text-[#52525B]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Route className="h-3.5 w-3.5" /> All tracks
+                    </span>
+                    <span>{showAllTracks ? 'On' : 'Off'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setTerrain3d((v) => !v)}
@@ -645,14 +913,9 @@ export function App() {
             )}
             {pending && pending !== 'saving' && (
               <div className="border-b border-[#E5E5E0] px-4 py-2 text-xs">
-                <p role="status">
-                  {pending.linkUrl && pending.listId
-                    ? 'Spot saved. Link and list still pending.'
-                    : pending.linkUrl
-                      ? 'Spot saved. Link still pending.'
-                      : 'Spot saved. List still pending.'}
-                </p>
+                <p role="status">Spot saved. {pendingSummary} still pending.</p>
                 {pending.linkUrl && <p className="break-all">{pending.linkUrl}</p>}
+                {pending.gpx && <p className="truncate text-[#52525B]">{pending.gpx.filename}</p>}
                 <button
                   type="button"
                   className="mt-1 font-medium text-[#1F5E3B] underline"
@@ -674,16 +937,25 @@ export function App() {
               spot={selectedSpot}
               allLists={lists}
               movingPin={movingPin}
+              activeTrackId={resolvedActiveTrackId}
+              onSelectTrack={(trackId) => {
+                setActiveTrackId(trackId);
+                setScrubPoint(null);
+                const chosen = selectedSpot.tracks.find((t) => t.id === trackId);
+                if (chosen) {
+                  setFitBounds({ bbox: chosen.bbox, seq: Date.now() });
+                }
+              }}
+              onHoverTrackPoint={setScrubPoint}
               onStartMovePin={() => setMovingPin({ lat: selectedSpot.lat, lng: selectedSpot.lng })}
               onCancelMovePin={() => setMovingPin(null)}
               onSaveMovePin={handleSaveMovePin}
-              onClose={() => {
-                setSelectedId(null);
-                setMovingPin(null);
-              }}
+              onClose={clearSpotSelection}
               onChanged={() => invalidateJournal(queryClient, selectedSpot.id)}
               onDeleted={async () => {
                 setSelectedId((id) => (id === selectedSpot.id ? null : id));
+                setActiveTrackId(null);
+                setScrubPoint(null);
                 setMovingPin(null);
                 clearAttachments(selectedSpot.id);
                 await queryClient.cancelQueries({ queryKey: spotQuery(selectedSpot.id).queryKey });
@@ -702,6 +974,7 @@ export function App() {
             summary={draftSummary}
             targetList={draftTargetList}
             creating={creatingSpot}
+            attachingToExisting={attachingGpx}
             recovery={saveConflict ? 'conflict' : saveAttempt ? 'unknown' : null}
             onTitleChange={setDraftTitle}
             onClearLocationLabel={() => setDraftLocationLabel('')}
@@ -722,6 +995,7 @@ export function App() {
               });
             }}
             onClearTargetList={() => setDraftAttachListId(null)}
+            onAttachGpxToExisting={(spotId) => void handleAttachDraftGpxToExisting(spotId)}
             onCancel={abandonDraft}
             onSubmit={(e) => void handleCreateSpot(e)}
           />
@@ -730,10 +1004,19 @@ export function App() {
             <header className="shrink-0 border-b border-[#E5E5E0] px-4 py-3">
               <div className="flex items-center justify-between gap-2">
                 <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Trailmark</h1>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <span className="text-xs tabular-nums text-[#52525B]">
                     {spots.length} {spots.length === 1 ? 'spot' : 'spots'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => gpxInputRef.current?.click()}
+                    aria-label="Import GPX file"
+                    title="Import .gpx route"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#EBF3EE] px-2 py-1 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 hover:bg-[#1F5E3B] hover:text-white active:scale-[0.97]"
+                  >
+                    <Upload className="h-3 w-3" aria-hidden="true" /> GPX
+                  </button>
                   {authRequired && (
                     <button
                       type="button"
@@ -772,22 +1055,21 @@ export function App() {
                 )}
               </div>
 
-              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by status">
+              <div className="mt-2 flex gap-1" role="group" aria-label="Filter by visit status">
                 {(
                   [
                     ['all', 'All'],
-                    ['want_to_go', 'Want'],
-                    ['done', 'Done'],
-                    ['archived', 'Archived'],
+                    ['unvisited', 'To explore'],
+                    ['visited', 'Visited'],
                   ] as const
                 ).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
-                    aria-pressed={statusFilter === value}
-                    onClick={() => setStatusFilter(value)}
+                    aria-pressed={visitFilter === value}
+                    onClick={() => setVisitFilter(value)}
                     className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                      statusFilter === value
+                      visitFilter === value
                         ? 'bg-[#1F5E3B] text-white'
                         : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
                     }`}
@@ -813,14 +1095,14 @@ export function App() {
                 <div className="px-4 py-6 text-center">
                   <MapPin className="mx-auto mb-2 h-5 w-5 text-[#1F5E3B]" />
                   <p className="text-sm font-medium text-[#18181B]">
-                    {debouncedQuery || listFilter || statusFilter !== 'all'
+                    {debouncedQuery || listFilter || visitFilter !== 'all'
                       ? 'No matching spots'
                       : 'No spots yet'}
                   </p>
                   <p className="mt-1 text-xs text-[#52525B]">
-                    {debouncedQuery || listFilter || statusFilter !== 'all'
-                      ? 'Try clearing your search or status filter.'
-                      : 'Click a place on the map, search, or paste a Google Maps URL.'}
+                    {debouncedQuery || listFilter || visitFilter !== 'all'
+                      ? 'Try clearing your search or filter.'
+                      : 'Click the map, search a place, or drop a .gpx file anywhere.'}
                   </p>
                 </div>
               ) : (
@@ -829,29 +1111,33 @@ export function App() {
                     <li key={s.id}>
                       <button
                         type="button"
+                        onMouseEnter={() => setHoveredSpotId(s.id)}
+                        onMouseLeave={() => setHoveredSpotId((cur) => (cur === s.id ? null : cur))}
                         onClick={() => {
                           if (savingRef.current || saveAttempt) {
                             return;
                           }
                           abandonDraft();
                           setMovingPin(null);
+                          setActiveTrackId(null);
+                          setScrubPoint(null);
                           setSelectedId(s.id);
-                          setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
+                          if (s.track_count === 0) {
+                            setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
+                          }
                         }}
                         className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] active:scale-[0.99]"
                       >
                         <span
                           className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
-                            s.status === 'done'
-                              ? 'bg-[#334155]'
-                              : s.status === 'archived'
-                                ? 'bg-[#A1A1AA]'
-                                : 'bg-[#1F5E3B]'
+                            s.visit_count > 0 ? 'bg-[#334155]' : 'bg-[#1F5E3B]'
                           }`}
                           aria-hidden="true"
                         >
-                          {s.status === 'done' ? (
+                          {s.visit_count > 0 ? (
                             <Check className="h-3 w-3" />
+                          ) : s.track_count > 0 ? (
+                            <Route className="h-3 w-3" />
                           ) : (
                             <MapPin className="h-3 w-3" />
                           )}
@@ -873,6 +1159,17 @@ export function App() {
                               {s.location_label}
                             </span>
                           )}
+                          {s.track_count > 0 &&
+                            s.primary_distance_m !== null &&
+                            s.primary_distance_m !== undefined && (
+                              <span className="mt-0.5 block truncate font-mono text-[11px] font-medium tabular-nums text-[#1F5E3B]">
+                                {formatDistance(s.primary_distance_m)}
+                                {s.primary_elevation_gain_m !== null &&
+                                  s.primary_elevation_gain_m !== undefined &&
+                                  ` · +${formatElevation(s.primary_elevation_gain_m)}`}
+                                {s.track_count > 1 && ` · ${s.track_count} tracks`}
+                              </span>
+                            )}
                           {s.summary && (
                             <span className="block truncate text-xs text-[#52525B]">
                               {s.summary}

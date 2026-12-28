@@ -15,12 +15,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
-import com.trailmark.app.data.SpotStatus
 import com.trailmark.app.data.SpotSummary
+import com.trailmark.app.data.SpotTrack
+import com.trailmark.app.data.TrackBBox
 import com.trailmark.app.ui.theme.DraftAmber
-import com.trailmark.app.ui.theme.StatusArchived
-import com.trailmark.app.ui.theme.StatusDone
-import com.trailmark.app.ui.theme.StatusWant
+import com.trailmark.app.ui.theme.SpotUnvisited
+import com.trailmark.app.ui.theme.SpotVisited
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -40,6 +40,7 @@ import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.CircleLayer
+import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.RasterLayer
 import org.maplibre.compose.map.MapRuntime
 import org.maplibre.compose.map.MaplibreMap
@@ -49,6 +50,10 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.sources.rememberRasterTileSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.Position
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.max
 
 data class FlyToRequest(
     val coords: LatLng,
@@ -61,10 +66,33 @@ data class MapPickEvent(
     val snappedPlace: SnappedPlaceHit?,
 )
 
+private const val ALL_TRACKS_CASING_LAYER_ID = "trailmark-all-tracks-casing"
+private const val ALL_TRACKS_LAYER_ID = "trailmark-all-tracks"
+private const val SIBLING_TRACKS_CASING_LAYER_ID = "trailmark-sibling-tracks-casing"
+private const val SIBLING_TRACKS_LAYER_ID = "trailmark-sibling-tracks"
+private const val ACTIVE_TRACK_CASING_LAYER_ID = "trailmark-active-track-casing"
+private const val ACTIVE_TRACK_LAYER_ID = "trailmark-active-track"
+private const val TRACK_ENDPOINTS_LAYER_ID = "trailmark-track-endpoints"
+private const val TRACK_WAYPOINTS_LAYER_ID = "trailmark-track-waypoints"
+private const val SPOTS_TRACK_RING_LAYER_ID = "trailmark-spots-track-ring"
 private const val SPOTS_LAYER_ID = "trailmark-spots-circle"
 private const val SELECTED_RING_LAYER_ID = "trailmark-selected-ring"
 private const val DRAFT_LAYER_ID = "trailmark-draft-pin"
 private const val USER_LOC_LAYER_ID = "trailmark-user-loc"
+
+fun flyToForTrackBBox(bbox: TrackBBox, seq: Int): FlyToRequest {
+    val centerLat = (bbox.minLat + bbox.maxLat) / 2.0
+    val centerLng = (bbox.minLng + bbox.maxLng) / 2.0
+    val latSpan = abs(bbox.maxLat - bbox.minLat)
+    val lngSpan = abs(bbox.maxLng - bbox.minLng) * max(cos(Math.toRadians(centerLat)), 0.1)
+    val span = max(latSpan, lngSpan)
+    val zoom = if (span < 1e-5) {
+        14.5
+    } else {
+        (ln(220.0 / span) / ln(2.0)).coerceIn(6.5, 15.0)
+    }
+    return FlyToRequest(coords = LatLng(centerLat, centerLng), zoom = zoom, seq = seq)
+}
 
 @Composable
 @UiComposable
@@ -73,14 +101,19 @@ fun TrailmarkMap(
     serverBaseUrl: String,
     tileReloadKey: String,
     mapView: MapViewMode,
+    showAllTracks: Boolean,
     spots: List<SpotSummary>,
     selectedSpotId: String?,
+    selectedSpotTracks: List<SpotTrack>,
+    activeTrackId: String?,
     draftCoords: LatLng?,
     movingCoords: LatLng?,
     userLocation: LatLng?,
     flyTo: FlyToRequest?,
     contentPadding: PaddingValues,
     onSelectSpot: (String) -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onTapTrackMarker: (String) -> Unit,
     onPickMap: (MapPickEvent) -> Unit,
     onMovePinCoords: (LatLng) -> Unit,
     modifier: Modifier = Modifier,
@@ -88,12 +121,20 @@ fun TrailmarkMap(
     val scope = rememberCoroutineScope()
     val isMovingPin = movingCoords != null
     val currentOnSelectSpot by rememberUpdatedState(onSelectSpot)
+    val currentOnSelectTrack by rememberUpdatedState(onSelectTrack)
+    val currentOnTapTrackMarker by rememberUpdatedState(onTapTrackMarker)
     val currentOnPickMap by rememberUpdatedState(onPickMap)
     val currentOnMovePinCoords by rememberUpdatedState(onMovePinCoords)
     val currentIsMovingPin by rememberUpdatedState(isMovingPin)
 
     val spotsGeoJson = remember(spots, selectedSpotId) {
         buildSpotsGeoJson(spots, selectedSpotId)
+    }
+    val allTracksGeoJson = remember(spots, showAllTracks, selectedSpotId) {
+        buildAllTracksGeoJson(spots, showAllTracks, selectedSpotId)
+    }
+    val activeTracksBundle = remember(selectedSpotTracks, activeTrackId) {
+        buildSelectedTracksGeoJson(selectedSpotTracks, activeTrackId)
     }
     val draftGeoJson = remember(draftCoords, movingCoords) {
         buildSinglePointGeoJson(movingCoords ?: draftCoords)
@@ -153,11 +194,121 @@ fun TrailmarkMap(
             }
         }
 
+        val allTracksSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(allTracksGeoJson))
+        val siblingTracksSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.siblings))
+        val activeTrackSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.active))
+        val endpointsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.endpoints))
+        val waypointsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.waypoints))
         val spotsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(spotsGeoJson))
         val draftSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(draftGeoJson))
         val userLocSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(userLocGeoJson))
 
         Anchor.Top {
+            LineLayer(
+                id = ALL_TRACKS_CASING_LAYER_ID,
+                source = allTracksSource,
+                color = const(Color.White),
+                width = const(5.dp),
+                opacity = const(0.85f),
+            )
+            LineLayer(
+                id = ALL_TRACKS_LAYER_ID,
+                source = allTracksSource,
+                color = switch(
+                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
+                    fallback = const(SpotUnvisited),
+                ),
+                width = const(3.dp),
+                opacity = const(0.9f),
+                onClick = { features ->
+                    val id = (features.firstOrNull()?.properties?.get("spot_id") as? JsonPrimitive)?.contentOrNull
+                    if (id != null && !currentIsMovingPin) {
+                        currentOnSelectSpot(id)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+
+            LineLayer(
+                id = SIBLING_TRACKS_CASING_LAYER_ID,
+                source = siblingTracksSource,
+                color = const(Color.White),
+                width = const(5.dp),
+                opacity = const(0.85f),
+            )
+            LineLayer(
+                id = SIBLING_TRACKS_LAYER_ID,
+                source = siblingTracksSource,
+                color = const(Color(0xFF475569)),
+                width = const(2.75.dp),
+                opacity = const(0.9f),
+                onClick = { features ->
+                    val id = (features.firstOrNull()?.properties?.get("track_id") as? JsonPrimitive)?.contentOrNull
+                    if (id != null && !currentIsMovingPin) {
+                        currentOnSelectTrack(id)
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+
+            LineLayer(
+                id = ACTIVE_TRACK_CASING_LAYER_ID,
+                source = activeTrackSource,
+                color = const(Color.White),
+                width = const(6.5.dp),
+                opacity = const(0.95f),
+            )
+            LineLayer(
+                id = ACTIVE_TRACK_LAYER_ID,
+                source = activeTrackSource,
+                color = const(SpotUnvisited),
+                width = const(3.75.dp),
+                opacity = const(0.98f),
+            )
+
+            CircleLayer(
+                id = TRACK_ENDPOINTS_LAYER_ID,
+                source = endpointsSource,
+                radius = const(5.5.dp),
+                color = switch(
+                    condition(Feature.get("role").eq(const("start")), const(Color(0xFF16A34A))),
+                    fallback = const(Color(0xFF18181B)),
+                ),
+                strokeColor = const(Color.White),
+                strokeWidth = const(2.dp),
+                onClick = { features ->
+                    val role = (features.firstOrNull()?.properties?.get("role") as? JsonPrimitive)?.contentOrNull
+                    if (!currentIsMovingPin) {
+                        currentOnTapTrackMarker(if (role == "start") "Route start" else "Route finish")
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+
+            CircleLayer(
+                id = TRACK_WAYPOINTS_LAYER_ID,
+                source = waypointsSource,
+                radius = const(4.5.dp),
+                color = const(DraftAmber),
+                strokeColor = const(Color.White),
+                strokeWidth = const(1.8.dp),
+                onClick = { features ->
+                    val name = (features.firstOrNull()?.properties?.get("name") as? JsonPrimitive)?.contentOrNull
+                    if (!currentIsMovingPin) {
+                        currentOnTapTrackMarker(name?.takeIf { it.isNotBlank() } ?: "Waypoint")
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
+            )
+
             CircleLayer(
                 id = USER_LOC_LAYER_ID,
                 source = userLocSource,
@@ -171,10 +322,23 @@ fun TrailmarkMap(
                 id = SELECTED_RING_LAYER_ID,
                 source = spotsSource,
                 filter = Feature.get("selected").eq(const(true)),
-                radius = const(14.dp),
+                radius = const(15.dp),
                 color = const(Color(0x33166534)),
-                strokeColor = const(StatusWant),
+                strokeColor = const(SpotUnvisited),
                 strokeWidth = const(2.dp),
+            )
+
+            CircleLayer(
+                id = SPOTS_TRACK_RING_LAYER_ID,
+                source = spotsSource,
+                filter = Feature.get("has_track").eq(const(true)),
+                radius = const(12.dp),
+                color = const(Color.Transparent),
+                strokeColor = switch(
+                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
+                    fallback = const(SpotUnvisited),
+                ),
+                strokeWidth = const(1.75.dp),
             )
 
             CircleLayer(
@@ -185,9 +349,8 @@ fun TrailmarkMap(
                     fallback = const(8.5.dp),
                 ),
                 color = switch(
-                    condition(Feature.get("status").eq(const(SpotStatus.DONE.apiValue)), const(StatusDone)),
-                    condition(Feature.get("status").eq(const(SpotStatus.ARCHIVED.apiValue)), const(StatusArchived)),
-                    fallback = const(StatusWant),
+                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
+                    fallback = const(SpotUnvisited),
                 ),
                 strokeColor = const(Color.White),
                 strokeWidth = const(2.5.dp),
@@ -288,6 +451,203 @@ private suspend fun querySnappedPlace(
     return PlaceSnap.fromRenderedFeatures(wideFeatures)
 }
 
+private data class SelectedTracksGeoJson(
+    val active: String,
+    val siblings: String,
+    val endpoints: String,
+    val waypoints: String,
+)
+
+private const val EMPTY_COLLECTION = """{"type":"FeatureCollection","features":[]}"""
+
+private fun buildAllTracksGeoJson(
+    spots: List<SpotSummary>,
+    showAllTracks: Boolean,
+    selectedSpotId: String?,
+): String {
+    if (!showAllTracks) return EMPTY_COLLECTION
+    val obj = buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                for (spot in spots) {
+                    if (spot.id == selectedSpotId) continue
+                    val coords = spot.primaryPreviewCoords ?: continue
+                    if (coords.size < 2) continue
+                    add(
+                        buildJsonObject {
+                            put("type", "Feature")
+                            put(
+                                "geometry",
+                                buildJsonObject {
+                                    put("type", "LineString")
+                                    put(
+                                        "coordinates",
+                                        buildJsonArray {
+                                            for (pair in coords) {
+                                                if (pair.size >= 2) {
+                                                    add(
+                                                        buildJsonArray {
+                                                            add(JsonPrimitive(pair[0]))
+                                                            add(JsonPrimitive(pair[1]))
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                            put(
+                                "properties",
+                                buildJsonObject {
+                                    put("spot_id", spot.id)
+                                    put("visited", spot.visitCount > 0)
+                                },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+    }
+    return obj.toString()
+}
+
+private fun buildSelectedTracksGeoJson(
+    tracks: List<SpotTrack>,
+    activeTrackId: String?,
+): SelectedTracksGeoJson {
+    val activeTrack = tracks.firstOrNull { it.id == activeTrackId } ?: tracks.firstOrNull()
+        ?: return SelectedTracksGeoJson(EMPTY_COLLECTION, EMPTY_COLLECTION, EMPTY_COLLECTION, EMPTY_COLLECTION)
+
+    val activeJson = buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                if (activeTrack.detailPoints.size >= 2) {
+                    add(
+                        buildJsonObject {
+                            put("type", "Feature")
+                            put(
+                                "geometry",
+                                buildJsonObject {
+                                    put("type", "LineString")
+                                    put(
+                                        "coordinates",
+                                        buildJsonArray {
+                                            for (pt in activeTrack.detailPoints) {
+                                                add(
+                                                    buildJsonArray {
+                                                        add(JsonPrimitive(pt.lng))
+                                                        add(JsonPrimitive(pt.lat))
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                            put("properties", buildJsonObject { put("track_id", activeTrack.id) })
+                        },
+                    )
+                }
+            },
+        )
+    }.toString()
+
+    val siblingsJson = buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                for (track in tracks) {
+                    if (track.id == activeTrack.id || track.detailPoints.size < 2) continue
+                    add(
+                        buildJsonObject {
+                            put("type", "Feature")
+                            put(
+                                "geometry",
+                                buildJsonObject {
+                                    put("type", "LineString")
+                                    put(
+                                        "coordinates",
+                                        buildJsonArray {
+                                            for (pt in track.detailPoints) {
+                                                add(
+                                                    buildJsonArray {
+                                                        add(JsonPrimitive(pt.lng))
+                                                        add(JsonPrimitive(pt.lat))
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                            put("properties", buildJsonObject { put("track_id", track.id) })
+                        },
+                    )
+                }
+            },
+        )
+    }.toString()
+
+    val endpointsJson = buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                add(pointFeature(activeTrack.startLng, activeTrack.startLat, mapOf("role" to "start")))
+                if (!activeTrack.isLoop) {
+                    add(pointFeature(activeTrack.endLng, activeTrack.endLat, mapOf("role" to "end")))
+                }
+            },
+        )
+    }.toString()
+
+    val waypointsJson = buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                for (wpt in activeTrack.waypoints) {
+                    add(pointFeature(wpt.lng, wpt.lat, mapOf("name" to wpt.name)))
+                }
+            },
+        )
+    }.toString()
+
+    return SelectedTracksGeoJson(activeJson, siblingsJson, endpointsJson, waypointsJson)
+}
+
+private fun pointFeature(lng: Double, lat: Double, props: Map<String, String>) = buildJsonObject {
+    put("type", "Feature")
+    put(
+        "geometry",
+        buildJsonObject {
+            put("type", "Point")
+            put(
+                "coordinates",
+                buildJsonArray {
+                    add(JsonPrimitive(lng))
+                    add(JsonPrimitive(lat))
+                },
+            )
+        },
+    )
+    put(
+        "properties",
+        buildJsonObject {
+            for ((k, v) in props) {
+                put(k, v)
+            }
+        },
+    )
+}
+
 private fun buildSpotsGeoJson(spots: List<SpotSummary>, selectedSpotId: String?): String {
     val obj = buildJsonObject {
         put("type", "FeatureCollection")
@@ -316,7 +676,8 @@ private fun buildSpotsGeoJson(spots: List<SpotSummary>, selectedSpotId: String?)
                                 buildJsonObject {
                                     put("id", spot.id)
                                     put("title", spot.title)
-                                    put("status", spot.status.apiValue)
+                                    put("visited", spot.visitCount > 0)
+                                    put("has_track", spot.trackCount > 0)
                                     put("selected", spot.id == selectedSpotId)
                                 },
                             )

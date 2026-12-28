@@ -960,11 +960,11 @@
             }
           },
           {
-            "name": "status",
+            "name": "visited",
             "in": "query",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/SpotStatus"
+              "type": "boolean"
             }
           },
           {
@@ -1457,6 +1457,119 @@
         ]
       }
     },
+    "/api/v1/spots/{id}/tracks": {
+      "post": {
+        "operationId": "create_track",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spot ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SpotId"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw GPX XML payload (up to 10 MiB)",
+          "content": {
+            "application/gpx+xml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "GPX track attached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotTrack"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid GPX XML or coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Spot not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate GPX already attached to spot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "GPX exceeds 10 MiB limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/spots/{id}/visits": {
       "post": {
         "operationId": "create_visit",
@@ -1483,7 +1596,7 @@
         },
         "responses": {
           "201": {
-            "description": "Visit logged (promotes want_to_go -> done)",
+            "description": "Visit logged",
             "content": {
               "application/json": {
                 "schema": {
@@ -1599,6 +1712,201 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tracks/{track_id}": {
+      "delete": {
+        "operationId": "delete_track",
+        "parameters": [
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Track ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TrackId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Track deleted"
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Track not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "update_track",
+        "parameters": [
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Track ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TrackId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTrackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Track renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotTrack"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Track not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tracks/{track_id}/gpx": {
+      "get": {
+        "operationId": "download_track_gpx",
+        "parameters": [
+          {
+            "name": "track_id",
+            "in": "path",
+            "description": "Track ID",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TrackId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original GPX XML file",
+            "content": {
+              "application/gpx+xml": {}
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Track not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1868,9 +2176,6 @@
               "null"
             ]
           },
-          "status": {
-            "$ref": "#/components/schemas/SpotStatus"
-          },
           "summary": {
             "type": [
               "string",
@@ -1884,9 +2189,6 @@
       },
       "CreateVisitRequest": {
         "type": "object",
-        "required": [
-          "visited_on"
-        ],
         "properties": {
           "notes": {
             "type": "string"
@@ -1900,9 +2202,18 @@
             "maximum": 5,
             "minimum": 1
           },
+          "track_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "visited_on": {
-            "type": "string",
-            "description": "Calendar date `YYYY-MM-DD`"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional calendar date `YYYY-MM-DD`"
           }
         }
       },
@@ -2036,9 +2347,9 @@
                 "title",
                 "lat",
                 "lng",
-                "status",
                 "list_ids",
                 "visit_count",
+                "track_count",
                 "created_at",
                 "updated_at"
               ],
@@ -2058,6 +2369,12 @@
                   "format": "int32",
                   "maximum": 5,
                   "minimum": 1
+                },
+                "last_visited_on": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "lat": {
                   "type": "number",
@@ -2079,8 +2396,38 @@
                     "null"
                   ]
                 },
-                "status": {
-                  "$ref": "#/components/schemas/SpotStatus"
+                "primary_distance_m": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "primary_elevation_gain_m": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "primary_is_loop": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "primary_preview_coords": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    }
+                  }
                 },
                 "summary": {
                   "type": [
@@ -2090,6 +2437,11 @@
                 },
                 "title": {
                   "type": "string"
+                },
+                "track_count": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
                 },
                 "updated_at": {
                   "type": "string",
@@ -2193,7 +2545,6 @@
           "title",
           "lat",
           "lng",
-          "status",
           "created_at",
           "updated_at"
         ],
@@ -2218,9 +2569,6 @@
               "string",
               "null"
             ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/SpotStatus"
           },
           "summary": {
             "type": [
@@ -2247,7 +2595,8 @@
             "required": [
               "list_ids",
               "links",
-              "visits"
+              "visits",
+              "tracks"
             ],
             "properties": {
               "links": {
@@ -2260,6 +2609,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ListId"
+                }
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SpotTrack"
                 }
               },
               "visits": {
@@ -2322,14 +2677,6 @@
           }
         }
       },
-      "SpotStatus": {
-        "type": "string",
-        "enum": [
-          "want_to_go",
-          "done",
-          "archived"
-        ]
-      },
       "SpotSummary": {
         "type": "object",
         "required": [
@@ -2337,9 +2684,9 @@
           "title",
           "lat",
           "lng",
-          "status",
           "list_ids",
           "visit_count",
+          "track_count",
           "created_at",
           "updated_at"
         ],
@@ -2359,6 +2706,12 @@
             "format": "int32",
             "maximum": 5,
             "minimum": 1
+          },
+          "last_visited_on": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "lat": {
             "type": "number",
@@ -2380,8 +2733,38 @@
               "null"
             ]
           },
-          "status": {
-            "$ref": "#/components/schemas/SpotStatus"
+          "primary_distance_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "primary_elevation_gain_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "primary_is_loop": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "primary_preview_coords": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
           },
           "summary": {
             "type": [
@@ -2392,6 +2775,11 @@
           "title": {
             "type": "string"
           },
+          "track_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -2400,6 +2788,225 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SpotTrack": {
+        "type": "object",
+        "required": [
+          "id",
+          "spot_id",
+          "name",
+          "filename",
+          "distance_m",
+          "start_lat",
+          "start_lng",
+          "end_lat",
+          "end_lng",
+          "bbox",
+          "is_loop",
+          "point_count",
+          "preview_coords",
+          "detail_points",
+          "waypoints",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/TrackBBox"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "detail_points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackPoint"
+            }
+          },
+          "distance_m": {
+            "type": "number",
+            "format": "double"
+          },
+          "elevation_gain_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "elevation_loss_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "end_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "end_lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TrackId"
+          },
+          "is_loop": {
+            "type": "boolean"
+          },
+          "max_ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "min_ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "preview_coords": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "spot_id": {
+            "$ref": "#/components/schemas/SpotId"
+          },
+          "start_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "start_lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waypoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackWaypoint"
+            }
+          }
+        }
+      },
+      "TrackBBox": {
+        "type": "object",
+        "required": [
+          "min_lat",
+          "max_lat",
+          "min_lng",
+          "max_lng"
+        ],
+        "properties": {
+          "max_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "max_lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "min_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "min_lng": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "TrackId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "TrackPoint": {
+        "type": "object",
+        "required": [
+          "lat",
+          "lng",
+          "dist_m"
+        ],
+        "properties": {
+          "dist_m": {
+            "type": "number",
+            "format": "double"
+          },
+          "ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "lng": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "TrackWaypoint": {
+        "type": "object",
+        "required": [
+          "name",
+          "lat",
+          "lng"
+        ],
+        "properties": {
+          "desc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -2451,9 +3058,6 @@
               "null"
             ]
           },
-          "status": {
-            "$ref": "#/components/schemas/SpotStatus"
-          },
           "summary": {
             "type": [
               "string",
@@ -2461,6 +3065,17 @@
             ]
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateTrackRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
             "type": "string"
           }
         }
@@ -2480,8 +3095,17 @@
             "maximum": 5,
             "minimum": 1
           },
+          "track_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "visited_on": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2490,7 +3114,6 @@
         "required": [
           "id",
           "spot_id",
-          "visited_on",
           "notes",
           "created_at",
           "updated_at"
@@ -2518,13 +3141,26 @@
           "spot_id": {
             "$ref": "#/components/schemas/SpotId"
           },
+          "track_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrackId"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
           },
           "visited_on": {
-            "type": "string",
-            "description": "Calendar date `YYYY-MM-DD`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional calendar date `YYYY-MM-DD`."
           }
         }
       },

@@ -17,16 +17,17 @@ const spot: SpotDetail = {
   title: 'Ridge route',
   lat: 42.375,
   lng: -0.8125,
-  status: 'want_to_go',
   created_at: '2026-03-01T10:16:00Z',
   updated_at: '2026-03-01T10:16:00Z',
   links: [],
   list_ids: [],
   visits: [],
+  tracks: [],
 };
 
 beforeEach(() => {
   transport.mockReset();
+  vi.restoreAllMocks();
 });
 
 describe('idempotent spot creation', () => {
@@ -101,10 +102,11 @@ describe('attachments for a saved spot', () => {
       .mockResolvedValueOnce(Response.json({}, { status: 201 }));
 
     const pending = await attachToSpot(result.spot, attempt.attachments);
-    expect(pending).toEqual({ linkUrl, listId: null });
+    expect(pending).toEqual({ linkUrl, listId: null, gpx: null });
     expect(await retrySpotAttachments(result.spot.id, pending)).toEqual({
       linkUrl: null,
       listId: null,
+      gpx: null,
     });
     expect(
       transport.mock.calls.slice(1).map(([req]) => [req.method, new URL(req.url).pathname]),
@@ -131,11 +133,28 @@ describe('attachments for a saved spot', () => {
     expect(await retrySpotAttachments(spot.id, { linkUrl, listId: 'weekend-ideas' })).toEqual({
       linkUrl: null,
       listId: null,
+      gpx: null,
     });
     expect(transport.mock.calls.map(([req]) => [req.method, new URL(req.url).pathname])).toEqual([
       ['GET', '/api/v1/spots/existing-spot-id'],
       ['PUT', '/api/v1/lists/weekend-ideas/spots/existing-spot-id'],
     ]);
+  });
+
+  it('recovers a failed GPX upload without duplicating the spot and treats 409 as attached', async () => {
+    const gpx = { content: '<gpx/>', filename: 'ridge.gpx', name: 'Ridge' };
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }));
+
+    const first = await attachToSpot(spot, { linkUrl: null, listId: null, gpx });
+    expect(first).toEqual({ linkUrl: null, listId: null, gpx });
+
+    transport.mockResolvedValueOnce(Response.json(spot));
+    const retried = await retrySpotAttachments(spot.id, first);
+    expect(retried).toEqual({ linkUrl: null, listId: null, gpx: null });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('does not write attachments when reconciliation cannot read the saved spot', async () => {
@@ -158,13 +177,14 @@ it('lets the user shorten an oversized draft', async () => {
 });
 
 it('separates rejected attachments from requests worth retrying', async () => {
-  const attachments = { linkUrl: 'ftp://example.com/route', listId: 'deleted' };
+  const attachments = { linkUrl: 'ftp://example.com/route', listId: 'deleted', gpx: null };
   transport
     .mockResolvedValueOnce(Response.json({}, { status: 400 }))
     .mockResolvedValueOnce(Response.json({}, { status: 404 }));
   expect(await attachToSpot(spot, attachments)).toEqual({
     linkUrl: null,
     listId: null,
+    gpx: null,
     rejected: attachments,
   });
 });

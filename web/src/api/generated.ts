@@ -245,6 +245,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spots/{id}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_track"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spots/{id}/visits": {
         parameters: {
             query?: never;
@@ -269,6 +285,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_tile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tracks/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_track"];
+        options?: never;
+        head?: never;
+        patch: operations["update_track"];
+        trace?: never;
+    };
+    "/api/v1/tracks/{track_id}/gpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_track_gpx"];
         put?: never;
         post?: never;
         delete?: never;
@@ -338,7 +386,6 @@ export interface components {
             /** Format: double */
             lng: number;
             location_label?: string | null;
-            status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
         };
@@ -346,8 +393,9 @@ export interface components {
             notes?: string;
             /** Format: int32 */
             rating?: number | null;
-            /** @description Calendar date `YYYY-MM-DD` */
-            visited_on: string;
+            track_id?: string | null;
+            /** @description Optional calendar date `YYYY-MM-DD` */
+            visited_on?: string | null;
         };
         GeocodeResponse: {
             items: components["schemas"]["GeocodeResult"][];
@@ -389,15 +437,23 @@ export interface components {
                 id: components["schemas"]["SpotId"];
                 /** Format: int32 */
                 last_rating?: number | null;
+                last_visited_on?: string | null;
                 /** Format: double */
                 lat: number;
                 list_ids: components["schemas"]["ListId"][];
                 /** Format: double */
                 lng: number;
                 location_label?: string | null;
-                status: components["schemas"]["SpotStatus"];
+                /** Format: double */
+                primary_distance_m?: number | null;
+                /** Format: double */
+                primary_elevation_gain_m?: number | null;
+                primary_is_loop?: boolean | null;
+                primary_preview_coords?: number[][] | null;
                 summary?: string | null;
                 title: string;
+                /** Format: int32 */
+                track_count: number;
                 /** Format: date-time */
                 updated_at: string;
                 /** Format: int32 */
@@ -433,7 +489,6 @@ export interface components {
             /** Format: double */
             lng: number;
             location_label?: string | null;
-            status: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title: string;
             /** Format: date-time */
@@ -442,6 +497,7 @@ export interface components {
         SpotDetail: components["schemas"]["Spot"] & {
             links: components["schemas"]["SpotLink"][];
             list_ids: components["schemas"]["ListId"][];
+            tracks: components["schemas"]["SpotTrack"][];
             visits: components["schemas"]["Visit"][];
         };
         /** Format: uuid */
@@ -458,27 +514,100 @@ export interface components {
             updated_at: string;
             url: string;
         };
-        /** @enum {string} */
-        SpotStatus: "want_to_go" | "done" | "archived";
         SpotSummary: {
             /** Format: date-time */
             created_at: string;
             id: components["schemas"]["SpotId"];
             /** Format: int32 */
             last_rating?: number | null;
+            last_visited_on?: string | null;
             /** Format: double */
             lat: number;
             list_ids: components["schemas"]["ListId"][];
             /** Format: double */
             lng: number;
             location_label?: string | null;
-            status: components["schemas"]["SpotStatus"];
+            /** Format: double */
+            primary_distance_m?: number | null;
+            /** Format: double */
+            primary_elevation_gain_m?: number | null;
+            primary_is_loop?: boolean | null;
+            primary_preview_coords?: number[][] | null;
             summary?: string | null;
             title: string;
+            /** Format: int32 */
+            track_count: number;
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
             visit_count: number;
+        };
+        SpotTrack: {
+            bbox: components["schemas"]["TrackBBox"];
+            /** Format: date-time */
+            created_at: string;
+            detail_points: components["schemas"]["TrackPoint"][];
+            /** Format: double */
+            distance_m: number;
+            /** Format: double */
+            elevation_gain_m?: number | null;
+            /** Format: double */
+            elevation_loss_m?: number | null;
+            /** Format: double */
+            end_lat: number;
+            /** Format: double */
+            end_lng: number;
+            filename: string;
+            id: components["schemas"]["TrackId"];
+            is_loop: boolean;
+            /** Format: double */
+            max_ele_m?: number | null;
+            /** Format: double */
+            min_ele_m?: number | null;
+            name: string;
+            /** Format: int32 */
+            point_count: number;
+            preview_coords: number[][];
+            spot_id: components["schemas"]["SpotId"];
+            /** Format: double */
+            start_lat: number;
+            /** Format: double */
+            start_lng: number;
+            /** Format: date-time */
+            updated_at: string;
+            waypoints: components["schemas"]["TrackWaypoint"][];
+        };
+        TrackBBox: {
+            /** Format: double */
+            max_lat: number;
+            /** Format: double */
+            max_lng: number;
+            /** Format: double */
+            min_lat: number;
+            /** Format: double */
+            min_lng: number;
+        };
+        /** Format: uuid */
+        TrackId: string;
+        TrackPoint: {
+            /** Format: double */
+            dist_m: number;
+            /** Format: double */
+            ele_m?: number | null;
+            /** Format: double */
+            lat: number;
+            /** Format: double */
+            lng: number;
+        };
+        TrackWaypoint: {
+            desc?: string | null;
+            /** Format: double */
+            ele_m?: number | null;
+            /** Format: double */
+            lat: number;
+            /** Format: double */
+            lng: number;
+            name: string;
         };
         UpdateLinkRequest: {
             labels?: string[];
@@ -494,15 +623,18 @@ export interface components {
             /** Format: double */
             lng?: number;
             location_label?: string | null;
-            status?: components["schemas"]["SpotStatus"];
             summary?: string | null;
             title?: string;
+        };
+        UpdateTrackRequest: {
+            name: string;
         };
         UpdateVisitRequest: {
             notes?: string;
             /** Format: int32 */
             rating?: number | null;
-            visited_on?: string;
+            track_id?: string | null;
+            visited_on?: string | null;
         };
         Visit: {
             /** Format: date-time */
@@ -512,10 +644,11 @@ export interface components {
             /** Format: int32 */
             rating?: number | null;
             spot_id: components["schemas"]["SpotId"];
+            track_id?: null | components["schemas"]["TrackId"];
             /** Format: date-time */
             updated_at: string;
-            /** @description Calendar date `YYYY-MM-DD`. */
-            visited_on: string;
+            /** @description Optional calendar date `YYYY-MM-DD`. */
+            visited_on?: string | null;
         };
         /** Format: uuid */
         VisitId: string;
@@ -1256,7 +1389,7 @@ export interface operations {
             query?: {
                 /** @description Bounding box `minLng,minLat,maxLng,maxLat` */
                 bbox?: string;
-                status?: components["schemas"]["SpotStatus"];
+                visited?: boolean;
                 list_id?: string;
                 /** @description Full-text search across spot title, location_label, summary, and private visit notes */
                 q?: string;
@@ -1609,6 +1742,82 @@ export interface operations {
             };
         };
     };
+    create_track: {
+        parameters: {
+            query?: {
+                name?: string;
+                filename?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Spot ID */
+                id: components["schemas"]["SpotId"];
+            };
+            cookie?: never;
+        };
+        /** @description Raw GPX XML payload (up to 10 MiB) */
+        requestBody: {
+            content: {
+                "application/gpx+xml": string;
+            };
+        };
+        responses: {
+            /** @description GPX track attached */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotTrack"];
+                };
+            };
+            /** @description Invalid GPX XML or coordinates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Spot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Duplicate GPX already attached to spot */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description GPX exceeds 10 MiB limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     create_visit: {
         parameters: {
             query?: never;
@@ -1625,7 +1834,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Visit logged (promotes want_to_go -> done) */
+            /** @description Visit logged */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -1705,6 +1914,158 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    delete_track: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Track ID */
+                track_id: components["schemas"]["TrackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Track deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    update_track: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Track ID */
+                track_id: components["schemas"]["TrackId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTrackRequest"];
+            };
+        };
+        responses: {
+            /** @description Track renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotTrack"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Track not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    download_track_gpx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Track ID */
+                track_id: components["schemas"]["TrackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Original GPX XML file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gpx+xml": unknown;
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Track not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

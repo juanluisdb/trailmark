@@ -22,14 +22,14 @@ it('fetches every page in order and carries filters and cursor into requests', a
     .mockResolvedValueOnce(Response.json({ items: [{ id: 'valley' }] }));
 
   const client = new QueryClient();
-  const options = spotsQuery('done', 'weekend-ideas', 'blazing star');
+  const options = spotsQuery('visited', 'weekend-ideas', 'blazing star');
   expect(await client.fetchQuery(options)).toEqual([{ id: 'ridge' }, { id: 'valley' }]);
   expect(
     transport.mock.calls.map(([req]) => Object.fromEntries(new URL(req.url).searchParams)),
   ).toEqual([
-    { status: 'done', list_id: 'weekend-ideas', q: 'blazing star', limit: '2000' },
+    { visited: 'true', list_id: 'weekend-ideas', q: 'blazing star', limit: '2000' },
     {
-      status: 'done',
+      visited: 'true',
       list_id: 'weekend-ideas',
       q: 'blazing star',
       limit: '2000',
@@ -50,8 +50,8 @@ it('cancels the abandoned filter and keeps the new result when the old transport
     .mockResolvedValueOnce(Response.json({ items: [{ id: 'newer' }] }));
 
   const client = new QueryClient();
-  const old = spotsQuery('done', null, 'old');
-  const current = spotsQuery('done', null, 'new');
+  const old = spotsQuery('visited', null, 'old');
+  const current = spotsQuery('visited', null, 'new');
   const observer = new QueryObserver(client, old);
   const unsubscribe = observer.subscribe(() => {});
   try {
@@ -73,18 +73,18 @@ it('cancels the abandoned filter and keeps the new result when the old transport
 it('invalidates cached spot filters, lists and the affected detail together', async () => {
   const client = new QueryClient();
   const all = spotsQuery('all', null, '').queryKey;
-  const filtered = spotsQuery('done', 'weekend-ideas', 'ridge').queryKey;
+  const filtered = spotsQuery('visited', 'weekend-ideas', 'ridge').queryKey;
   const affected = spotQuery('changed').queryKey;
   const unrelated = spotQuery('unrelated').queryKey;
   const detail = {
     title: 'Ridge',
     lat: 42.375,
     lng: -0.8125,
-    status: 'done' as const,
     created_at: '2026-03-01T10:16:00Z',
     updated_at: '2026-03-01T10:16:00Z',
     links: [],
     list_ids: [],
+    tracks: [],
     visits: [],
   };
   client.setQueryData(all, []);
@@ -110,11 +110,11 @@ it('retains the saved detail when a refresh fails after a write', async () => {
     title: 'Ridge',
     lat: 42.375,
     lng: -0.8125,
-    status: 'want_to_go' as const,
     created_at: '2026-03-01T10:16:00Z',
     updated_at: '2026-03-01T10:16:00Z',
     links: [],
     list_ids: [],
+    tracks: [],
     visits: [],
   };
   client.setQueryData(selected.queryKey, saved);

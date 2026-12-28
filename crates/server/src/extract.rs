@@ -1,4 +1,5 @@
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Json, Path, Query, Request};
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
@@ -72,6 +73,31 @@ where
             }
             Err(err) => Err(ApiError::bad_request(err.body_text())),
         }
+    }
+}
+
+/// Raw bytes extractor that always returns `ApiErrorBody` JSON instead of Axum's `text/plain` rejections.
+pub struct AppBytes(pub Bytes);
+
+impl<S> FromRequest<S> for AppBytes
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Bytes::from_request(req, state).await {
+            Ok(bytes) => Ok(Self(bytes)),
+            Err(err) => Err(map_bytes_rejection(err)),
+        }
+    }
+}
+
+fn map_bytes_rejection(err: BytesRejection) -> ApiError {
+    if err.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError::payload_too_large("GPX file exceeds maximum size of 10 MiB")
+    } else {
+        ApiError::bad_request(err.body_text())
     }
 }
 

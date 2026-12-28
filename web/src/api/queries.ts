@@ -2,7 +2,9 @@ import { queryOptions } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 
 import { api } from './client';
-import type { SpotStatus, SpotSummary } from './client';
+import type { SpotSummary } from './client';
+
+export type VisitFilter = 'all' | 'unvisited' | 'visited';
 
 const spotsKey = ['spots'] as const;
 const listsKey = ['lists'] as const;
@@ -32,9 +34,9 @@ export async function readSpot(id: string, signal?: AbortSignal) {
   return data;
 }
 
-export function spotsQuery(status: SpotStatus | 'all', listId: string | null, search: string) {
+export function spotsQuery(visitFilter: VisitFilter, listId: string | null, search: string) {
   return queryOptions({
-    queryKey: [...spotsKey, status, listId, search],
+    queryKey: [...spotsKey, visitFilter, listId, search],
     queryFn: async ({ signal }) => {
       const collected: Array<SpotSummary> = [];
       let cursor: string | undefined;
@@ -43,7 +45,7 @@ export function spotsQuery(status: SpotStatus | 'all', listId: string | null, se
         const { data } = await api.GET('/api/v1/spots', {
           params: {
             query: {
-              ...(status !== 'all' && { status }),
+              ...(visitFilter !== 'all' && { visited: visitFilter === 'visited' }),
               ...(listId && { list_id: listId }),
               ...(search && { q: search }),
               ...(cursor && { cursor }),

@@ -3,7 +3,9 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mlcontour from 'maplibre-contour';
 
-import type { SpotSummary } from '../api/client';
+import type { SpotSummary, SpotTrack, TrackBBox, TrackPoint } from '../api/client';
+import { formatDistance, formatElevation } from '../lib/gpx';
+import type { ParsedGpxPreview } from '../lib/gpx';
 import {
   EOX_SATELLITE_TILES,
   OPENFREEMAP_STYLE_URL,
@@ -14,6 +16,25 @@ import {
 import type { MapViewId } from './basemaps';
 import { extractPointCoords, pickBestPlaceFeature } from './placeHit';
 import type { RenderedFeatureLike, SnappedPlaceHit } from './placeHit';
+import {
+  ACTIVE_TRACK_SOURCE_ID,
+  ALL_TRACKS_SOURCE_ID,
+  FIRST_TRACK_LAYER_ID,
+  HOVER_TRACK_SOURCE_ID,
+  SCRUB_POINT_SOURCE_ID,
+  SIBLING_TRACKS_SOURCE_ID,
+  TRACK_ENDPOINTS_SOURCE_ID,
+  TRACK_WAYPOINTS_SOURCE_ID,
+  activeAndSiblingTracksToGeoJson,
+  allTracksToGeoJson,
+  buildWaypointPopupDom,
+  ensureScrubPointLayer,
+  ensureTrackSourcesAndBaseLayers,
+  fitMapToBBox,
+  hoverTrackToGeoJson,
+  scrubPointToGeoJson,
+} from './trackLayers';
+import type { PointFeatureCollection } from './trackLayers';
 
 const SPOTS_SOURCE_ID = 'trailmark-spots';
 const DRAFT_SOURCE_ID = 'trailmark-draft';
@@ -69,24 +90,24 @@ export interface MapPickEvent {
 export interface MapCanvasProps {
   spots: Array<SpotSummary>;
   selectedSpotId: string | null;
+  hoveredSpotId: string | null;
+  showAllTracks: boolean;
+  selectedSpotTracks: ReadonlyArray<SpotTrack>;
+  activeTrackId: string | null;
   draftPoint: { lat: number; lng: number } | null;
+  draftGpxPreview: ParsedGpxPreview | null;
+  scrubPoint: TrackPoint | null;
   movingPin: { lat: number; lng: number } | null;
   mapView: MapViewId;
   terrain3d: boolean;
   flyTo: { lat: number; lng: number; zoom?: number; seq: number } | null;
+  fitBounds: { bbox: TrackBBox; seq: number } | null;
   onSelectSpot: (id: string) => void;
+  onSelectTrack?: (trackId: string) => void;
+  onHoverSpot?: (id: string | null) => void;
   onPickPoint: (event: MapPickEvent) => void;
   onMovePinCoords: (coords: { lat: number; lng: number }) => void;
 }
-
-type PointFeatureCollection = {
-  type: 'FeatureCollection';
-  features: Array<{
-    type: 'Feature';
-    geometry: { type: 'Point'; coordinates: [number, number] };
-    properties: Record<string, string | number | boolean | null>;
-  }>;
-};
 
 function spotsToGeoJson(spots: Array<SpotSummary>): PointFeatureCollection {
   return {
@@ -98,7 +119,11 @@ function spotsToGeoJson(spots: Array<SpotSummary>): PointFeatureCollection {
         id: s.id,
         title: s.title,
         location_label: s.location_label ?? '',
-        status: s.status,
+        visited: s.visit_count > 0,
+        has_track: s.track_count > 0,
+        track_count: s.track_count,
+        primary_distance_m: s.primary_distance_m ?? null,
+        primary_elevation_gain_m: s.primary_elevation_gain_m ?? null,
       },
     })),
   };
@@ -177,7 +202,11 @@ function syncMapViewLayers(map: maplibregl.Map, view: MapViewId) {
   }
 
   const firstSymbolId = findFirstSymbolLayerId(map);
-  const beforePinsId = map.getLayer('trailmark-clusters') ? 'trailmark-clusters' : undefined;
+  const beforeOverlaysId = map.getLayer(FIRST_TRACK_LAYER_ID)
+    ? FIRST_TRACK_LAYER_ID
+    : map.getLayer('trailmark-clusters')
+      ? 'trailmark-clusters'
+      : undefined;
 
   if (view === 'topo') {
     ensureDemAndContourSources(map);
@@ -252,7 +281,7 @@ function syncMapViewLayers(map: maplibregl.Map, view: MapViewId) {
         minzoom: 7,
         paint: { 'raster-opacity': 1 },
       },
-      beforePinsId,
+      beforeOverlaysId,
     );
   } else if (view === 'satellite') {
     map.addSource(GLOBAL_SAT_SOURCE_ID, {
@@ -272,7 +301,6 @@ function syncMapViewLayers(map: maplibregl.Map, view: MapViewId) {
       attribution: 'Ortho: IGN España PNOA (CC BY 4.0) · IGN France (LO v2)',
     });
 
-    // Place aerial imagery below OpenFreeMap's symbol labels for a readable hybrid view.
     map.addLayer(
       {
         id: GLOBAL_SAT_LAYER_ID,
@@ -312,6 +340,8 @@ function syncTerrain3d(map: maplibregl.Map, enabled: boolean) {
 }
 
 function ensureSpotLayers(map: maplibregl.Map) {
+  ensureTrackSourcesAndBaseLayers(map);
+
   if (!map.getSource(SPOTS_SOURCE_ID)) {
     map.addSource(SPOTS_SOURCE_ID, {
       type: 'geojson',
@@ -374,6 +404,21 @@ function ensureSpotLayers(map: maplibregl.Map) {
     });
   }
 
+  if (!map.getLayer('trailmark-pin-track-ring')) {
+    map.addLayer({
+      id: 'trailmark-pin-track-ring',
+      type: 'circle',
+      source: SPOTS_SOURCE_ID,
+      filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'has_track'], true]],
+      paint: {
+        'circle-color': 'rgba(31, 94, 59, 0)',
+        'circle-radius': 12.5,
+        'circle-stroke-width': 1.75,
+        'circle-stroke-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
+      },
+    });
+  }
+
   if (!map.getLayer('trailmark-pin-shadow')) {
     map.addLayer({
       id: 'trailmark-pin-shadow',
@@ -395,15 +440,7 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       paint: {
-        'circle-color': [
-          'match',
-          ['get', 'status'],
-          'done',
-          '#334155',
-          'archived',
-          '#71717A',
-          '#1F5E3B',
-        ],
+        'circle-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
         'circle-radius': 8.5,
         'circle-stroke-width': 2.5,
         'circle-stroke-color': '#FFFFFF',
@@ -418,7 +455,7 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       layout: {
-        'text-field': ['match', ['get', 'status'], 'done', '✓', 'archived', '–', '•'],
+        'text-field': ['case', ['==', ['get', 'visited'], true], '✓', '•'],
         'text-size': 10,
         'text-font': ['Noto Sans Bold'],
         'text-allow-overlap': true,
@@ -465,40 +502,77 @@ function ensureSpotLayers(map: maplibregl.Map) {
       },
     });
   }
+
+  ensureScrubPointLayer(map);
 }
 
 export function MapCanvas({
   spots,
   selectedSpotId,
+  hoveredSpotId,
+  showAllTracks,
+  selectedSpotTracks,
+  activeTrackId,
   draftPoint,
+  draftGpxPreview,
+  scrubPoint,
   movingPin,
   mapView,
   terrain3d,
   flyTo,
+  fitBounds,
   onSelectSpot,
+  onSelectTrack,
+  onHoverSpot,
   onPickPoint,
   onMovePinCoords,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
   const moveMarkerRef = useRef<maplibregl.Marker | null>(null);
   const readyRef = useRef(false);
+  const lastFittedSpotRef = useRef<string | null>(null);
   const spotsRef = useRef(spots);
+  const hoveredRef = useRef(hoveredSpotId);
+  const showAllTracksRef = useRef(showAllTracks);
+  const selectedTracksRef = useRef(selectedSpotTracks);
+  const activeTrackIdRef = useRef(activeTrackId);
   const draftRef = useRef(draftPoint);
+  const draftGpxRef = useRef(draftGpxPreview);
+  const scrubPointRef = useRef(scrubPoint);
   const movingPinRef = useRef(movingPin);
   const viewRef = useRef(mapView);
   const terrainRef = useRef(terrain3d);
   const selectedRef = useRef(selectedSpotId);
-  const callbacksRef = useRef({ onSelectSpot, onPickPoint, onMovePinCoords });
+  const callbacksRef = useRef({
+    onSelectSpot,
+    onSelectTrack,
+    onHoverSpot,
+    onPickPoint,
+    onMovePinCoords,
+  });
 
   useLayoutEffect(() => {
     spotsRef.current = spots;
+    hoveredRef.current = hoveredSpotId;
+    showAllTracksRef.current = showAllTracks;
+    selectedTracksRef.current = selectedSpotTracks;
+    activeTrackIdRef.current = activeTrackId;
     draftRef.current = draftPoint;
+    draftGpxRef.current = draftGpxPreview;
+    scrubPointRef.current = scrubPoint;
     movingPinRef.current = movingPin;
     viewRef.current = mapView;
     terrainRef.current = terrain3d;
     selectedRef.current = selectedSpotId;
-    callbacksRef.current = { onSelectSpot, onPickPoint, onMovePinCoords };
+    callbacksRef.current = {
+      onSelectSpot,
+      onSelectTrack,
+      onHoverSpot,
+      onPickPoint,
+      onMovePinCoords,
+    };
   });
 
   useEffect(() => {
@@ -524,6 +598,7 @@ export function MapCanvas({
       offset: 14,
       className: 'trailmark-pin-tooltip',
     });
+    hoverPopupRef.current = hoverPopup;
 
     map.on('load', () => {
       readyRef.current = true;
@@ -533,50 +608,46 @@ export function MapCanvas({
         syncTerrain3d(map, true);
       }
 
-      const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
-      src?.setData(spotsToGeoJson(spotsRef.current));
-      const draftSrc = map.getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID);
-      draftSrc?.setData(draftToGeoJson(draftRef.current));
+      map
+        .getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID)
+        ?.setData(spotsToGeoJson(spotsRef.current));
+      map
+        .getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID)
+        ?.setData(draftToGeoJson(draftRef.current));
+      map
+        .getSource<maplibregl.GeoJSONSource>(ALL_TRACKS_SOURCE_ID)
+        ?.setData(
+          allTracksToGeoJson(spotsRef.current, showAllTracksRef.current, selectedRef.current),
+        );
+      map
+        .getSource<maplibregl.GeoJSONSource>(HOVER_TRACK_SOURCE_ID)
+        ?.setData(hoverTrackToGeoJson(spotsRef.current, hoveredRef.current, selectedRef.current));
+      const trackData = activeAndSiblingTracksToGeoJson(
+        selectedTracksRef.current,
+        activeTrackIdRef.current,
+        draftGpxRef.current,
+      );
+      map.getSource<maplibregl.GeoJSONSource>(ACTIVE_TRACK_SOURCE_ID)?.setData(trackData.active);
+      map
+        .getSource<maplibregl.GeoJSONSource>(SIBLING_TRACKS_SOURCE_ID)
+        ?.setData(trackData.siblings);
+      map
+        .getSource<maplibregl.GeoJSONSource>(TRACK_ENDPOINTS_SOURCE_ID)
+        ?.setData(trackData.endpoints);
+      map
+        .getSource<maplibregl.GeoJSONSource>(TRACK_WAYPOINTS_SOURCE_ID)
+        ?.setData(trackData.waypoints);
+      map
+        .getSource<maplibregl.GeoJSONSource>(SCRUB_POINT_SOURCE_ID)
+        ?.setData(scrubPointToGeoJson(scrubPointRef.current));
 
       if (map.getLayer('trailmark-pin-selected')) {
         map.setFilter('trailmark-pin-selected', ['==', ['get', 'id'], selectedRef.current ?? '']);
       }
     });
 
-    map.on('click', 'trailmark-clusters', (e) => {
-      if (movingPinRef.current) {
-        return;
-      }
-      const feature = e.features?.[0];
-      const clusterId: unknown = feature?.properties.cluster_id;
-      const center = extractPointCoords(feature?.geometry);
-      const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
-      if (typeof clusterId !== 'number' || !center || !src) {
-        return;
-      }
-      src
-        .getClusterExpansionZoom(clusterId)
-        .then((zoom) => {
-          if (mapRef.current === map) {
-            map.easeTo({ center, zoom });
-          }
-        })
-        .catch(() => {
-          // A refresh can remove a cluster before its expansion zoom resolves.
-        });
-    });
-
-    map.on('click', 'trailmark-pins', (e) => {
-      if (movingPinRef.current) {
-        return;
-      }
-      const id: unknown = e.features?.[0]?.properties.id;
-      if (typeof id === 'string' && id) {
-        hoverPopup.remove();
-        callbacksRef.current.onSelectSpot(id);
-      }
-    });
-
+    // Single priority-ordered click handler so pins/clusters always beat overlapping tracks and
+    // tapping a GPX waypoint opens its info popup instead of creating a draft pin.
     map.on('click', (e) => {
       const wrapped = e.lngLat.wrap();
       const rawCoords = {
@@ -589,16 +660,79 @@ export function MapCanvas({
         return;
       }
 
-      const spotLayers = ['trailmark-pins', 'trailmark-clusters'].filter((id) =>
-        Boolean(map.getLayer(id)),
-      );
-      if (
-        spotLayers.length > 0 &&
-        map.queryRenderedFeatures(e.point, { layers: spotLayers }).length > 0
-      ) {
+      const queryLayer = (layerId: string) =>
+        map.getLayer(layerId) ? map.queryRenderedFeatures(e.point, { layers: [layerId] }) : [];
+
+      const pinHit = queryLayer('trailmark-pins')[0];
+      if (pinHit) {
+        const id: unknown = pinHit.properties?.id;
+        if (typeof id === 'string' && id) {
+          hoverPopup.remove();
+          callbacksRef.current.onSelectSpot(id);
+          return;
+        }
+      }
+
+      const clusterHit = queryLayer('trailmark-clusters')[0];
+      if (clusterHit) {
+        const clusterId: unknown = clusterHit.properties?.cluster_id;
+        const center = extractPointCoords(clusterHit.geometry);
+        const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
+        if (typeof clusterId === 'number' && center && src) {
+          src
+            .getClusterExpansionZoom(clusterId)
+            .then((zoom) => {
+              if (mapRef.current === map) {
+                map.easeTo({ center, zoom });
+              }
+            })
+            .catch(() => {
+              // A refresh can remove a cluster before its expansion zoom resolves.
+            });
+          return;
+        }
+      }
+
+      const waypointHit = queryLayer('trailmark-track-waypoints')[0];
+      if (waypointHit) {
+        const center = extractPointCoords(waypointHit.geometry);
+        const name = String(waypointHit.properties?.name ?? '');
+        if (center && name) {
+          const dom = buildWaypointPopupDom(
+            name,
+            waypointHit.properties?.ele_m,
+            String(waypointHit.properties?.desc ?? ''),
+          );
+          hoverPopup.setLngLat(center).setDOMContent(dom).addTo(map);
+          return;
+        }
+      }
+
+      if (queryLayer('trailmark-track-endpoints').length > 0) {
         return;
       }
 
+      const siblingHit = queryLayer('trailmark-sibling-tracks')[0];
+      if (siblingHit) {
+        const trackId: unknown = siblingHit.properties?.track_id;
+        if (typeof trackId === 'string' && trackId) {
+          hoverPopup.remove();
+          callbacksRef.current.onSelectTrack?.(trackId);
+          return;
+        }
+      }
+
+      const allTrackHit = queryLayer('trailmark-all-tracks')[0];
+      if (allTrackHit) {
+        const spotId: unknown = allTrackHit.properties?.spot_id;
+        if (typeof spotId === 'string' && spotId) {
+          hoverPopup.remove();
+          callbacksRef.current.onSelectSpot(spotId);
+          return;
+        }
+      }
+
+      hoverPopup.remove();
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
         [e.point.x - 12, e.point.y - 12],
         [e.point.x + 12, e.point.y + 12],
@@ -623,8 +757,14 @@ export function MapCanvas({
       if (!feat || !center) {
         return;
       }
+      const spotId: unknown = feat.properties?.id;
+      if (typeof spotId === 'string' && spotId) {
+        callbacksRef.current.onHoverSpot?.(spotId);
+      }
       const title = String(feat.properties?.title ?? '');
       const loc = String(feat.properties?.location_label ?? '');
+      const distRaw: unknown = feat.properties?.primary_distance_m;
+      const gainRaw: unknown = feat.properties?.primary_elevation_gain_m;
       if (!title) {
         return;
       }
@@ -641,13 +781,46 @@ export function MapCanvas({
         sub.textContent = loc;
         wrap.append(sub);
       }
+      if (typeof distRaw === 'number' && Number.isFinite(distRaw)) {
+        const stats = document.createElement('div');
+        stats.className = 'mt-0.5 font-mono text-[10px] font-medium text-[#1F5E3B]';
+        const gainText =
+          typeof gainRaw === 'number' && Number.isFinite(gainRaw)
+            ? ` · +${formatElevation(gainRaw)}`
+            : '';
+        stats.textContent = `${formatDistance(distRaw)}${gainText}`;
+        wrap.append(stats);
+      }
 
       hoverPopup.setLngLat(center).setDOMContent(wrap).addTo(map);
     });
 
     map.on('mouseleave', 'trailmark-pins', () => {
       hoverPopup.remove();
+      callbacksRef.current.onHoverSpot?.(null);
       map.getCanvas().style.cursor = movingPinRef.current ? 'crosshair' : '';
+    });
+
+    map.on('mouseenter', 'trailmark-track-waypoints', (e) => {
+      if (!isFinePointer() || movingPinRef.current) {
+        return;
+      }
+      const feat = e.features?.[0];
+      const center = extractPointCoords(feat?.geometry);
+      const name = String(feat?.properties?.name ?? '');
+      if (!feat || !center || !name) {
+        return;
+      }
+      const dom = buildWaypointPopupDom(
+        name,
+        feat.properties?.ele_m,
+        String(feat.properties?.desc ?? ''),
+      );
+      hoverPopup.setLngLat(center).setDOMContent(dom).addTo(map);
+    });
+
+    map.on('mouseleave', 'trailmark-track-waypoints', () => {
+      hoverPopup.remove();
     });
 
     map.on('mouseenter', 'trailmark-clusters', () => {
@@ -671,7 +844,12 @@ export function MapCanvas({
         hoverRaf = 0;
         const hits: Array<RenderedFeatureLike> = map.queryRenderedFeatures(point);
         const overSpot = hits.some(
-          (f) => f.layer?.id === 'trailmark-pins' || f.layer?.id === 'trailmark-clusters',
+          (f) =>
+            f.layer?.id === 'trailmark-pins' ||
+            f.layer?.id === 'trailmark-clusters' ||
+            f.layer?.id === 'trailmark-track-waypoints' ||
+            f.layer?.id === 'trailmark-all-tracks' ||
+            f.layer?.id === 'trailmark-sibling-tracks',
         );
         const overInteractive = overSpot || pickBestPlaceFeature(hits) !== null;
         map.getCanvas().style.cursor = overInteractive ? 'pointer' : '';
@@ -683,6 +861,7 @@ export function MapCanvas({
         window.cancelAnimationFrame(hoverRaf);
       }
       hoverPopup.remove();
+      hoverPopupRef.current = null;
       moveMarkerRef.current?.remove();
       moveMarkerRef.current = null;
       readyRef.current = false;
@@ -696,8 +875,7 @@ export function MapCanvas({
     if (!map || !readyRef.current) {
       return;
     }
-    const src = map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID);
-    src?.setData(spotsToGeoJson(spots));
+    map.getSource<maplibregl.GeoJSONSource>(SPOTS_SOURCE_ID)?.setData(spotsToGeoJson(spots));
   }, [spots]);
 
   useEffect(() => {
@@ -705,8 +883,54 @@ export function MapCanvas({
     if (!map || !readyRef.current) {
       return;
     }
-    const src = map.getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID);
-    src?.setData(draftToGeoJson(draftPoint));
+    map
+      .getSource<maplibregl.GeoJSONSource>(ALL_TRACKS_SOURCE_ID)
+      ?.setData(allTracksToGeoJson(spots, showAllTracks, selectedSpotId));
+  }, [spots, showAllTracks, selectedSpotId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    map
+      .getSource<maplibregl.GeoJSONSource>(HOVER_TRACK_SOURCE_ID)
+      ?.setData(hoverTrackToGeoJson(spots, hoveredSpotId, selectedSpotId));
+  }, [spots, hoveredSpotId, selectedSpotId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    const data = activeAndSiblingTracksToGeoJson(
+      selectedSpotTracks,
+      activeTrackId,
+      draftGpxPreview,
+    );
+    map.getSource<maplibregl.GeoJSONSource>(ACTIVE_TRACK_SOURCE_ID)?.setData(data.active);
+    map.getSource<maplibregl.GeoJSONSource>(SIBLING_TRACKS_SOURCE_ID)?.setData(data.siblings);
+    map.getSource<maplibregl.GeoJSONSource>(TRACK_ENDPOINTS_SOURCE_ID)?.setData(data.endpoints);
+    map.getSource<maplibregl.GeoJSONSource>(TRACK_WAYPOINTS_SOURCE_ID)?.setData(data.waypoints);
+    hoverPopupRef.current?.remove();
+  }, [selectedSpotTracks, activeTrackId, draftGpxPreview]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    map
+      .getSource<maplibregl.GeoJSONSource>(SCRUB_POINT_SOURCE_ID)
+      ?.setData(scrubPointToGeoJson(scrubPoint));
+  }, [scrubPoint]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    map.getSource<maplibregl.GeoJSONSource>(DRAFT_SOURCE_ID)?.setData(draftToGeoJson(draftPoint));
   }, [draftPoint]);
 
   useEffect(() => {
@@ -748,6 +972,9 @@ export function MapCanvas({
     if (map.getLayer('trailmark-pin-selected')) {
       map.setFilter('trailmark-pin-selected', ['==', ['get', 'id'], selectedSpotId ?? '']);
     }
+    if (!selectedSpotId) {
+      hoverPopupRef.current?.remove();
+    }
   }, [selectedSpotId]);
 
   useEffect(() => {
@@ -777,6 +1004,28 @@ export function MapCanvas({
       duration: 450,
     });
   }, [flyTo]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !fitBounds) {
+      return;
+    }
+    fitMapToBBox(map, fitBounds.bbox);
+  }, [fitBounds]);
+
+  useEffect(() => {
+    if (!selectedSpotId) {
+      lastFittedSpotRef.current = null;
+      return;
+    }
+    const map = mapRef.current;
+    const primary = selectedSpotTracks[0];
+    if (!map || !primary || lastFittedSpotRef.current === selectedSpotId) {
+      return;
+    }
+    lastFittedSpotRef.current = selectedSpotId;
+    fitMapToBBox(map, primary.bbox);
+  }, [selectedSpotId, selectedSpotTracks]);
 
   return (
     <div
