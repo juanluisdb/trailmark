@@ -7,6 +7,7 @@ import type { SpotSummary, SpotTrack, TrackBBox, TrackPoint } from '../api/clien
 import { formatDistance, formatElevation } from '../lib/gpx';
 import type { ParsedGpxPreview } from '../lib/gpx';
 import type { MapPadding } from '../lib/sheetMath';
+import { applyAtlasStyle } from './atlasStyle';
 import {
   EOX_SATELLITE_TILES,
   OPENFREEMAP_STYLE_URL,
@@ -591,9 +592,22 @@ export function MapCanvas({
     });
     hoverPopupRef.current = hoverPopup;
 
+    const collapseMobileAttribution = () => {
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        const attrib = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
+        attrib?.classList.remove('maplibregl-compact-show');
+        attrib?.removeAttribute('open');
+      }
+    };
+
+    const mobileMq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)') : null;
+    mobileMq?.addEventListener('change', collapseMobileAttribution);
+
     map.on('load', () => {
       readyRef.current = true;
       map.setPadding(mapPaddingRef.current);
+      collapseMobileAttribution();
+      applyAtlasStyle(map);
       ensureSpotLayers(map);
       syncMapViewLayers(map, viewRef.current);
       if (terrainRef.current) {
@@ -849,6 +863,7 @@ export function MapCanvas({
     });
 
     return () => {
+      mobileMq?.removeEventListener('change', collapseMobileAttribution);
       if (hoverRaf) {
         window.cancelAnimationFrame(hoverRaf);
       }
@@ -1006,7 +1021,6 @@ export function MapCanvas({
     map.easeTo({
       center: [flyTo.lng, flyTo.lat],
       zoom: flyTo.zoom ?? Math.max(map.getZoom(), 11),
-      padding: mapPaddingRef.current,
       duration: 450,
     });
   }, [flyTo]);
@@ -1016,7 +1030,7 @@ export function MapCanvas({
     if (!map || !fitBounds) {
       return;
     }
-    fitMapToBBox(map, fitBounds.bbox, mapPaddingRef.current);
+    fitMapToBBox(map, fitBounds.bbox);
   }, [fitBounds]);
 
   useEffect(() => {
@@ -1030,7 +1044,7 @@ export function MapCanvas({
       return;
     }
     lastFittedSpotRef.current = selectedSpotId;
-    fitMapToBBox(map, primary.bbox, mapPaddingRef.current);
+    fitMapToBBox(map, primary.bbox);
   }, [selectedSpotId, selectedSpotTracks]);
 
   return (

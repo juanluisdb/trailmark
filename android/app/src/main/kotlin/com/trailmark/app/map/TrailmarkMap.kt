@@ -20,6 +20,7 @@ import com.trailmark.app.data.TrackBBox
 import com.trailmark.app.data.TrackPoint
 import com.trailmark.app.ui.theme.DraftAmber
 import com.trailmark.app.ui.theme.ForestGreen
+import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SurfaceCanvas
 import com.trailmark.app.ui.theme.TrailRust
 import kotlinx.coroutines.launch
@@ -42,13 +43,16 @@ import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.layers.Anchor
 import org.maplibre.compose.layers.CircleLayer
+import org.maplibre.compose.layers.HillshadeLayer
 import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.RasterLayer
 import org.maplibre.compose.map.MapRuntime
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.RasterDemEncoding
 import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.compose.sources.rememberRasterDemTileSource
 import org.maplibre.compose.sources.rememberRasterTileSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.DpPadding
@@ -161,6 +165,24 @@ fun TrailmarkMap(
         when (mapView) {
             MapViewMode.MAP -> Unit
             MapViewMode.TOPO -> {
+                val demSource = rememberRasterDemTileSource(
+                    tiles = listOf(MapSources.TERRARIUM_DEM_TILES),
+                    tileSize = 256,
+                    encoding = RasterDemEncoding.Terrarium,
+                ) {
+                    minZoom = 5
+                    maxZoom = 15
+                }
+                Anchor.Below({ it.type == "symbol" }) {
+                    HillshadeLayer(
+                        id = "trailmark-hillshade",
+                        source = demSource,
+                        shadowColor = const(Color(0xFF3F3422)),
+                        highlightColor = const(Color.White),
+                        illuminationDirection = const(315f),
+                        exaggeration = const(0.35f),
+                    )
+                }
                 key(tileReloadKey) {
                     val topoSource = rememberRasterTileSource(
                         tiles = listOf(MapSources.regionalTopoTileUrl(serverBaseUrl)),
@@ -243,7 +265,7 @@ fun TrailmarkMap(
             LineLayer(
                 id = SIBLING_TRACKS_CASING_LAYER_ID,
                 source = siblingTracksSource,
-                color = const(Color.White),
+                color = const(SurfaceCanvas),
                 width = const(5.dp),
                 opacity = const(0.85f),
             )
@@ -284,10 +306,10 @@ fun TrailmarkMap(
                 source = endpointsSource,
                 radius = const(5.5.dp),
                 color = switch(
-                    condition(Feature.get("role").eq(const("start")), const(Color(0xFF16A34A))),
-                    fallback = const(Color(0xFF18181B)),
+                    condition(Feature.get("role").eq(const("start")), const(ForestGreen)),
+                    fallback = const(SlateInk),
                 ),
-                strokeColor = const(Color.White),
+                strokeColor = const(SurfaceCanvas),
                 strokeWidth = const(2.dp),
                 onClick = { features ->
                     val role = (features.firstOrNull()?.properties?.get("role") as? JsonPrimitive)?.contentOrNull
@@ -305,7 +327,7 @@ fun TrailmarkMap(
                 source = waypointsSource,
                 radius = const(4.5.dp),
                 color = const(DraftAmber),
-                strokeColor = const(Color.White),
+                strokeColor = const(SurfaceCanvas),
                 strokeWidth = const(1.8.dp),
                 onClick = { features ->
                     val name = (features.firstOrNull()?.properties?.get("name") as? JsonPrimitive)?.contentOrNull
@@ -321,7 +343,7 @@ fun TrailmarkMap(
             LineLayer(
                 id = DRAFT_TRACK_CASING_LAYER_ID,
                 source = draftTrackSource,
-                color = const(Color.White),
+                color = const(SurfaceCanvas),
                 width = const(6.dp),
                 opacity = const(0.9f),
             )
