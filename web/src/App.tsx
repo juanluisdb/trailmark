@@ -1111,7 +1111,8 @@ export function App() {
               {(spots.length > 0 ||
                 lists.length > 0 ||
                 Boolean(searchQuery) ||
-                listFilter !== null) && (
+                listFilter !== null ||
+                visitFilter !== 'all') && (
                 <>
                   <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
                     <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />

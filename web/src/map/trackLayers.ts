@@ -454,7 +454,7 @@ export function buildWaypointPopupDom(name: string, eleRaw: unknown, desc: strin
   wrap.append(strong);
   if (desc) {
     const sub = document.createElement('div');
-    sub.className = 'mt-0.5 text-[11px] text-[#52525B]';
+    sub.className = 'mt-0.5 text-[11px] text-muted';
     sub.textContent = desc;
     wrap.append(sub);
   }

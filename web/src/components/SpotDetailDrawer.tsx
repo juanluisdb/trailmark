@@ -85,6 +85,8 @@ export function SpotDetailDrawer({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingSpot, setDeletingSpot] = useState(false);
   const trackFileInputRef = useRef<HTMLInputElement | null>(null);
+  const editTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const focusEditOnPopoverCloseRef = useRef(false);
 
   const latestRating = spot.visits.find((v) => v.rating !== null && v.rating !== undefined)?.rating;
 
@@ -268,6 +270,13 @@ export function SpotDetailDrawer({
               <PopoverContent
                 align="end"
                 sideOffset={6}
+                onCloseAutoFocus={(event) => {
+                  if (focusEditOnPopoverCloseRef.current) {
+                    focusEditOnPopoverCloseRef.current = false;
+                    event.preventDefault();
+                    editTitleInputRef.current?.focus();
+                  }
+                }}
                 className="popover-animated z-40 w-52 rounded-xl bg-paper p-1.5 text-ink"
                 style={{ boxShadow: 'var(--shadow-panel)' }}
               >
@@ -275,6 +284,7 @@ export function SpotDetailDrawer({
                   <button
                     type="button"
                     onClick={() => {
+                      focusEditOnPopoverCloseRef.current = true;
                       setEditTitle(spot.title);
                       setEditLocation(spot.location_label ?? '');
                       setEditSummary(spot.summary ?? '');
@@ -360,6 +370,7 @@ export function SpotDetailDrawer({
               Spot title
             </label>
             <input
+              ref={editTitleInputRef}
               id="edit-spot-title"
               autoFocus
               required

@@ -60,6 +60,15 @@ export function formatElevation(meters: number | null | undefined): string {
   return `${Math.round(meters)} m`;
 }
 
+export function formatElevationRange(minEle: number, maxEle: number): string {
+  const lo = Math.round(minEle);
+  const hi = Math.round(maxEle);
+  if (lo === hi) {
+    return `${lo} m`;
+  }
+  return lo < 0 ? `${lo} to ${hi} m` : `${lo}–${hi} m`;
+}
+
 export function findNearbySpots(
   coords: { lat: number; lng: number },
   spots: ReadonlyArray<SpotSummary>,

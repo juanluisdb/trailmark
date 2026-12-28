@@ -281,7 +281,6 @@ fun TrackSection(
                             editName = activeTrack.name
                             editingId = activeTrack.id
                         },
-                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
@@ -292,7 +291,6 @@ fun TrackSection(
                     }
                     IconButton(
                         onClick = { pendingDeleteTrack = activeTrack },
-                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,

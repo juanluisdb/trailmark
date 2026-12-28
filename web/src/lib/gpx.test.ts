@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { SpotSummary } from '../api/client';
-import { findNearbySpots, formatDistance, parseGpxPreview } from './gpx';
+import { findNearbySpots, formatDistance, formatElevationRange, parseGpxPreview } from './gpx';
 
 const SAMPLE_GPX = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1">
@@ -79,5 +79,12 @@ describe('client GPX preview parser', () => {
     );
     expect(quoted.name).toBe('AB');
     expect(quoted.pointCount).toBe(2);
+  });
+
+  it('formats elevation ranges cleanly for positive, negative, and flat profiles', () => {
+    expect(formatElevationRange(1650, 2320)).toBe('1650–2320 m');
+    expect(formatElevationRange(-7, 90)).toBe('-7 to 90 m');
+    expect(formatElevationRange(-12, -2)).toBe('-12 to -2 m');
+    expect(formatElevationRange(500.2, 499.8)).toBe('500 m');
   });
 });

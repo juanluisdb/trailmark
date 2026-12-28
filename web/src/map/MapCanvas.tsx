@@ -120,7 +120,6 @@ function spotsToGeoJson(spots: Array<SpotSummary>): PointFeatureCollection {
         title: s.title,
         location_label: s.location_label ?? '',
         visited: s.visit_count > 0,
-        has_track: s.track_count > 0,
         track_count: s.track_count,
         primary_distance_m: s.primary_distance_m ?? null,
         primary_elevation_gain_m: s.primary_elevation_gain_m ?? null,
@@ -764,7 +763,7 @@ export function MapCanvas({
       wrap.append(strong);
       if (loc) {
         const sub = document.createElement('div');
-        sub.className = 'text-[11px] text-[#52525B]';
+        sub.className = 'text-[11px] text-muted';
         sub.textContent = loc;
         wrap.append(sub);
       }

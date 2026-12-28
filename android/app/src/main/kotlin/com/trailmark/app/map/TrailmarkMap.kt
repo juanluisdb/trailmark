@@ -689,7 +689,6 @@ private fun buildSpotsGeoJson(spots: List<SpotSummary>, selectedSpotId: String?)
                                     put("id", spot.id)
                                     put("title", spot.title)
                                     put("visited", spot.visitCount > 0)
-                                    put("has_track", spot.trackCount > 0)
                                     put("selected", spot.id == selectedSpotId)
                                 },
                             )

@@ -12,12 +12,11 @@ val TrailRustSoft = Color(0xFFFBECE7)
 
 val SlateInk = Color(0xFF192F27)
 val SlateMuted = Color(0xFF5A6760)
-val SlateSubtle = Color(0xFF78847D)
+val SlateSubtle = Color(0xFF637068)
 val BorderLight = Color(0xFFE3E5DB)
 val SurfaceMuted = Color(0xFFEFF2E9)
 val SurfaceCanvas = Color(0xFFFFFEF9)
 
-val SpotUnvisited = ForestGreen
 val SpotVisited = ForestGreen
 val DraftAmber = Color(0xFFD97706)
 val DangerRed = Color(0xFFB91C1C)

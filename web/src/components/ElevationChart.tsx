@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 
 import type { TrackPoint } from '../api/client';
-import { formatDistance, formatElevation } from '../lib/gpx';
+import { formatDistance, formatElevation, formatElevationRange } from '../lib/gpx';
 
 interface ElevationChartProps {
   points: ReadonlyArray<TrackPoint>;
@@ -20,15 +20,6 @@ const PAD_LEFT = 36;
 const PAD_RIGHT = 8;
 const PAD_TOP = 10;
 const PAD_BOTTOM = 18;
-
-function formatElevationRange(minEle: number, maxEle: number): string {
-  const lo = Math.round(minEle);
-  const hi = Math.round(maxEle);
-  if (lo === hi) {
-    return `${lo} m`;
-  }
-  return lo < 0 ? `${lo} to ${hi} m` : `${lo}–${hi} m`;
-}
 
 export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
   const gradientId = useId();
@@ -265,7 +256,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           y={PAD_TOP + 3}
           textAnchor="end"
           fontSize="9.5"
-          fill="#78847D"
+          fill="#637068"
           fontFamily="ui-monospace, monospace"
         >
           {Math.round(geometry.maxEle)}m
@@ -275,7 +266,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           y={PAD_TOP + geometry.plotH + 3}
           textAnchor="end"
           fontSize="9.5"
-          fill="#78847D"
+          fill="#637068"
           fontFamily="ui-monospace, monospace"
         >
           {Math.round(geometry.minEle)}m
@@ -286,7 +277,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           y={CHART_HEIGHT - 3}
           textAnchor="start"
           fontSize="9.5"
-          fill="#78847D"
+          fill="#637068"
           fontFamily="ui-monospace, monospace"
         >
           0
@@ -296,7 +287,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           y={CHART_HEIGHT - 3}
           textAnchor="end"
           fontSize="9.5"
-          fill="#78847D"
+          fill="#637068"
           fontFamily="ui-monospace, monospace"
         >
           {formatDistance(geometry.maxDist)}
