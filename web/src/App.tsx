@@ -110,6 +110,10 @@ export function App() {
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [scrubPoint, setScrubPoint] = useState<TrackPoint | null>(null);
   const [movingPin, setMovingPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [pendingGoogleLink, setPendingGoogleLink] = useState<{
+    url: string;
+    suggestedTitle?: string;
+  } | null>(null);
 
   const [draft, setDraft] = useState<DraftState | null>(() =>
     initialRecovered
@@ -268,6 +272,7 @@ export function App() {
     setDraftSummary('');
     setDraftLinkUrl('');
     setDraftAttachListId(null);
+    setPendingGoogleLink(null);
     setSheetLevel('peek');
   }, []);
 
@@ -289,6 +294,8 @@ export function App() {
       }
       if (movingPin) {
         setMovingPin(null);
+      } else if (pendingGoogleLink) {
+        setPendingGoogleLink(null);
       } else if (draft) {
         if (!savingRef.current && !saveAttempt) {
           abandonDraft();
@@ -299,7 +306,15 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, selectedId, movingPin, saveAttempt, abandonDraft, clearSpotSelection]);
+  }, [
+    draft,
+    selectedId,
+    movingPin,
+    pendingGoogleLink,
+    saveAttempt,
+    abandonDraft,
+    clearSpotSelection,
+  ]);
 
   const fetchReverseForDraft = useCallback(
     async (lat: number, lng: number, snappedTitle: string | null) => {
@@ -336,6 +351,8 @@ export function App() {
         return;
       }
       clearSpotSelection();
+      const staged = pendingGoogleLink;
+      setPendingGoogleLink(null);
       const snapped = event.snappedPlace;
       const activeCoords = snapped ? snapped.coords : event.rawCoords;
       const snappedDiffers =
@@ -356,15 +373,19 @@ export function App() {
         usingSnapped: snappedDiffers,
         reverseSuggestion: null,
       });
-      setDraftTitle(snapped?.title ?? '');
+      setDraftTitle(staged?.suggestedTitle ?? snapped?.title ?? '');
       setDraftLocationLabel('');
       setDraftSummary('');
-      setDraftLinkUrl('');
+      setDraftLinkUrl(staged?.url ?? '');
       setDraftAttachListId(listFilter);
       setSheetLevel('half');
-      void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
+      void fetchReverseForDraft(
+        activeCoords.lat,
+        activeCoords.lng,
+        staged?.suggestedTitle ?? snapped?.title ?? null,
+      );
     },
-    [listFilter, fetchReverseForDraft, saveAttempt, clearSpotSelection],
+    [listFilter, fetchReverseForDraft, pendingGoogleLink, saveAttempt, clearSpotSelection],
   );
 
   function clearAttachments(id: string) {
@@ -856,39 +877,75 @@ export function App() {
       {/* Top Overlay Bar: Search + Unified Map Views */}
       <div
         ref={topChromeRef}
-        className={`pointer-events-none absolute left-3 right-3 z-10 flex items-center gap-2 md:left-[25rem] md:right-4 md:top-4 ${
+        className={`pointer-events-none absolute left-3 right-3 z-10 flex items-start gap-2 md:left-[25rem] md:right-4 md:top-4 ${
           hideMobileSearch ? 'justify-end' : 'justify-between'
         }`}
         style={!isMobile ? undefined : { top: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
         {!hideMobileSearch && (
-          <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
-            <SearchBar
-              onPickLocation={(picked) => {
-                if (savingRef.current || saveAttempt) {
-                  return;
-                }
-                abandonDraft();
-                clearSpotSelection();
-                setDraft({
-                  lat: picked.lat,
-                  lng: picked.lng,
-                  rawCoords: { lat: picked.lat, lng: picked.lng },
-                  snappedCoords: null,
-                  snappedTitle: null,
-                  usingSnapped: false,
-                  reverseSuggestion: null,
-                });
-                setDraftTitle(picked.suggestedTitle ?? '');
-                setDraftLocationLabel(picked.locationLabel ?? '');
-                setDraftSummary('');
-                setDraftLinkUrl(picked.attachedUrl ?? '');
-                setDraftAttachListId(listFilter);
-                setSheetLevel('half');
-                setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
-              }}
-              onError={notifyError}
-            />
+          <div className="pointer-events-auto flex min-w-0 flex-1 flex-col gap-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <SearchBar
+                onPickLocation={(picked) => {
+                  if (savingRef.current || saveAttempt) {
+                    return;
+                  }
+                  const staged = picked.attachedUrl ? null : pendingGoogleLink;
+                  abandonDraft();
+                  clearSpotSelection();
+                  setDraft({
+                    lat: picked.lat,
+                    lng: picked.lng,
+                    rawCoords: { lat: picked.lat, lng: picked.lng },
+                    snappedCoords: null,
+                    snappedTitle: null,
+                    usingSnapped: false,
+                    reverseSuggestion: null,
+                  });
+                  setDraftTitle(staged?.suggestedTitle ?? picked.suggestedTitle ?? '');
+                  setDraftLocationLabel(picked.locationLabel ?? '');
+                  setDraftSummary('');
+                  setDraftLinkUrl(picked.attachedUrl ?? staged?.url ?? '');
+                  setDraftAttachListId(listFilter);
+                  setSheetLevel('half');
+                  setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
+                }}
+                onNeedsLocation={(info) => {
+                  if (savingRef.current || saveAttempt) {
+                    return;
+                  }
+                  abandonDraft();
+                  clearSpotSelection();
+                  setPendingGoogleLink({
+                    url: info.resolvedUrl,
+                    ...(info.suggestedTitle !== undefined && {
+                      suggestedTitle: info.suggestedTitle,
+                    }),
+                  });
+                }}
+                onError={notifyError}
+              />
+            </div>
+            {pendingGoogleLink && (
+              <div
+                role="status"
+                className="flex max-w-md items-center justify-between gap-2 rounded-xl bg-pine-soft px-3 py-2 text-xs text-pine"
+                style={{ boxShadow: 'var(--shadow-panel)' }}
+              >
+                <span className="truncate font-medium">
+                  {pendingGoogleLink.suggestedTitle
+                    ? `Pick a result or tap the map for “${pendingGoogleLink.suggestedTitle}”`
+                    : 'Pick a search result or tap the map to place this link'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPendingGoogleLink(null)}
+                  className="shrink-0 font-semibold underline"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use server::auth::{AuthConfig, validate_bind_security};
+use server::resolve_url::GoogleMapsResolver;
 use server::{AppState, build_app, build_openapi, parse_cors_origin};
 use storage::Storage;
 
@@ -55,13 +56,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cors_origin = parse_cors_origin(non_empty_env("CORS_ORIGIN"))?;
     let photon_url = non_empty_env("PHOTON_URL");
+    let google_maps_resolver = non_empty_env("GOOGLE_MAPS_API_KEY").map(GoogleMapsResolver::new);
+    let google_maps_enabled = google_maps_resolver.is_some();
     let web_dir = non_empty_env("WEB_DIR").map(PathBuf::from).or_else(|| {
         let candidate = PathBuf::from("./web/dist");
         candidate.is_dir().then_some(candidate)
     });
 
     let storage = Storage::open_file(&db_path)?;
-    let state = AppState::new(storage, auth, photon_url);
+    let state = AppState::new(storage, auth, photon_url).with_google_maps(google_maps_resolver);
     let app = build_app(state, web_dir, cors_origin);
 
     let auth_mode = if auth_enabled {
@@ -77,7 +80,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Report the selected port to launchers only after a successful bind.
         println!("http://{address}");
     }
-    tracing::info!(%address, %db_path, auth_mode, "starting trailmark server");
+    tracing::info!(
+        %address,
+        %db_path,
+        auth_mode,
+        google_maps_resolver = google_maps_enabled,
+        "starting trailmark server"
+    );
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

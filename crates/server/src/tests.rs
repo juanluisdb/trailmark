@@ -550,9 +550,156 @@ async fn resolve_url_blocks_ssrf_and_extracts_expanded_google_maps_pin() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["status"], "resolved");
     assert_eq!(body["lat"], 42.631);
     assert_eq!(body["lng"], 0.656);
     assert_eq!(body["suggested_title"], "Aneto");
+
+    // Feature-ID-only place URL without coordinates returns 200 needs_location immediately
+    // without attempting an outbound fetch to www.google.com.
+    let feature_only_url = "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2";
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/resolve-url")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({ "url": feature_only_url }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["status"], "needs_location");
+    assert_eq!(body["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(
+        body["search_query"],
+        "Passeig Darder, 28, 17820 Banyoles, Girona"
+    );
+    assert_eq!(body["resolved_url"], feature_only_url);
+}
+
+#[tokio::test]
+async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::http::HeaderMap;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+
+    use crate::resolve_url::GoogleMapsResolver;
+
+    let fail_google = Arc::new(AtomicBool::new(false));
+    let fail_flag = fail_google.clone();
+
+    let mock_google = Router::new()
+        .route(
+            "/v1:resolveMapsUrls",
+            post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                    let fail = fail_flag.clone();
+                    async move {
+                        assert_eq!(
+                            headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()),
+                            Some("test-google-key")
+                        );
+                        assert!(body["urls"][0].as_str().unwrap().contains("Banyoles"));
+                        if fail.load(Ordering::SeqCst) {
+                            return (
+                                StatusCode::FORBIDDEN,
+                                Json(serde_json::json!({"error": "quota"})),
+                            );
+                        }
+                        (
+                            StatusCode::OK,
+                            Json(serde_json::json!({
+                                "entities": [{ "place": "places/ChIJaZPdlB_CuhIR8uBD2IXnm_0" }]
+                            })),
+                        )
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/places/ChIJaZPdlB_CuhIR8uBD2IXnm_0",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(
+                    headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()),
+                    Some("test-google-key")
+                );
+                assert_eq!(
+                    headers
+                        .get("x-goog-fieldmask")
+                        .and_then(|v| v.to_str().ok()),
+                    Some("location")
+                );
+                Json(serde_json::json!({
+                    "location": { "latitude": 42.1173521, "longitude": 2.7565456 }
+                }))
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, mock_google).await.unwrap();
+    });
+
+    let storage = Storage::open_in_memory().unwrap();
+    let resolver = GoogleMapsResolver::with_endpoints("test-google-key".into(), base.clone(), base);
+    let app = build_app(
+        AppState::new(
+            storage,
+            AuthConfig::disabled(),
+            Some("http://127.0.0.1:9/api".into()),
+        )
+        .with_google_maps(Some(resolver)),
+        None,
+        None,
+    );
+
+    let feature_only_url = "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2";
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/resolve-url")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({ "url": feature_only_url }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["status"], "resolved");
+    assert_eq!(body["lat"], 42.1173521);
+    assert_eq!(body["lng"], 2.7565456);
+    assert_eq!(body["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(body["resolved_url"], feature_only_url);
+
+    // When Google API fails, gracefully fall back to needs_location instead of 422/500.
+    fail_google.store(true, Ordering::SeqCst);
+    let req2 = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/resolve-url")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({ "url": feature_only_url }).to_string(),
+        ))
+        .unwrap();
+    let resp2 = app.clone().oneshot(req2).await.unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let body2: serde_json::Value =
+        serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body2["status"], "needs_location");
+    assert_eq!(body2["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(
+        body2["search_query"],
+        "Passeig Darder, 28, 17820 Banyoles, Girona"
+    );
+
+    server_handle.abort();
 }
 
 #[tokio::test]

@@ -30,7 +30,7 @@ pub mod tiles;
 use crate::auth::{AuthConfig, SESSION_COOKIE_NAME};
 use crate::error::ApiError;
 use crate::geocode::GeocodeClient;
-use crate::resolve_url::build_safe_http_client;
+use crate::resolve_url::{GoogleMapsResolver, build_safe_http_client};
 use crate::tiles::TileRouter;
 
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -43,6 +43,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub geocode: GeocodeClient,
     pub tiles: TileRouter,
+    pub google_maps: Option<GoogleMapsResolver>,
 }
 
 impl AppState {
@@ -68,7 +69,13 @@ impl AppState {
             http,
             geocode,
             tiles,
+            google_maps: None,
         }
+    }
+
+    pub fn with_google_maps(mut self, resolver: Option<GoogleMapsResolver>) -> Self {
+        self.google_maps = resolver;
+        self
     }
 }
 

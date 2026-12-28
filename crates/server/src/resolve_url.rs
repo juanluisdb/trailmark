@@ -1,18 +1,21 @@
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{COOKIE, LOCATION, USER_AGENT};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 use utoipa::ToSchema;
 
 use domain::{
-    ResolvedUrlCoords, extract_gmaps_coords, is_allowed_gmaps_host, refine_gmaps_title,
-    strip_leading_title_from_location, unwrap_consent_url,
+    Coordinates, ResolveUrlResponse, ResolvedUrlCoords, extract_gmaps_coords,
+    is_allowed_gmaps_host, is_short_gmaps_host, parse_gmaps_place_slug, refine_gmaps_title,
+    strip_leading_title_from_location, unwrap_consent_url, validate_google_place_id,
 };
 
 use crate::AppState;
@@ -22,10 +25,189 @@ use crate::geocode::ReverseGeocodeDetails;
 
 const MAX_REDIRECTS: usize = 5;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+const GOOGLE_API_TIMEOUT: Duration = Duration::from_secs(6);
+const DEFAULT_MAPSTOOLS_BASE_URL: &str = "https://mapstools.googleapis.com";
+const DEFAULT_PLACES_BASE_URL: &str = "https://places.googleapis.com";
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveUrlRequest {
     pub url: String,
+}
+
+#[derive(Clone)]
+struct SecretApiKey(Arc<str>);
+
+impl SecretApiKey {
+    fn new(raw: String) -> Self {
+        Self(Arc::from(raw))
+    }
+
+    fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GoogleMapsResolver {
+    api_key: SecretApiKey,
+    mapstools_base_url: String,
+    places_base_url: String,
+    http: reqwest::Client,
+}
+
+impl GoogleMapsResolver {
+    pub fn new(api_key: String) -> Self {
+        Self::with_endpoints(
+            api_key,
+            DEFAULT_MAPSTOOLS_BASE_URL.into(),
+            DEFAULT_PLACES_BASE_URL.into(),
+        )
+    }
+
+    pub fn with_endpoints(
+        api_key: String,
+        mapstools_base_url: String,
+        places_base_url: String,
+    ) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(GOOGLE_API_TIMEOUT)
+            .build()
+            .expect("build Google Maps API reqwest client");
+        Self {
+            api_key: SecretApiKey::new(api_key),
+            mapstools_base_url: mapstools_base_url.trim_end_matches('/').to_string(),
+            places_base_url: places_base_url.trim_end_matches('/').to_string(),
+            http,
+        }
+    }
+
+    async fn resolve_coords(&self, maps_url: &str) -> Option<Coordinates> {
+        let place_id = self.resolve_place_id(maps_url).await?;
+        self.fetch_place_location(&place_id).await
+    }
+
+    async fn resolve_place_id(&self, maps_url: &str) -> Option<String> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            urls: [&'a str; 1],
+        }
+        #[derive(Deserialize)]
+        struct Entity {
+            place: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            entities: Vec<Entity>,
+        }
+
+        let endpoint = format!("{}/v1:resolveMapsUrls", self.mapstools_base_url);
+        let resp = match self
+            .http
+            .post(&endpoint)
+            .header("X-Goog-Api-Key", self.api_key.expose())
+            .json(&Body { urls: [maps_url] })
+            .send()
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => {
+                tracing::warn!(
+                    timeout = err.is_timeout(),
+                    connect = err.is_connect(),
+                    "Google resolveMapsUrls request failed"
+                );
+                return None;
+            }
+        };
+
+        if !resp.status().is_success() {
+            tracing::warn!(
+                status = resp.status().as_u16(),
+                "Google resolveMapsUrls returned non-success status"
+            );
+            return None;
+        }
+
+        let parsed: Resp = match resp.json().await {
+            Ok(body) => body,
+            Err(_) => {
+                tracing::warn!("Google resolveMapsUrls returned invalid JSON");
+                return None;
+            }
+        };
+
+        let resource = parsed.entities.into_iter().next().and_then(|e| e.place)?;
+        let valid = validate_google_place_id(&resource);
+        if valid.is_none() {
+            tracing::warn!("Google resolveMapsUrls returned unexpected place resource format");
+        }
+        valid.map(str::to_string)
+    }
+
+    async fn fetch_place_location(&self, place_id: &str) -> Option<Coordinates> {
+        #[derive(Deserialize)]
+        struct LatLng {
+            latitude: f64,
+            longitude: f64,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            location: Option<LatLng>,
+        }
+
+        let endpoint = format!("{}/v1/places/{place_id}", self.places_base_url);
+        let resp = match self
+            .http
+            .get(&endpoint)
+            .header("X-Goog-Api-Key", self.api_key.expose())
+            // Essentials SKU only (10k free/month): never request Pro/Enterprise fields here.
+            .header("X-Goog-FieldMask", "location")
+            .send()
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => {
+                tracing::warn!(
+                    timeout = err.is_timeout(),
+                    connect = err.is_connect(),
+                    "Google Place Details request failed"
+                );
+                return None;
+            }
+        };
+
+        if !resp.status().is_success() {
+            tracing::warn!(
+                status = resp.status().as_u16(),
+                "Google Place Details returned non-success status"
+            );
+            return None;
+        }
+
+        let parsed: Resp = match resp.json().await {
+            Ok(body) => body,
+            Err(_) => {
+                tracing::warn!("Google Place Details returned invalid JSON");
+                return None;
+            }
+        };
+
+        let loc = parsed.location?;
+        match Coordinates::new(loc.latitude, loc.longitude) {
+            Ok(coords) => Some(coords),
+            Err(_) => {
+                tracing::warn!("Google Place Details returned out-of-range coordinates");
+                None
+            }
+        }
+    }
 }
 
 pub fn build_safe_http_client() -> Result<reqwest::Client, reqwest::Error> {
@@ -133,18 +315,23 @@ fn validate_allowed_url(url: &Url) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+enum RedirectOutcome {
+    Coords(ResolvedUrlCoords),
+    ExpandedWithoutCoords(Url),
+}
+
 async fn resolve_redirect_chain<V, F, Fut>(
-    raw_url: &str,
+    initial: Url,
     validate: V,
     fetch_location: F,
-) -> Result<ResolvedUrlCoords, ApiError>
+) -> Result<RedirectOutcome, ApiError>
 where
     V: Fn(&Url) -> Result<(), ApiError>,
-    F: Fn(Url) -> Fut,
+    F: Fn(Url, usize) -> Fut,
     Fut: std::future::Future<Output = Result<Option<String>, ApiError>>,
 {
-    let mut current =
-        Url::parse(raw_url.trim()).map_err(|_| ApiError::bad_request("invalid URL"))?;
+    let mut current = initial;
     validate(&current)?;
 
     let mut hops = 0usize;
@@ -154,13 +341,16 @@ where
             current = unwrapped;
         }
         if let Some(coords) = extract_gmaps_coords(&current) {
-            return Ok(coords);
+            return Ok(RedirectOutcome::Coords(coords));
         }
-        if hops >= MAX_REDIRECTS {
+        // Only short-link hosts issue redirect hops; www.google.*/maps.google.* serve HTML
+        // and trigger anti-bot tarpits without exposing coordinates.
+        let is_short = current.host_str().is_some_and(is_short_gmaps_host);
+        if !is_short || hops >= MAX_REDIRECTS {
             break;
         }
 
-        let Some(loc) = fetch_location(current.clone()).await? else {
+        let Some(loc) = fetch_location(current.clone(), hops).await? else {
             break;
         };
         let next = current
@@ -171,9 +361,7 @@ where
         hops += 1;
     }
 
-    Err(ApiError::unprocessable(
-        "could not extract coordinates from this link; drop a pin on the map instead",
-    ))
+    Ok(RedirectOutcome::ExpandedWithoutCoords(current))
 }
 
 fn enrich_resolved_coords(
@@ -196,36 +384,86 @@ fn enrich_resolved_coords(
     resolved
 }
 
+async fn maybe_enrich_with_reverse(
+    state: &AppState,
+    resolved: ResolvedUrlCoords,
+) -> ResolvedUrlCoords {
+    if let Ok(Ok(Some(rev))) = tokio::time::timeout(
+        Duration::from_millis(1500),
+        state.geocode.reverse_details(resolved.lat, resolved.lng),
+    )
+    .await
+    {
+        enrich_resolved_coords(resolved, rev)
+    } else {
+        resolved
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/resolve-url",
     request_body = ResolveUrlRequest,
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
-        (status = 200, description = "Coordinates extracted from Google Maps URL", body = ResolvedUrlCoords),
+        (status = 200, description = "Coordinates resolved or expanded link ready for interactive placement", body = ResolveUrlResponse),
         (status = 400, description = "Invalid or disallowed URL", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
-        (status = 422, description = "URL did not expose extractable coordinates", body = ApiErrorBody)
+        (status = 422, description = "Short link could not be reached or was blocked upstream", body = ApiErrorBody)
     )
 )]
 pub async fn resolve_url(
     State(state): State<AppState>,
     AppJson(req): AppJson<ResolveUrlRequest>,
-) -> Result<Json<ResolvedUrlCoords>, ApiError> {
+) -> Result<Json<ResolveUrlResponse>, ApiError> {
+    let initial = Url::parse(req.url.trim()).map_err(|_| ApiError::bad_request("invalid URL"))?;
+    validate_allowed_url(&initial)?;
+
     let http = state.http.clone();
-    let mut resolved = resolve_redirect_chain(&req.url, validate_allowed_url, move |url| {
+    let outcome = resolve_redirect_chain(initial.clone(), validate_allowed_url, move |url, hop| {
         let http = http.clone();
         async move {
+            let host = url.host_str().unwrap_or("<unknown>").to_string();
             let resp = http
                 .get(url)
                 .header(USER_AGENT, "Trailmark/0.1 (personal hiking map)")
                 .header(COOKIE, "SOCS=CAI")
                 .send()
                 .await
-                .map_err(|_| {
-                    ApiError::unprocessable("could not reach Google Maps URL to expand coordinates")
+                .map_err(|err| {
+                    tracing::warn!(
+                        %host,
+                        hop,
+                        timeout = err.is_timeout(),
+                        connect = err.is_connect(),
+                        "failed to reach Google Maps short link"
+                    );
+                    if err.is_timeout() {
+                        ApiError::unprocessable("timed out reaching Google Maps short link")
+                    } else {
+                        ApiError::unprocessable("could not reach Google Maps short link")
+                    }
                 })?;
-            if !resp.status().is_redirection() {
+
+            let status = resp.status();
+            if status == StatusCode::FORBIDDEN || status == StatusCode::TOO_MANY_REQUESTS {
+                tracing::warn!(
+                    %host,
+                    hop,
+                    status = status.as_u16(),
+                    "Google Maps short link request was blocked upstream"
+                );
+                return Err(ApiError::unprocessable(
+                    "Google Maps blocked the short-link expansion request",
+                ));
+            }
+            if !status.is_redirection() {
+                tracing::warn!(
+                    %host,
+                    hop,
+                    status = status.as_u16(),
+                    "Google Maps short link did not return a redirect"
+                );
                 return Ok(None);
             }
             Ok(resp
@@ -235,31 +473,78 @@ pub async fn resolve_url(
                 .map(str::to_string))
         }
     })
-    .await?;
+    .await;
 
-    if let Ok(Ok(Some(rev))) = tokio::time::timeout(
-        Duration::from_millis(1500),
-        state.geocode.reverse_details(resolved.lat, resolved.lng),
-    )
-    .await
-    {
-        resolved = enrich_resolved_coords(resolved, rev);
+    match outcome {
+        Ok(RedirectOutcome::Coords(resolved)) => {
+            let enriched = maybe_enrich_with_reverse(&state, resolved).await;
+            Ok(Json(enriched.into()))
+        }
+        Ok(RedirectOutcome::ExpandedWithoutCoords(expanded)) => {
+            let (suggested_title, search_query) = parse_gmaps_place_slug(&expanded);
+            if let Some(google) = state.google_maps.as_ref()
+                && let Some(coords) = google.resolve_coords(expanded.as_str()).await
+            {
+                let base = ResolvedUrlCoords {
+                    lat: coords.lat,
+                    lng: coords.lng,
+                    suggested_title,
+                    location_label: None,
+                    resolved_url: expanded.to_string(),
+                };
+                let enriched = maybe_enrich_with_reverse(&state, base).await;
+                return Ok(Json(enriched.into()));
+            }
+            Ok(Json(ResolveUrlResponse::NeedsLocation {
+                suggested_title,
+                search_query,
+                resolved_url: expanded.to_string(),
+            }))
+        }
+        Err(short_err) => {
+            // If an SSRF/validation 400 occurred mid-chain, never bypass it.
+            if short_err.status == StatusCode::UNPROCESSABLE_ENTITY
+                && let Some(google) = state.google_maps.as_ref()
+                && let Some(coords) = google.resolve_coords(initial.as_str()).await
+            {
+                let (suggested_title, _) = parse_gmaps_place_slug(&initial);
+                let base = ResolvedUrlCoords {
+                    lat: coords.lat,
+                    lng: coords.lng,
+                    suggested_title,
+                    location_label: None,
+                    resolved_url: initial.to_string(),
+                };
+                let enriched = maybe_enrich_with_reverse(&state, base).await;
+                return Ok(Json(enriched.into()));
+            }
+            Err(short_err)
+        }
     }
-
-    Ok(Json(resolved))
 }
 
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use url::Url;
 
     use super::{
-        enrich_resolved_coords, is_global_ip, resolve_redirect_chain, validate_allowed_url,
+        GoogleMapsResolver, RedirectOutcome, enrich_resolved_coords, is_global_ip,
+        resolve_redirect_chain, validate_allowed_url,
     };
     use crate::geocode::ReverseGeocodeDetails;
     use domain::ResolvedUrlCoords;
+
+    #[test]
+    fn google_maps_resolver_debug_redacts_api_key() {
+        let resolver = GoogleMapsResolver::new("AIzaSySuperSecretKeyValue".into());
+        let formatted = format!("{resolver:?}");
+        assert!(!formatted.contains("SuperSecret"));
+        assert!(formatted.contains("[REDACTED]"));
+    }
 
     #[test]
     fn enrich_resolved_coords_refines_title_and_strips_redundant_location_prefix() {
@@ -318,17 +603,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redirect_loop_extracts_coordinates_on_exact_5th_hop_and_stops_after_5() {
-        let resolved = resolve_redirect_chain(
-            "https://maps.app.goo.gl/hop0",
+    async fn redirect_loop_fetches_only_short_hosts_and_stops_on_feature_id_place_url() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_clone = calls.clone();
+        let outcome = resolve_redirect_chain(
+            Url::parse("https://maps.app.goo.gl/LTVv7Mrtufc8KeTN9").unwrap(),
             validate_allowed_url,
-            |url| async move {
+            move |url, _hop| {
+                let calls = calls_clone.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(url.host_str(), Some("maps.app.goo.gl"));
+                    Ok(Some(
+                        "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2".into(),
+                    ))
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        match outcome {
+            RedirectOutcome::ExpandedWithoutCoords(url) => {
+                assert_eq!(url.host_str(), Some("www.google.com"));
+            }
+            RedirectOutcome::Coords(_) => panic!("expected ExpandedWithoutCoords"),
+        }
+    }
+
+    #[tokio::test]
+    async fn redirect_loop_extracts_coords_from_short_hops_and_blocks_mid_chain_ssrf() {
+        let outcome = resolve_redirect_chain(
+            Url::parse("https://maps.app.goo.gl/hop0").unwrap(),
+            validate_allowed_url,
+            |url, _| async move {
                 let next = match url.path() {
-                    "/hop0" => Some("https://maps.app.goo.gl/hop1".into()),
-                    "/hop1" => Some("https://www.google.es/maps/hop2".into()),
-                    "/maps/hop2" => Some("https://www.google.es/maps/hop3".into()),
-                    "/maps/hop3" => Some("https://www.google.es/maps/hop4".into()),
-                    "/maps/hop4" => Some(
+                    "/hop0" => Some("https://goo.gl/maps/hop1".into()),
+                    "/maps/hop1" => Some(
                         "https://www.google.es/maps/place/Ordesa/@42.0,0.0,10z/data=!3d42.651!4d-0.055"
                             .into(),
                     ),
@@ -340,15 +652,20 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(resolved.lat, 42.651);
-        assert_eq!(resolved.lng, -0.055);
-        assert_eq!(resolved.suggested_title.as_deref(), Some("Ordesa"));
+        match outcome {
+            RedirectOutcome::Coords(resolved) => {
+                assert_eq!(resolved.lat, 42.651);
+                assert_eq!(resolved.lng, -0.055);
+                assert_eq!(resolved.suggested_title.as_deref(), Some("Ordesa"));
+            }
+            RedirectOutcome::ExpandedWithoutCoords(_) => panic!("expected Coords"),
+        }
 
         // Redirecting to a disallowed host mid-chain fails validation with 400
         let ssrf_mid_chain = resolve_redirect_chain(
-            "https://maps.app.goo.gl/start",
+            Url::parse("https://maps.app.goo.gl/start").unwrap(),
             validate_allowed_url,
-            |_| async { Ok(Some("https://maps.google.evil.com/maps/@42,0,10z".into())) },
+            |_, _| async { Ok(Some("https://maps.google.evil.com/maps/@42,0,10z".into())) },
         )
         .await;
         assert!(ssrf_mid_chain.is_err());

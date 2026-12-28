@@ -807,11 +807,11 @@
         },
         "responses": {
           "200": {
-            "description": "Coordinates extracted from Google Maps URL",
+            "description": "Coordinates resolved or expanded link ready for interactive placement",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedUrlCoords"
+                  "$ref": "#/components/schemas/ResolveUrlResponse"
                 }
               }
             }
@@ -837,7 +837,7 @@
             }
           },
           "422": {
-            "description": "URL did not expose extractable coordinates",
+            "description": "Short link could not be reached or was blocked upstream",
             "content": {
               "application/json": {
                 "schema": {
@@ -2705,38 +2705,79 @@
           }
         }
       },
-      "ResolvedUrlCoords": {
-        "type": "object",
-        "required": [
-          "lat",
-          "lng",
-          "resolved_url"
-        ],
-        "properties": {
-          "lat": {
-            "type": "number",
-            "format": "double"
+      "ResolveUrlResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "lat",
+              "lng",
+              "resolved_url",
+              "status"
+            ],
+            "properties": {
+              "lat": {
+                "type": "number",
+                "format": "double"
+              },
+              "lng": {
+                "type": "number",
+                "format": "double"
+              },
+              "location_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resolved_url": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "resolved"
+                ]
+              },
+              "suggested_title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           },
-          "lng": {
-            "type": "number",
-            "format": "double"
-          },
-          "location_label": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "resolved_url": {
-            "type": "string"
-          },
-          "suggested_title": {
-            "type": [
-              "string",
-              "null"
-            ]
+          {
+            "type": "object",
+            "required": [
+              "resolved_url",
+              "status"
+            ],
+            "properties": {
+              "resolved_url": {
+                "type": "string"
+              },
+              "search_query": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "needs_location"
+                ]
+              },
+              "suggested_title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
           }
-        }
+        ]
       },
       "ReverseGeocodeResponse": {
         "type": "object",

@@ -13,7 +13,7 @@ export type TrackWaypoint = components['schemas']['TrackWaypoint'];
 export type TrackBBox = components['schemas']['TrackBBox'];
 export type GeocodeResult = components['schemas']['GeocodeResult'];
 export type ReverseGeocodeResponse = components['schemas']['ReverseGeocodeResponse'];
-export type ResolvedUrlCoords = components['schemas']['ResolvedUrlCoords'];
+export type ResolveUrlResponse = components['schemas']['ResolveUrlResponse'];
 export type AuthStatusResponse = components['schemas']['AuthStatusResponse'];
 
 export const api = createClient<paths>({

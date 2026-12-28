@@ -14,6 +14,35 @@ pub struct ResolvedUrlCoords {
     pub resolved_url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ResolveUrlResponse {
+    Resolved {
+        lat: f64,
+        lng: f64,
+        suggested_title: Option<String>,
+        location_label: Option<String>,
+        resolved_url: String,
+    },
+    NeedsLocation {
+        suggested_title: Option<String>,
+        search_query: Option<String>,
+        resolved_url: String,
+    },
+}
+
+impl From<ResolvedUrlCoords> for ResolveUrlResponse {
+    fn from(value: ResolvedUrlCoords) -> Self {
+        Self::Resolved {
+            lat: value.lat,
+            lng: value.lng,
+            suggested_title: value.suggested_title,
+            location_label: value.location_label,
+            resolved_url: value.resolved_url,
+        }
+    }
+}
+
 pub fn strip_leading_title_from_location(title: &str, location: &str) -> Option<String> {
     let clean_title = title.trim();
     let parts: Vec<&str> = location
@@ -106,12 +135,60 @@ fn contains_phrase_ci(haystack: &str, phrase: &str) -> bool {
     })
 }
 
+/// Hosts that act purely as Google Maps redirect shorteners and should be followed via HTTP.
+pub fn is_short_gmaps_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower == "maps.app.goo.gl" || lower == "goo.gl"
+}
+
+/// Validates a Google Places resource name (`"places/<id>"`) before path interpolation.
+pub fn validate_google_place_id(resource_name: &str) -> Option<&str> {
+    let id = resource_name.strip_prefix("places/")?;
+    if id.is_empty() || id.len() > 256 {
+        return None;
+    }
+    if id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+/// Splits a Google Maps `/maps/place/<slug>` path into a clean `(suggested_title, search_query)`.
+/// Multi-part POI + street addresses (e.g. `"Restaurant Name, Street 28, 17820 City, Region"`)
+/// separate the display title from the address query so OSM/Photon search receives an address it
+/// can actually match.
+pub fn parse_gmaps_place_slug(url: &Url) -> (Option<String>, Option<String>) {
+    let Some(full) = extract_place_title(url) else {
+        return (None, None);
+    };
+    if let Some((first_raw, rest_raw)) = full.split_once(',') {
+        let first = first_raw.trim();
+        let rest = rest_raw.trim();
+        let first_starts_digit = first.chars().next().is_some_and(|c| c.is_ascii_digit());
+        if !first.is_empty() && !rest.is_empty() && !first_starts_digit {
+            let rest_parts = rest.split(',').filter(|p| !p.trim().is_empty()).count();
+            let rest_has_digit = rest.chars().any(|c| c.is_ascii_digit());
+            let query = if rest_parts >= 2 || rest_has_digit {
+                rest.to_string()
+            } else {
+                full.clone()
+            };
+            return (Some(first.to_string()), Some(query));
+        }
+    }
+    (Some(full.clone()), Some(full))
+}
+
 /// Strict allowlist for Google Maps redirect/link hosts (no wildcard TLD matching).
 pub fn is_allowed_gmaps_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    if lower == "maps.app.goo.gl" || lower == "goo.gl" {
+    if is_short_gmaps_host(host) {
         return true;
     }
+    let lower = host.to_ascii_lowercase();
     let rest = lower
         .strip_prefix("maps.google.")
         .or_else(|| lower.strip_prefix("www.google."))
@@ -259,7 +336,8 @@ mod tests {
     use url::Url;
 
     use super::{
-        extract_gmaps_coords, is_allowed_gmaps_host, refine_gmaps_title, unwrap_consent_url,
+        ResolveUrlResponse, extract_gmaps_coords, is_allowed_gmaps_host, is_short_gmaps_host,
+        parse_gmaps_place_slug, refine_gmaps_title, unwrap_consent_url, validate_google_place_id,
     };
 
     #[test]
@@ -341,5 +419,76 @@ mod tests {
         assert!(!is_allowed_gmaps_host("maps.google.evil.com"));
         assert!(!is_allowed_gmaps_host("127.0.0.1"));
         assert!(!is_allowed_gmaps_host("evil.example"));
+        assert!(is_short_gmaps_host("maps.app.goo.gl"));
+        assert!(is_short_gmaps_host("GOO.GL"));
+        assert!(!is_short_gmaps_host("www.google.com"));
+        assert!(!is_short_gmaps_host("maps.google.es"));
+        assert!(!is_short_gmaps_host("consent.google.com"));
+    }
+
+    #[test]
+    fn parse_place_slug_splits_poi_and_address_for_search() {
+        let poi = Url::parse(
+            "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2",
+        )
+        .unwrap();
+        assert_eq!(
+            parse_gmaps_place_slug(&poi),
+            (
+                Some("Restaurant La Carpa de l'Estany".into()),
+                Some("Passeig Darder, 28, 17820 Banyoles, Girona".into()),
+            )
+        );
+
+        let peak = Url::parse("https://www.google.es/maps/place/Pedraforca/data=!4m2").unwrap();
+        assert_eq!(
+            parse_gmaps_place_slug(&peak),
+            (Some("Pedraforca".into()), Some("Pedraforca".into()))
+        );
+
+        let village =
+            Url::parse("https://www.google.es/maps/place/Eus,+Francia/data=!4m2").unwrap();
+        assert_eq!(
+            parse_gmaps_place_slug(&village),
+            (Some("Eus".into()), Some("Eus, Francia".into()))
+        );
+
+        let postcode =
+            Url::parse("https://www.google.es/maps/place/66500+Eus,+Francia/data=!4m2").unwrap();
+        assert_eq!(
+            parse_gmaps_place_slug(&postcode),
+            (
+                Some("66500 Eus, Francia".into()),
+                Some("66500 Eus, Francia".into())
+            )
+        );
+
+        let bare_coords = Url::parse("https://www.google.com/maps/place/42.12,2.75").unwrap();
+        assert_eq!(parse_gmaps_place_slug(&bare_coords), (None, None));
+    }
+
+    #[test]
+    fn validate_google_place_id_rejects_traversal_and_junk() {
+        assert_eq!(
+            validate_google_place_id("places/ChIJaZPdlB_CuhIR8uBD2IXnm_0"),
+            Some("ChIJaZPdlB_CuhIR8uBD2IXnm_0")
+        );
+        assert_eq!(validate_google_place_id("ChIJ123"), None);
+        assert_eq!(validate_google_place_id("places/"), None);
+        assert_eq!(validate_google_place_id("places/../secret"), None);
+        assert_eq!(validate_google_place_id("places/abc?key=1"), None);
+    }
+
+    #[test]
+    fn resolve_url_response_serializes_with_status_tag() {
+        let needs = ResolveUrlResponse::NeedsLocation {
+            suggested_title: Some("La Carpa".into()),
+            search_query: Some("Banyoles".into()),
+            resolved_url: "https://www.google.com/maps/place/La+Carpa".into(),
+        };
+        let json = serde_json::to_value(&needs).unwrap();
+        assert_eq!(json["status"], "needs_location");
+        assert_eq!(json["suggested_title"], "La Carpa");
+        assert_eq!(json["search_query"], "Banyoles");
     }
 }

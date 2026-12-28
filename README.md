@@ -39,7 +39,7 @@ For browser failures, open the retained trace with `cd web && mise exec -- pnpm 
 DB_PATH=./data/hiking.db mise exec -- cargo run --locked --bin hiking
 ```
 
-The server serves the built app at http://127.0.0.1:8080. For Docker, set a private `API_TOKEN` and run `docker compose up --build`. Back up before upgrading the server. SQLite’s online backup works while the journal is open.
+The server serves the built app at http://127.0.0.1:8080. For Docker, set a private `API_TOKEN` and run `docker compose up --build`. Optionally set `GOOGLE_MAPS_API_KEY` (with Maps Tools API + Places API (New) enabled) to auto-resolve Google Maps POI share links that omit coordinates; without it, those links fall back to pre-filled place search. Back up before upgrading the server. SQLite’s online backup works while the journal is open.
 
 ```sh
 DB_PATH=./data/hiking.db mise exec -- cargo run --locked --bin hiking -- backup ./backups/hiking-backup.db

@@ -126,7 +126,7 @@ class TrailmarkViewModelTest {
                         MockResponse().setResponseCode(200).setBody("""{"items":[]}""")
                     request.path == "/api/v1/resolve-url" ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"lat":42.24,"lng":1.70,"resolved_url":"https://maps.app.goo.gl/abc","suggested_title":"Pedraforca","location_label":"Saldes"}""",
+                            """{"status":"resolved","lat":42.24,"lng":1.70,"resolved_url":"https://maps.app.goo.gl/abc","suggested_title":"Pedraforca","location_label":"Saldes"}""",
                         )
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -1129,6 +1129,51 @@ class TrailmarkViewModelTest {
 
             vm.clearSelection()
             assertEquals(null, vm.state.value.scrubPoint)
+        }
+    }
+
+    @Test
+    fun googleMapsNeedsLocation_opensShareSheetWithoutErrorAndPrefillsSearch() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val geocodeQueries = mutableListOf<String?>()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path == "/api/v1/resolve-url" -> json(
+                        """{"status":"needs_location","resolved_url":"https://www.google.com/maps/place/La+Carpa","suggested_title":"Restaurant La Carpa de l'Estany","search_query":"Passeig Darder, 28, 17820 Banyoles, Girona"}""",
+                    )
+                    request.requestUrl?.encodedPath == "/api/v1/geocode" -> {
+                        geocodeQueries += request.requestUrl?.queryParameter("q")
+                        json(
+                            """{"items":[{"title":"Passeig Darder","subtitle":"Banyoles, Catalunya, Spain","lat":42.118,"lng":2.756}]}""",
+                        )
+                    }
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+
+            vm.handleSharedLink(
+                SharedLinkPayload(
+                    url = "https://maps.app.goo.gl/LTVv7Mrtufc8KeTN9",
+                    suggestedTitle = "Restaurant La Carpa de l'Estany",
+                    isGoogleMaps = true,
+                ),
+            )
+            val pendingState = vm.state.first { it.pendingShareLink != null }
+            assertEquals(null, pendingState.snackbar)
+            assertEquals("Restaurant La Carpa de l'Estany", pendingState.pendingShareLink?.suggestedTitle)
+            assertEquals(
+                "Passeig Darder, 28, 17820 Banyoles, Girona",
+                pendingState.pendingShareLink?.searchQuery,
+            )
+
+            vm.startNewSpotForPendingShare(title = "Restaurant La Carpa de l'Estany", labels = emptyList())
+            val searchState = vm.state.first { it.mapSearchResults.isNotEmpty() }
+            assertEquals("Passeig Darder, 28, 17820 Banyoles, Girona", searchState.mapSearchQuery)
+            assertEquals(listOf("Passeig Darder, 28, 17820 Banyoles, Girona"), geocodeQueries)
+            assertEquals("Passeig Darder", searchState.mapSearchResults.single().title)
         }
     }
 

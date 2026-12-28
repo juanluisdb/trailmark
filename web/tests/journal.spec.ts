@@ -409,3 +409,52 @@ test('a slow GPX upload does not block the saved map or navigation and retries c
   await expect(page.getByRole('button', { name: 'Retry attachments' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'GPX routes' })).toContainText('Windy Gap');
 });
+
+test('pasting a Google Maps link without coordinates prefills place search and attaches the link on selection', async ({
+  page,
+}) => {
+  const expandedUrl = 'https://www.google.com/maps/place/Pine+Refuge/data=!4m2!3m1!1s0x1:0x2';
+  await page.route(/\/api\/v1\/resolve-url$/, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'needs_location',
+        suggested_title: 'Pine Refuge',
+        search_query: 'Valley Road, Alpine Village',
+        resolved_url: expandedUrl,
+      }),
+    });
+  });
+  await page.route(/\/api\/v1\/geocode\?/, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            title: 'Alpine Village',
+            subtitle: 'Valley Road, Alpine Village',
+            lat: 42.12,
+            lng: 2.75,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto('/');
+  const searchInput = page.getByLabel('Search a place or paste a Google Maps URL');
+  await searchInput.fill('https://maps.app.goo.gl/SyntheticPin123');
+  await page.getByRole('button', { name: 'Locate', exact: true }).click();
+
+  await expect(searchInput).toHaveValue('Valley Road, Alpine Village');
+  await expect(page.getByRole('status')).toContainText('Pine Refuge');
+  const suggestion = page.getByRole('option', { name: /Alpine Village/ });
+  await expect(suggestion).toBeVisible();
+  await suggestion.click();
+
+  const draft = page.getByRole('form', { name: 'Save new spot' });
+  await expect(draft.getByLabel('Spot title')).toHaveValue('Pine Refuge');
+  await expect(draft.getByLabel('Optional link')).toHaveValue(expandedUrl);
+});

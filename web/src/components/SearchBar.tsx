@@ -13,10 +13,15 @@ interface SearchBarProps {
     locationLabel?: string;
     attachedUrl?: string;
   }) => void;
+  onNeedsLocation?: (info: {
+    resolvedUrl: string;
+    suggestedTitle?: string;
+    searchQuery?: string;
+  }) => void;
   onError: (msg: string) => void;
 }
 
-export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
+export function SearchBar({ onPickLocation, onNeedsLocation, onError }: SearchBarProps) {
   const [input, setInput] = useState('');
   const [results, setResults] = useState<Array<GeocodeResult>>([]);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -118,9 +123,26 @@ export function SearchBar({ onPickLocation, onError }: SearchBarProps) {
         body: { url },
       });
       if (error || !data) {
-        onError(
-          'Could not extract coordinates from that link. Click the map to drop a pin instead.',
-        );
+        const message =
+          error && typeof error.message === 'string' && error.message.trim()
+            ? error.message
+            : 'Could not resolve that Google Maps link. Click the map to drop a pin instead.';
+        onError(message);
+        return;
+      }
+      if (data.status === 'needs_location') {
+        const nextQuery = data.search_query ?? data.suggested_title ?? '';
+        setResults([]);
+        setActiveIndex(-1);
+        setOpen(false);
+        setInput(nextQuery);
+        onNeedsLocation?.({
+          resolvedUrl: data.resolved_url,
+          ...(typeof data.suggested_title === 'string' && {
+            suggestedTitle: data.suggested_title,
+          }),
+          ...(typeof data.search_query === 'string' && { searchQuery: data.search_query }),
+        });
         return;
       }
       setInput('');
