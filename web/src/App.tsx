@@ -781,7 +781,7 @@ export function App() {
       <Toaster
         position={isMobile ? 'top-center' : 'bottom-right'}
         offset={{ bottom: 44, right: 56 }}
-        mobileOffset={{ top: 64 }}
+        mobileOffset={{ top: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}
         richColors
         closeButton
       />
@@ -1023,7 +1023,7 @@ export function App() {
           onClick={handleFitActiveRoute}
           aria-label={activeBBox ? 'Fit route' : 'Center on spot'}
           title={activeBBox ? 'Fit route in view' : 'Center map on spot'}
-          className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-paper/95 text-ink backdrop-blur transition-[bottom,transform,background-color] duration-[280ms] ease-[var(--ease-drawer)] hover:bg-fog active:scale-[0.96] md:bottom-[156px] md:right-2.5 md:h-9 md:w-9"
+          className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-paper/95 text-ink backdrop-blur transition-[bottom,transform,background-color] duration-[280ms] ease-[var(--ease-drawer)] hover:bg-fog active:scale-[0.96] motion-reduce:transition-none md:bottom-[156px] md:right-2.5 md:h-9 md:w-9"
           style={{
             boxShadow: 'var(--shadow-panel)',
             ...(isMobile ? { bottom: `${mobileFitBottomPx}px` } : null),

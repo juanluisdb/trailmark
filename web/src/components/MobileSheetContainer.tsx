@@ -93,6 +93,7 @@ function MobileDraggableSheet({
     if (!e.isPrimary) {
       return;
     }
+    suppressNextClickRef.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
     const now = performance.now();
     dragRef.current = {
@@ -150,12 +151,10 @@ function MobileDraggableSheet({
     setDragVisiblePx(null);
     setHasDragged(false);
 
-    if (moved) {
+    if (moved && !cancelled) {
       suppressNextClickRef.current = true;
-      if (!cancelled) {
-        const next = resolveSheetSnap(finalVisible, velocity, viewportHeight, level);
-        onLevelChange(next);
-      }
+      const next = resolveSheetSnap(finalVisible, velocity, viewportHeight, level);
+      onLevelChange(next);
     }
   };
 

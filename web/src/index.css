@@ -219,7 +219,8 @@ button,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mobile-sheet-shell {
+  .mobile-sheet-shell,
+  .maplibregl-ctrl-bottom-right {
     transition: none;
   }
   .popover-animated,
