@@ -366,10 +366,10 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['has', 'point_count'],
       paint: {
-        'circle-color': '#1F5E3B',
+        'circle-color': '#184D3E',
         'circle-radius': ['step', ['get', 'point_count'], 16, 15, 20, 50, 26],
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-color': '#FFFEF9',
       },
     });
   }
@@ -396,25 +396,10 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['==', ['get', 'id'], ''],
       paint: {
-        'circle-color': 'rgba(31, 94, 59, 0.22)',
+        'circle-color': 'rgba(24, 77, 62, 0.2)',
         'circle-radius': 17,
         'circle-stroke-width': 2,
-        'circle-stroke-color': '#1F5E3B',
-      },
-    });
-  }
-
-  if (!map.getLayer('trailmark-pin-track-ring')) {
-    map.addLayer({
-      id: 'trailmark-pin-track-ring',
-      type: 'circle',
-      source: SPOTS_SOURCE_ID,
-      filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'has_track'], true]],
-      paint: {
-        'circle-color': 'rgba(31, 94, 59, 0)',
-        'circle-radius': 12.5,
-        'circle-stroke-width': 1.75,
-        'circle-stroke-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
+        'circle-stroke-color': '#184D3E',
       },
     });
   }
@@ -426,8 +411,8 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       paint: {
-        'circle-color': 'rgba(15, 23, 42, 0.36)',
-        'circle-radius': 12,
+        'circle-color': 'rgba(25, 47, 39, 0.3)',
+        'circle-radius': 12.5,
         'circle-blur': 0.45,
       },
     });
@@ -440,10 +425,10 @@ function ensureSpotLayers(map: maplibregl.Map) {
       source: SPOTS_SOURCE_ID,
       filter: ['!', ['has', 'point_count']],
       paint: {
-        'circle-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
-        'circle-radius': 8.5,
+        'circle-color': ['case', ['==', ['get', 'visited'], true], '#184D3E', '#FFFEF9'],
+        'circle-radius': 9.5,
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-color': ['case', ['==', ['get', 'visited'], true], '#FFFEF9', '#184D3E'],
       },
     });
   }
@@ -456,12 +441,14 @@ function ensureSpotLayers(map: maplibregl.Map) {
       filter: ['!', ['has', 'point_count']],
       layout: {
         'text-field': ['case', ['==', ['get', 'visited'], true], '✓', '•'],
-        'text-size': 10,
+        'text-size': 12,
         'text-font': ['Noto Sans Bold'],
         'text-allow-overlap': true,
         'text-ignore-placement': true,
       },
-      paint: { 'text-color': '#FFFFFF' },
+      paint: {
+        'text-color': ['case', ['==', ['get', 'visited'], true], '#FFFFFF', '#184D3E'],
+      },
     });
   }
 
@@ -470,21 +457,21 @@ function ensureSpotLayers(map: maplibregl.Map) {
       id: 'trailmark-pin-labels',
       type: 'symbol',
       source: SPOTS_SOURCE_ID,
-      minzoom: 11,
+      minzoom: 10,
       filter: ['!', ['has', 'point_count']],
       layout: {
         'text-field': ['get', 'title'],
         'text-font': ['Noto Sans Bold'],
-        'text-size': 11,
-        'text-offset': [0, 1.35],
+        'text-size': 11.5,
+        'text-offset': [0, 1.45],
         'text-anchor': 'top',
         'text-max-width': 11,
         'text-optional': true,
       },
       paint: {
-        'text-color': '#18181B',
-        'text-halo-color': 'rgba(255, 255, 255, 0.94)',
-        'text-halo-width': 1.6,
+        'text-color': '#192F27',
+        'text-halo-color': 'rgba(255, 254, 249, 0.94)',
+        'text-halo-width': 1.8,
       },
     });
   }
@@ -772,7 +759,7 @@ export function MapCanvas({
       const wrap = document.createElement('div');
       wrap.className = 'text-xs leading-snug';
       const strong = document.createElement('div');
-      strong.className = 'font-semibold text-[#18181B]';
+      strong.className = 'font-semibold text-ink';
       strong.textContent = title;
       wrap.append(strong);
       if (loc) {
@@ -783,7 +770,7 @@ export function MapCanvas({
       }
       if (typeof distRaw === 'number' && Number.isFinite(distRaw)) {
         const stats = document.createElement('div');
-        stats.className = 'mt-0.5 font-mono text-[10px] font-medium text-[#1F5E3B]';
+        stats.className = 'mt-0.5 font-mono text-[10px] font-medium text-pine';
         const gainText =
           typeof gainRaw === 'number' && Number.isFinite(gainRaw)
             ? ` · +${formatElevation(gainRaw)}`

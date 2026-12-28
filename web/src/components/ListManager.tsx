@@ -217,9 +217,7 @@ export function ListManager({
           type="button"
           onClick={() => onSelectList(null)}
           className={`shrink-0 rounded-full px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-            selectedListId === null
-              ? 'bg-[#18181B] text-white'
-              : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
+            selectedListId === null ? 'bg-ink text-white' : 'bg-fog text-muted hover:text-ink'
           }`}
         >
           All lists
@@ -233,9 +231,7 @@ export function ListManager({
               type="button"
               onClick={() => onSelectList(isSelected ? null : list.id)}
               className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                isSelected
-                  ? 'bg-[#1F5E3B] text-white'
-                  : 'bg-[#F7F7F5] text-[#52525B] hover:text-[#18181B]'
+                isSelected ? 'bg-pine text-white' : 'bg-fog text-muted hover:text-ink'
               }`}
             >
               <span className="max-w-[140px] truncate">{list.name}</span>
@@ -252,7 +248,7 @@ export function ListManager({
               type="button"
               aria-label={`Actions for list ${activeList.name}`}
               title={`Manage "${activeList.name}"`}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E5E5E0] bg-white text-[#52525B] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] hover:text-[#18181B] active:scale-[0.96]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-paper text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-fog hover:text-ink active:scale-[0.96]"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
@@ -261,18 +257,18 @@ export function ListManager({
             <DropdownMenuContent
               align="end"
               sideOffset={6}
-              className="dropdown-animated z-40 min-w-[148px] rounded-xl bg-white p-1"
+              className="dropdown-animated z-40 min-w-[148px] rounded-xl bg-paper p-1"
               style={{ boxShadow: 'var(--shadow-panel)' }}
             >
               <DropdownMenuItem
                 onSelect={() => openRenameDialog(activeList)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#18181B] outline-none hover:bg-[#F7F7F5] focus:bg-[#F7F7F5]"
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-ink outline-none hover:bg-fog focus:bg-fog"
               >
-                <Pencil className="h-3.5 w-3.5 text-[#52525B]" /> Rename list
+                <Pencil className="h-3.5 w-3.5 text-muted" /> Rename list
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => requestDelete(activeList)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#B91C1C] outline-none hover:bg-red-50 focus:bg-red-50"
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-red-50 focus:bg-red-50"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Delete list
               </DropdownMenuItem>
@@ -287,7 +283,7 @@ export function ListManager({
             type="button"
             aria-label="Manage lists"
             title="Create, rename, or delete lists"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E5E5E0] bg-white text-[#52525B] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] hover:text-[#18181B] active:scale-[0.96]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rule bg-paper text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-fog hover:text-ink active:scale-[0.96]"
           >
             {lists.length === 0 ? (
               <Plus className="h-3.5 w-3.5" />
@@ -300,11 +296,11 @@ export function ListManager({
           <PopoverContent
             align="end"
             sideOffset={6}
-            className="popover-animated z-30 w-72 rounded-xl bg-white p-3"
+            className="popover-animated z-30 w-72 rounded-xl bg-paper p-3"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
-              <Folder className="h-3.5 w-3.5 text-[#1F5E3B]" /> Manage lists
+            <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <Folder className="h-3.5 w-3.5 text-pine" /> Lists
             </p>
             <form onSubmit={(event) => void handleCreate(event)} className="mb-2.5 flex gap-1.5">
               <label htmlFor="new-list-name" className="sr-only">
@@ -314,24 +310,20 @@ export function ListManager({
                 id="new-list-name"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="New list (Pyrenees, Autumn…)"
-                className="min-w-0 flex-1 rounded-lg border border-[#E5E5E0] px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                placeholder="New list…"
+                className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-2.5 py-1.5 text-xs text-ink placeholder:text-subtle focus:border-pine focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={creating}
-                className="rounded-lg bg-[#1F5E3B] px-2.5 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 active:scale-[0.97] disabled:opacity-60"
+                className="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 active:scale-[0.97] disabled:opacity-60"
               >
                 Add
               </button>
             </form>
 
-            {lists.length === 0 ? (
-              <p className="border-t border-[#E5E5E0] pt-2 text-xs text-[#71717A]">
-                Create lists to group hikes by region, season, or weekend plans.
-              </p>
-            ) : (
-              <ul className="max-h-52 space-y-1 overflow-y-auto overscroll-contain border-t border-[#E5E5E0] pt-2">
+            {lists.length > 0 && (
+              <ul className="max-h-52 space-y-1 overflow-y-auto overscroll-contain border-t border-rule pt-2">
                 {lists.map((l) => (
                   <li key={l.id} className="flex items-center justify-between gap-1.5 text-xs">
                     <button
@@ -340,16 +332,16 @@ export function ListManager({
                         onSelectList(selectedListId === l.id ? null : l.id);
                         setOpen(false);
                       }}
-                      className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-[#18181B] hover:bg-[#F7F7F5]"
+                      className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-ink hover:bg-fog"
                     >
-                      {l.name} <span className="text-[#71717A] tabular-nums">({l.spot_count})</span>
+                      {l.name} <span className="text-subtle tabular-nums">({l.spot_count})</span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         onClick={() => openRenameDialog(l)}
                         aria-label={`Rename list ${l.name}`}
-                        className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                        className="rounded p-1.5 text-muted transition-colors hover:bg-fog hover:text-ink"
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
@@ -357,7 +349,7 @@ export function ListManager({
                         type="button"
                         onClick={() => requestDelete(l)}
                         aria-label={`Delete list ${l.name}`}
-                        className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-red-50 hover:text-[#B91C1C]"
+                        className="rounded p-1.5 text-muted transition-colors hover:bg-red-50 hover:text-danger"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -382,10 +374,10 @@ export function ListManager({
         <DialogPortal>
           <DialogOverlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
           <DialogContent
-            className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5"
+            className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-paper p-5"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <DialogTitle className="text-sm font-semibold text-[#18181B]">Rename list</DialogTitle>
+            <DialogTitle className="text-sm font-semibold text-ink">Rename list</DialogTitle>
             <form onSubmit={(e) => void handleConfirmRename(e)} className="mt-3 space-y-3">
               <label htmlFor="rename-list-dialog-input" className="sr-only">
                 List name
@@ -396,13 +388,13 @@ export function ListManager({
                 required
                 value={renameDialogName}
                 onChange={(e) => setRenameDialogName(e.target.value)}
-                className="w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                className="w-full rounded-lg border border-rule bg-paper px-3 py-2 text-sm text-ink focus:border-pine focus:outline-none"
               />
               <div className="flex justify-end gap-2">
                 <DialogClose asChild>
                   <button
                     type="button"
-                    className="rounded-lg bg-[#F7F7F5] px-3 py-1.5 text-xs font-medium text-[#18181B] transition-transform active:scale-[0.97]"
+                    className="rounded-lg bg-fog px-3 py-1.5 text-xs font-medium text-ink transition-transform active:scale-[0.97]"
                   >
                     Cancel
                   </button>
@@ -410,7 +402,7 @@ export function ListManager({
                 <button
                   type="submit"
                   disabled={savingRename}
-                  className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
+                  className="rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
                 >
                   {savingRename ? 'Saving…' : 'Save name'}
                 </button>
@@ -431,13 +423,13 @@ export function ListManager({
         <DialogPortal>
           <DialogOverlay className="dialog-overlay-animated fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]" />
           <DialogContent
-            className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5"
+            className="dialog-content-animated fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-paper p-5"
             style={{ boxShadow: 'var(--shadow-panel)' }}
           >
-            <DialogTitle className="text-sm font-semibold text-[#18181B]">
+            <DialogTitle className="text-sm font-semibold text-ink">
               Delete list “{confirmDelete?.name}”?
             </DialogTitle>
-            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-[#52525B]">
+            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-muted">
               This removes the list grouping ({confirmDelete?.spot_count}{' '}
               {confirmDelete?.spot_count === 1 ? 'spot' : 'spots'}). Your saved spots themselves
               will stay on your map.
@@ -446,7 +438,7 @@ export function ListManager({
               <DialogClose asChild>
                 <button
                   type="button"
-                  className="rounded-lg bg-[#F7F7F5] px-3 py-1.5 text-xs font-medium text-[#18181B] transition-transform active:scale-[0.97]"
+                  className="rounded-lg bg-fog px-3 py-1.5 text-xs font-medium text-ink transition-transform active:scale-[0.97]"
                 >
                   Cancel
                 </button>
@@ -459,7 +451,7 @@ export function ListManager({
                     void performDelete(confirmDelete);
                   }
                 }}
-                className="rounded-lg bg-[#B91C1C] px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
+                className="rounded-lg bg-danger px-3 py-1.5 text-xs font-medium text-white transition-transform active:scale-[0.97] disabled:opacity-60"
               >
                 {deletingListId ? 'Deleting…' : 'Delete list'}
               </button>

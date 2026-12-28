@@ -282,7 +282,7 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: ALL_TRACKS_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': ['case', ['==', ['get', 'visited'], true], '#334155', '#1F5E3B'],
+        'line-color': ['case', ['==', ['get', 'visited'], true], '#184D3E', '#C24B28'],
         'line-width': 2.75,
         'line-opacity': 0.88,
       },
@@ -310,9 +310,9 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: HOVER_TRACK_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#1F5E3B',
+        'line-color': '#C24B28',
         'line-width': 3,
-        'line-opacity': 0.9,
+        'line-opacity': 0.92,
       },
     });
   }
@@ -353,8 +353,8 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: ACTIVE_TRACK_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#FFFFFF',
-        'line-width': 6.5,
+        'line-color': '#FFFEF9',
+        'line-width': 7.5,
         'line-opacity': 0.95,
       },
     });
@@ -367,8 +367,8 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       source: ACTIVE_TRACK_SOURCE_ID,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': ['case', ['==', ['get', 'draft'], true], '#D97706', '#1F5E3B'],
-        'line-width': 3.75,
+        'line-color': ['case', ['==', ['get', 'draft'], true], '#D97706', '#C24B28'],
+        'line-width': 4,
         'line-opacity': 0.98,
       },
     });
@@ -380,10 +380,10 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
       type: 'circle',
       source: TRACK_ENDPOINTS_SOURCE_ID,
       paint: {
-        'circle-color': ['match', ['get', 'role'], 'start', '#16A34A', '#18181B'],
+        'circle-color': ['match', ['get', 'role'], 'start', '#184D3E', '#192F27'],
         'circle-radius': 5.5,
         'circle-stroke-width': 2,
-        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-color': '#FFFEF9',
       },
     });
   }
@@ -418,8 +418,8 @@ export function ensureTrackSourcesAndBaseLayers(map: maplibregl.Map) {
         'text-optional': true,
       },
       paint: {
-        'text-color': '#18181B',
-        'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+        'text-color': '#192F27',
+        'text-halo-color': 'rgba(255, 254, 249, 0.96)',
         'text-halo-width': 1.8,
       },
     });
@@ -433,10 +433,10 @@ export function ensureScrubPointLayer(map: maplibregl.Map) {
       type: 'circle',
       source: SCRUB_POINT_SOURCE_ID,
       paint: {
-        'circle-color': '#1F5E3B',
+        'circle-color': '#C24B28',
         'circle-radius': 6.5,
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-color': '#FFFEF9',
       },
     });
   }
@@ -446,7 +446,7 @@ export function buildWaypointPopupDom(name: string, eleRaw: unknown, desc: strin
   const wrap = document.createElement('div');
   wrap.className = 'max-w-[200px] text-xs leading-snug';
   const strong = document.createElement('div');
-  strong.className = 'font-semibold text-[#18181B]';
+  strong.className = 'font-semibold text-ink';
   strong.textContent =
     typeof eleRaw === 'number' && Number.isFinite(eleRaw)
       ? `${name} · ${formatElevation(eleRaw)}`

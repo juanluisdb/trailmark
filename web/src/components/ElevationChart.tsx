@@ -15,11 +15,20 @@ interface ElePoint {
 }
 
 const CHART_WIDTH = 320;
-const CHART_HEIGHT = 104;
+const CHART_HEIGHT = 100;
 const PAD_LEFT = 36;
 const PAD_RIGHT = 8;
 const PAD_TOP = 10;
-const PAD_BOTTOM = 20;
+const PAD_BOTTOM = 18;
+
+function formatElevationRange(minEle: number, maxEle: number): string {
+  const lo = Math.round(minEle);
+  const hi = Math.round(maxEle);
+  if (lo === hi) {
+    return `${lo} m`;
+  }
+  return lo < 0 ? `${lo} to ${hi} m` : `${lo}–${hi} m`;
+}
 
 export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
   const gradientId = useId();
@@ -74,11 +83,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
   }, [series]);
 
   if (!geometry) {
-    return (
-      <p className="rounded-lg bg-[#F7F7F5] px-2.5 py-2 text-[11px] text-[#71717A]">
-        No elevation profile in this GPX file.
-      </p>
-    );
+    return null;
   }
 
   const selectIndex = (idx: number) => {
@@ -161,21 +166,23 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
   }
 
   return (
-    <div className="select-none rounded-xl border border-[#E5E5E0] bg-white px-2 pt-2 pb-1">
-      <div className="mb-1 flex h-4 items-center justify-between px-1 font-mono text-[10px] tabular-nums text-[#52525B]">
+    <div className="select-none">
+      <div className="mb-1 flex h-4 items-center justify-between font-mono text-[11px] tabular-nums text-muted">
         {hovered ? (
           <>
-            <span className="font-medium text-[#18181B]">
+            <span className="font-medium text-ink">
               {formatDistance(hovered.dist)} · {formatElevation(hovered.ele)}
             </span>
-            <span className={gradePct !== null && gradePct >= 10 ? 'text-amber-700' : ''}>
-              {gradePct !== null ? `${gradePct > 0 ? '+' : ''}${gradePct}% grade` : ''}
+            <span className={gradePct !== null && gradePct >= 10 ? 'text-rust font-medium' : ''}>
+              {gradePct !== null ? `${gradePct > 0 ? '+' : ''}${gradePct}%` : ''}
             </span>
           </>
         ) : (
           <>
-            <span>Elevation profile</span>
-            <span className="text-[#71717A]">Hover or drag to scrub</span>
+            <span className="font-sans text-[11px] font-medium text-subtle">Elevation</span>
+            <span className="text-subtle">
+              {formatElevationRange(geometry.minEle, geometry.maxEle)}
+            </span>
           </>
         )}
       </div>
@@ -183,7 +190,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
       <svg
         ref={svgRef}
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-        className="h-24 w-full cursor-crosshair touch-none rounded-md focus-visible:outline-2 focus-visible:outline-[#1F5E3B]"
+        className="h-24 w-full cursor-crosshair touch-none rounded-md focus-visible:outline-2 focus-visible:outline-rust"
         role="img"
         tabIndex={0}
         aria-label="Route elevation profile"
@@ -231,8 +238,8 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
       >
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#1F5E3B" stopOpacity="0.26" />
-            <stop offset="100%" stopColor="#1F5E3B" stopOpacity="0.03" />
+            <stop offset="0%" stopColor="#C24B28" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#C24B28" stopOpacity="0.02" />
           </linearGradient>
         </defs>
 
@@ -241,7 +248,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           x2={CHART_WIDTH - PAD_RIGHT}
           y1={PAD_TOP}
           y2={PAD_TOP}
-          stroke="#ECECE7"
+          stroke="#ECEEE6"
           strokeWidth="1"
         />
         <line
@@ -249,7 +256,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           x2={CHART_WIDTH - PAD_RIGHT}
           y1={PAD_TOP + geometry.plotH}
           y2={PAD_TOP + geometry.plotH}
-          stroke="#E5E5E0"
+          stroke="#E3E5DB"
           strokeWidth="1"
         />
 
@@ -257,8 +264,8 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           x={PAD_LEFT - 4}
           y={PAD_TOP + 3}
           textAnchor="end"
-          fontSize="9"
-          fill="#71717A"
+          fontSize="9.5"
+          fill="#78847D"
           fontFamily="ui-monospace, monospace"
         >
           {Math.round(geometry.maxEle)}m
@@ -267,8 +274,8 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
           x={PAD_LEFT - 4}
           y={PAD_TOP + geometry.plotH + 3}
           textAnchor="end"
-          fontSize="9"
-          fill="#71717A"
+          fontSize="9.5"
+          fill="#78847D"
           fontFamily="ui-monospace, monospace"
         >
           {Math.round(geometry.minEle)}m
@@ -276,20 +283,20 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
 
         <text
           x={PAD_LEFT}
-          y={CHART_HEIGHT - 4}
+          y={CHART_HEIGHT - 3}
           textAnchor="start"
-          fontSize="9"
-          fill="#71717A"
+          fontSize="9.5"
+          fill="#78847D"
           fontFamily="ui-monospace, monospace"
         >
           0
         </text>
         <text
           x={CHART_WIDTH - PAD_RIGHT}
-          y={CHART_HEIGHT - 4}
+          y={CHART_HEIGHT - 3}
           textAnchor="end"
-          fontSize="9"
-          fill="#71717A"
+          fontSize="9.5"
+          fill="#78847D"
           fontFamily="ui-monospace, monospace"
         >
           {formatDistance(geometry.maxDist)}
@@ -299,8 +306,8 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
         <path
           d={geometry.linePath}
           fill="none"
-          stroke="#1F5E3B"
-          strokeWidth="1.8"
+          stroke="#C24B28"
+          strokeWidth="1.9"
           strokeLinejoin="round"
           strokeLinecap="round"
         />
@@ -312,7 +319,7 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
               x2={hoveredCoord.x}
               y1={PAD_TOP}
               y2={PAD_TOP + geometry.plotH}
-              stroke="#1F5E3B"
+              stroke="#C24B28"
               strokeWidth="1"
               strokeDasharray="2 2"
             />
@@ -320,8 +327,8 @@ export function ElevationChart({ points, onHoverPoint }: ElevationChartProps) {
               cx={hoveredCoord.x}
               cy={hoveredCoord.y}
               r="4"
-              fill="#1F5E3B"
-              stroke="#FFFFFF"
+              fill="#C24B28"
+              stroke="#FFFEF9"
               strokeWidth="2"
             />
           </>

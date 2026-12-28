@@ -5,12 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,21 +20,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -54,10 +59,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,11 +79,12 @@ import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
-import com.trailmark.app.ui.theme.SpotVisited
+import com.trailmark.app.ui.theme.SurfaceCanvas
 import com.trailmark.app.ui.theme.SurfaceMuted
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpotDetailSheetContent(
     detail: SpotDetail,
@@ -119,6 +124,9 @@ fun SpotDetailSheetContent(
     var savingMeta by remember(detail.id) { mutableStateOf(false) }
     var markingVisited by remember(detail.id) { mutableStateOf(false) }
     var showAddVisitForm by remember(detail.id) { mutableStateOf(false) }
+    var showAddLinkForm by remember(detail.id) { mutableStateOf(false) }
+    var showListPicker by remember(detail.id) { mutableStateOf(false) }
+    var menuExpanded by remember(detail.id) { mutableStateOf(false) }
     var confirmDeleteSpot by remember(detail.id) { mutableStateOf(false) }
 
     val coordsText = remember(detail.lat, detail.lng) {
@@ -128,14 +136,14 @@ fun SpotDetailSheetContent(
     LaunchedEffect(detail.id) {
         scrollState.scrollTo(0)
     }
-    LaunchedEffect(showAddVisitForm) {
-        if (showAddVisitForm) {
-            scrollState.animateScrollTo(Int.MAX_VALUE)
-        }
-    }
-    val openLogVisit: () -> Unit = {
-        showAddVisitForm = true
-    }
+
+    val latestRating = detail.visits.firstOrNull { it.rating != null }?.rating
+    val hasAssignedLists = lists.any { it.id in detail.listIds }
+    val showListsSection = lists.isNotEmpty() && (hasAssignedLists || showListPicker)
+    val showQuietTrack = detail.tracks.isEmpty()
+    val showQuietLink = detail.links.isEmpty() && !showAddLinkForm
+    val showQuietList = lists.isNotEmpty() && !showListsSection
+    val hasQuietTriggers = showQuietTrack || showQuietLink || showQuietList
 
     Column(
         modifier = Modifier
@@ -152,7 +160,7 @@ fun SpotDetailSheetContent(
                 Text(
                     text = "Edit spot",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    color = SlateInk,
                 )
                 OutlinedTextField(
                     value = editTitle,
@@ -164,7 +172,7 @@ fun SpotDetailSheetContent(
                 OutlinedTextField(
                     value = editLocationLabel,
                     onValueChange = { editLocationLabel = it },
-                    label = { Text("Location label") },
+                    label = { Text("Location") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -217,61 +225,99 @@ fun SpotDetailSheetContent(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = detail.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SlateInk,
-                    )
-                    detail.locationLabel?.takeIf { it.isNotBlank() }?.let { loc ->
-                        Text(
-                            text = loc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SurfaceMuted,
+                    modifier = Modifier.clickable {
+                        val uri = LinkHelpers.buildGeoIntentUri(detail.lat, detail.lng, detail.title)
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        }
+                    },
+                ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clickable {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsText))
-                                onCopiedCoords()
-                            },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = coordsText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = SlateSubtle,
-                        )
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = "Copy coordinates",
-                            tint = SlateSubtle,
-                            modifier = Modifier.size(13.dp),
+                            imageVector = Icons.Outlined.Directions,
+                            contentDescription = null,
+                            tint = ForestGreen,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = "Directions",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ForestGreen,
+                            maxLines = 1,
                         )
                     }
                 }
-                Row {
-                    IconButton(onClick = {
-                        editTitle = detail.title
-                        editLocationLabel = detail.locationLabel.orEmpty()
-                        editSummary = detail.summary.orEmpty()
-                        editingMeta = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Edit spot",
-                            tint = SlateMuted,
-                        )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreHoriz,
+                                contentDescription = "Spot actions",
+                                tint = SlateMuted,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = SurfaceCanvas,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Edit spot") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = SlateMuted)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    editTitle = detail.title
+                                    editLocationLabel = detail.locationLabel.orEmpty()
+                                    editSummary = detail.summary.orEmpty()
+                                    editingMeta = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move pin") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.MyLocation, contentDescription = null, tint = SlateMuted)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onStartMovePin()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(coordsText) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = SlateMuted)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Coordinates", coordsText))
+                                    onCopiedCoords()
+                                },
+                            )
+                            HorizontalDivider(color = BorderLight)
+                            DropdownMenuItem(
+                                text = { Text("Delete spot", color = DangerRed) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = DangerRed)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    confirmDeleteSpot = true
+                                },
+                            )
+                        }
                     }
                     IconButton(onClick = onClose) {
                         Icon(
@@ -283,209 +329,93 @@ fun SpotDetailSheetContent(
                 }
             }
 
-            detail.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = detail.title,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = SlateInk,
                 )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = ForestGreen,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable {
-                        val uri = LinkHelpers.buildGeoIntentUri(detail.lat, detail.lng, detail.title)
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                        }
-                    },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Directions,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "Directions",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = SurfaceMuted,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onStartMovePin),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MyLocation,
-                        contentDescription = null,
-                        tint = SlateInk,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "Move pin",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SlateInk,
-                    )
-                }
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = SurfaceMuted,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (detail.visits.isEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(ForestGreen),
+                    detail.locationLabel?.takeIf { it.isNotBlank() }?.let { loc ->
+                        Text(
+                            text = loc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "To explore",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = SlateMuted,
+                            text = "·",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSubtle,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (markingVisited) return@OutlinedButton
-                                markingVisited = true
-                                scope.launch {
-                                    try {
-                                        onMarkBeenHere()
-                                    } finally {
-                                        markingVisited = false
-                                    }
-                                }
-                            },
-                            enabled = !markingVisited,
+                    if (detail.visits.isEmpty()) {
+                        Text(
+                            text = "To explore",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted,
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                tint = ForestGreen,
+                                modifier = Modifier.size(14.dp),
                             )
-                            Spacer(modifier = Modifier.size(4.dp))
-                            Text(if (markingVisited) "Saving…" else "Been here")
-                        }
-                        Button(onClick = openLogVisit) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.size(4.dp))
-                            Text("Log visit")
-                        }
-                    }
-                } else {
-                    val latestDate = detail.visits.firstOrNull { !it.visitedOn.isNullOrBlank() }?.visitedOn
-                    val latestRating = detail.visits.firstOrNull { it.rating != null }?.rating
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = SpotVisited,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = if (detail.visits.size == 1) "Visited" else "Visited ${detail.visits.size}×",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                )
-                            }
-                        }
-                        latestDate?.let { d ->
                             Text(
-                                text = d,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = SlateMuted,
+                                text = if (detail.visits.size == 1) "Visited" else "Visited ${detail.visits.size}×",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = ForestGreen,
                             )
                         }
-                        latestRating?.let { r ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = null,
-                                    tint = DraftAmber,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "$r",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SlateInk,
-                                )
-                            }
-                        }
                     }
-                    TextButton(onClick = openLogVisit) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                    latestRating?.let { r ->
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateSubtle,
                         )
-                        Text("Log visit")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = DraftAmber,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "$r",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateInk,
+                            )
+                        }
                     }
                 }
+            }
+
+            detail.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateMuted,
+                )
             }
         }
 
         TrackSection(
             spotId = detail.id,
+            spotTitle = detail.title,
             tracks = detail.tracks,
             visits = detail.visits,
             activeTrackId = activeTrackId,
@@ -496,9 +426,35 @@ fun SpotDetailSheetContent(
             onDeleteTrack = onDeleteTrack,
         )
 
-        if (lists.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Lists", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+        VisitSection(
+            spotId = detail.id,
+            visits = detail.visits,
+            tracks = detail.tracks,
+            activeTrackId = activeTrackId,
+            showAddForm = showAddVisitForm,
+            markingVisited = markingVisited,
+            onShowAddFormChange = { showAddVisitForm = it },
+            onMarkBeenHere = {
+                if (markingVisited) return@VisitSection
+                markingVisited = true
+                scope.launch {
+                    try {
+                        onMarkBeenHere()
+                    } finally {
+                        markingVisited = false
+                    }
+                }
+            },
+            onSelectTrack = onSelectTrack,
+            onAddVisit = onAddVisit,
+            onUpdateVisit = onUpdateVisit,
+            onDeleteVisit = onDeleteVisit,
+        )
+
+        if (showListsSection) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = BorderLight)
+                Text("Lists", style = MaterialTheme.typography.titleMedium, color = SlateInk)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -510,7 +466,7 @@ fun SpotDetailSheetContent(
                             onClick = { onSetListMembership(list.id, !active) },
                             label = { Text(list.name) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SlateInk,
+                                selectedContainerColor = ForestGreen,
                                 selectedLabelColor = Color.White,
                             ),
                         )
@@ -519,51 +475,54 @@ fun SpotDetailSheetContent(
             }
         }
 
-        HorizontalDivider(color = BorderLight)
-
         LinkSection(
             spotId = detail.id,
             links = detail.links,
+            showAddForm = showAddLinkForm,
+            onShowAddFormChange = { showAddLinkForm = it },
             onAddLink = onAddLink,
             onUpdateLink = onUpdateLink,
             onDeleteLink = onDeleteLink,
         )
 
-        HorizontalDivider(color = BorderLight)
-
-        VisitSection(
-            spotId = detail.id,
-            visits = detail.visits,
-            tracks = detail.tracks,
-            activeTrackId = activeTrackId,
-            showAddForm = showAddVisitForm,
-            onShowAddFormChange = { showAddVisitForm = it },
-            onSelectTrack = onSelectTrack,
-            onAddVisit = onAddVisit,
-            onUpdateVisit = onUpdateVisit,
-            onDeleteVisit = onDeleteVisit,
-        )
-
-        HorizontalDivider(color = BorderLight)
-
-        TextButton(
-            onClick = { confirmDeleteSpot = true },
-            modifier = Modifier.align(Alignment.Start),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = null,
-                tint = DangerRed,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.size(6.dp))
-            Text("Delete spot", color = DangerRed)
+        if (hasQuietTriggers) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                HorizontalDivider(color = BorderLight)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showQuietTrack) {
+                        QuietActionChip(
+                            icon = Icons.Outlined.Route,
+                            label = if (uploadingTrack) "Uploading…" else "Add GPX",
+                            enabled = !uploadingTrack,
+                            onClick = onPickGpxFile,
+                        )
+                    }
+                    if (showQuietLink) {
+                        QuietActionChip(
+                            icon = Icons.Outlined.Link,
+                            label = "Add link",
+                            onClick = { showAddLinkForm = true },
+                        )
+                    }
+                    if (showQuietList) {
+                        QuietActionChip(
+                            icon = Icons.Outlined.Folder,
+                            label = "Add to list",
+                            onClick = { showListPicker = true },
+                        )
+                    }
+                }
+            }
         }
     }
 
     if (confirmDeleteSpot) {
         AlertDialog(
             onDismissRequest = { confirmDeleteSpot = false },
+            containerColor = SurfaceCanvas,
             title = { Text("Delete \"${detail.title}\"?") },
             text = {
                 Text("This permanently deletes this spot along with its GPX routes, links, and visit journal.")
@@ -584,5 +543,38 @@ fun SpotDetailSheetContent(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun QuietActionChip(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SurfaceMuted,
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = SlateMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = SlateInk,
+                maxLines = 1,
+            )
+        }
     }
 }

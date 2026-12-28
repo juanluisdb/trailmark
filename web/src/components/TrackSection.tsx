@@ -1,16 +1,5 @@
-import { useRef, useState } from 'react';
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  Check,
-  Download,
-  Mountain,
-  Pencil,
-  Plus,
-  Route,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { useState } from 'react';
+import { Check, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api, downloadTrackGpxBlob, trackDownloadUrl, uploadTrackGpx } from '../api/client';
@@ -20,9 +9,13 @@ import { ElevationChart } from './ElevationChart';
 
 interface TrackSectionProps {
   spotId: string;
+  spotTitle: string;
   tracks: ReadonlyArray<SpotTrack>;
   visits: ReadonlyArray<Visit>;
   activeTrackId: string | null;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  uploading: boolean;
+  onUploadingChange: (busy: boolean) => void;
   onSelectTrack: (trackId: string) => void;
   onHoverPoint: (point: TrackPoint | null) => void;
   onChanged: () => Promise<void>;
@@ -31,16 +24,18 @@ interface TrackSectionProps {
 
 export function TrackSection({
   spotId,
+  spotTitle,
   tracks,
   visits,
   activeTrackId,
+  fileInputRef,
+  uploading,
+  onUploadingChange,
   onSelectTrack,
   onHoverPoint,
   onChanged,
   onError,
 }: TrackSectionProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -63,7 +58,7 @@ export function TrackSection({
       onError('GPX file exceeds the 10 MB limit.');
       return;
     }
-    setUploading(true);
+    onUploadingChange(true);
     try {
       const { data, response } = await uploadTrackGpx(spotId, file, { filename: file.name });
       if (response.status === 409) {
@@ -80,7 +75,7 @@ export function TrackSection({
     } catch {
       onError('Network error while uploading GPX.');
     } finally {
-      setUploading(false);
+      onUploadingChange(false);
     }
   };
 
@@ -182,8 +177,12 @@ export function TrackSection({
     }
   };
 
+  const showVisibleTrackName =
+    activeTrack !== null &&
+    (tracks.length > 1 || activeTrack.name.trim().toLowerCase() !== spotTitle.trim().toLowerCase());
+
   return (
-    <section className="mt-4" aria-label="GPX routes">
+    <section aria-label="GPX routes">
       <input
         ref={fileInputRef}
         type="file"
@@ -198,35 +197,10 @@ export function TrackSection({
         }}
       />
 
-      {!activeTrack ? (
-        <button
-          type="button"
-          disabled={uploading}
-          onClick={() => fileInputRef.current?.click()}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#D4D4CE] bg-[#F7F7F5]/70 px-3 py-2 text-xs font-medium text-[#52525B] transition-[transform,border-color,background-color,color] duration-150 ease-[var(--ease-out)] hover:border-[#1F5E3B]/40 hover:bg-[#EBF3EE]/50 hover:text-[#1F5E3B] active:scale-[0.98] disabled:opacity-60"
-        >
-          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-          {uploading ? 'Uploading GPX…' : 'Attach GPX route'}
-        </button>
-      ) : (
-        <div className="card-enter-animated rounded-xl border border-[#1F5E3B]/15 bg-[#F4F8F5] p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-[#14532D]">
-              <Route className="h-3.5 w-3.5" aria-hidden="true" />
-              {tracks.length === 1 ? 'GPX Route' : `GPX Routes (${tracks.length})`}
-            </span>
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white/80 active:scale-[0.97] disabled:opacity-60"
-            >
-              <Plus className="h-3 w-3" /> {uploading ? 'Uploading…' : 'Add GPX'}
-            </button>
-          </div>
-
+      {activeTrack && (
+        <div className="mt-4 border-t border-rule pt-4">
           {tracks.length > 1 && (
-            <div className="mt-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Track variants">
+            <div className="mb-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Track variants">
               {tracks.map((track) => {
                 const selected = track.id === activeTrack.id;
                 const trackVisits = visitCountByTrack.get(track.id) ?? 0;
@@ -241,20 +215,18 @@ export function TrackSection({
                       onHoverPoint(null);
                       onSelectTrack(track.id);
                     }}
-                    className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
-                      selected
-                        ? 'bg-[#1F5E3B] text-white'
-                        : 'bg-white text-[#52525B] hover:text-[#18181B]'
+                    className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
+                      selected ? 'bg-pine text-white' : 'bg-fog text-muted hover:text-ink'
                     }`}
                   >
                     {trackVisits > 0 && (
                       <Check
-                        className={`h-3 w-3 shrink-0 ${selected ? 'text-white' : 'text-[#1F5E3B]'}`}
+                        className={`h-3 w-3 shrink-0 ${selected ? 'text-white' : 'text-pine'}`}
                         aria-label={trackVisits === 1 ? 'Hiked' : `Hiked ${trackVisits} times`}
                       />
                     )}
                     <span className="max-w-[170px] truncate">{track.name}</span>
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-80">
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-80">
                       {formatDistance(track.distance_m)}
                     </span>
                   </button>
@@ -263,10 +235,48 @@ export function TrackSection({
             </div>
           )}
 
+          <div className="grid grid-cols-3 divide-x divide-rule pb-3 tabular-nums">
+            <div className="pr-3">
+              <span className="block text-[11px] font-medium text-subtle">Distance</span>
+              <span className="mt-0.5 block text-lg font-semibold tracking-tight text-ink">
+                {formatDistance(activeTrack.distance_m)}
+              </span>
+            </div>
+            <div className="px-3">
+              <span className="block text-[11px] font-medium text-subtle">Ascent</span>
+              <span className="mt-0.5 block text-lg font-semibold tracking-tight text-ink">
+                {activeTrack.elevation_gain_m !== null && activeTrack.elevation_gain_m !== undefined
+                  ? `+${formatElevation(activeTrack.elevation_gain_m)}`
+                  : '—'}
+              </span>
+            </div>
+            <div className="pl-3">
+              <span className="block text-[11px] font-medium text-subtle">
+                {activeTrack.max_ele_m !== null && activeTrack.max_ele_m !== undefined
+                  ? 'High point'
+                  : 'Loss'}
+              </span>
+              <span className="mt-0.5 block text-lg font-semibold tracking-tight text-ink">
+                {activeTrack.max_ele_m !== null && activeTrack.max_ele_m !== undefined
+                  ? formatElevation(activeTrack.max_ele_m)
+                  : activeTrack.elevation_loss_m !== null &&
+                      activeTrack.elevation_loss_m !== undefined
+                    ? `-${formatElevation(activeTrack.elevation_loss_m)}`
+                    : '—'}
+              </span>
+            </div>
+          </div>
+
+          <ElevationChart
+            key={activeTrack.id}
+            points={activeTrack.detail_points}
+            onHoverPoint={onHoverPoint}
+          />
+
           {editingId === activeTrack.id ? (
             <form
               onSubmit={(e) => void handleRename(e, activeTrack)}
-              className="mt-2 flex items-center gap-1.5"
+              className="mt-2.5 flex items-center gap-1.5"
             >
               <label htmlFor="rename-track" className="sr-only">
                 Track name
@@ -277,19 +287,19 @@ export function TrackSection({
                 required
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-[#E5E5E0] bg-white px-2.5 py-1 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-2.5 py-1.5 text-xs text-ink focus:border-pine focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={savingName}
-                className="rounded-lg bg-[#1F5E3B] px-2.5 py-1 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
+                className="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => setEditingId(null)}
-                className="rounded-lg bg-white px-2 py-1 text-xs text-[#52525B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97]"
+                className="rounded-lg bg-fog px-2.5 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               >
                 Cancel
               </button>
@@ -297,13 +307,17 @@ export function TrackSection({
           ) : (
             <div className="mt-2 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-[#18181B]">{activeTrack.name}</p>
-                <p className="truncate text-[10px] text-[#71717A]">
+                {showVisibleTrackName ? (
+                  <p className="truncate text-xs font-medium text-ink">{activeTrack.name}</p>
+                ) : (
+                  <span className="sr-only">{activeTrack.name}</span>
+                )}
+                <p className="truncate text-xs text-subtle">
                   {activeTrack.is_loop ? 'Loop' : 'Point-to-point'}
                   {activeTrack.waypoints.length > 0 &&
                     ` · ${activeTrack.waypoints.length} ${activeTrack.waypoints.length === 1 ? 'waypoint' : 'waypoints'}`}
                   {activeTrackVisits > 0 && (
-                    <span className="font-medium text-[#1F5E3B]">
+                    <span className="font-medium text-pine">
                       {activeTrackVisits === 1 ? ' · Hiked' : ` · Hiked ${activeTrackVisits}×`}
                     </span>
                   )}
@@ -315,7 +329,7 @@ export function TrackSection({
                   download={activeTrack.filename}
                   title="Download original .gpx"
                   aria-label={`Download ${activeTrack.filename}`}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white active:scale-[0.95]"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-fog hover:text-pine active:scale-[0.95]"
                 >
                   <Download className="h-3.5 w-3.5" />
                 </a>
@@ -327,7 +341,7 @@ export function TrackSection({
                     setEditName(activeTrack.name);
                     setEditingId(activeTrack.id);
                   }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#52525B] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-white hover:text-[#18181B] active:scale-[0.95]"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-fog hover:text-ink active:scale-[0.95]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
@@ -337,61 +351,21 @@ export function TrackSection({
                   title="Remove track"
                   aria-label={`Remove ${activeTrack.name}`}
                   onClick={() => void handleDelete(activeTrack)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#B91C1C] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-white active:scale-[0.95] disabled:opacity-50"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] hover:bg-red-50 hover:text-danger active:scale-[0.95] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="ml-0.5 inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-pine transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-fog active:scale-[0.97] disabled:opacity-60"
+                >
+                  <Plus className="h-3.5 w-3.5" /> {uploading ? 'Uploading…' : 'Add GPX'}
                 </button>
               </div>
             </div>
           )}
-
-          <div className="mt-2 grid grid-cols-3 gap-1.5 font-mono tabular-nums">
-            <div className="rounded-lg bg-white px-2 py-1.5">
-              <span className="block font-sans text-[10px] text-[#71717A]">Distance</span>
-              <span className="text-xs font-semibold text-[#18181B]">
-                {formatDistance(activeTrack.distance_m)}
-              </span>
-            </div>
-            <div className="rounded-lg bg-white px-2 py-1.5">
-              <span className="flex items-center gap-0.5 font-sans text-[10px] text-[#71717A]">
-                <ArrowUpRight className="h-2.5 w-2.5 text-[#1F5E3B]" /> Gain
-              </span>
-              <span className="text-xs font-semibold text-[#18181B]">
-                {activeTrack.elevation_gain_m !== null && activeTrack.elevation_gain_m !== undefined
-                  ? `+${formatElevation(activeTrack.elevation_gain_m)}`
-                  : '—'}
-              </span>
-            </div>
-            <div className="rounded-lg bg-white px-2 py-1.5">
-              <span className="flex items-center gap-0.5 font-sans text-[10px] text-[#71717A]">
-                {activeTrack.max_ele_m !== null && activeTrack.max_ele_m !== undefined ? (
-                  <>
-                    <Mountain className="h-2.5 w-2.5 text-[#52525B]" /> Max ele
-                  </>
-                ) : (
-                  <>
-                    <ArrowDownRight className="h-2.5 w-2.5 text-[#52525B]" /> Loss
-                  </>
-                )}
-              </span>
-              <span className="text-xs font-semibold text-[#18181B]">
-                {activeTrack.max_ele_m !== null && activeTrack.max_ele_m !== undefined
-                  ? formatElevation(activeTrack.max_ele_m)
-                  : activeTrack.elevation_loss_m !== null &&
-                      activeTrack.elevation_loss_m !== undefined
-                    ? `-${formatElevation(activeTrack.elevation_loss_m)}`
-                    : '—'}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-2">
-            <ElevationChart
-              key={activeTrack.id}
-              points={activeTrack.detail_points}
-              onHoverPoint={onHoverPoint}
-            />
-          </div>
         </div>
       )}
     </section>

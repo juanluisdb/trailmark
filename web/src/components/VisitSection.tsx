@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Calendar, Check, Pencil, Plus, Route, Star, Trash2, X } from 'lucide-react';
+import { Check, Pencil, Plus, Route, Star, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { api } from '../api/client';
@@ -75,10 +75,10 @@ function VisitForm({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="card-enter-animated space-y-2.5 rounded-xl bg-[#F7F7F5] p-3"
+      className="card-enter-animated space-y-2.5 rounded-xl bg-fog p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={dateId} className="text-xs font-medium text-[#52525B]">
+        <label htmlFor={dateId} className="text-xs font-medium text-muted">
           Date
         </label>
         <div className="flex items-center gap-1.5">
@@ -87,7 +87,7 @@ function VisitForm({
             type="date"
             value={visitedOn}
             onChange={(e) => setVisitedOn(e.target.value)}
-            className="rounded-lg border border-[#E5E5E0] bg-white px-2 py-1 text-xs tabular-nums text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+            className="rounded-lg border border-rule bg-paper px-2 py-1 text-xs tabular-nums text-ink focus:border-pine focus:outline-none"
           />
           {visitedOn ? (
             <button
@@ -95,7 +95,7 @@ function VisitForm({
               onClick={() => setVisitedOn('')}
               title="Clear date"
               aria-label="Clear date"
-              className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white hover:text-[#18181B]"
+              className="rounded-md p-1 text-subtle transition-colors hover:bg-paper hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -103,7 +103,7 @@ function VisitForm({
             <button
               type="button"
               onClick={() => setVisitedOn(todayIso())}
-              className="rounded-md bg-white px-2 py-1 text-[11px] font-medium text-[#52525B] transition-transform hover:text-[#18181B] active:scale-[0.97]"
+              className="rounded-md bg-paper px-2 py-1 text-[11px] font-medium text-muted transition-transform hover:text-ink active:scale-[0.97]"
             >
               Today
             </button>
@@ -113,15 +113,15 @@ function VisitForm({
 
       {singleTrack && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[#52525B]">Route</span>
+          <span className="text-xs font-medium text-muted">Route</span>
           <button
             type="button"
             onClick={() => setTrackId((cur) => (cur ? null : singleTrack.id))}
             aria-pressed={trackId === singleTrack.id}
             className={`inline-flex max-w-[210px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
               trackId === singleTrack.id
-                ? 'bg-[#1F5E3B] text-white'
-                : 'border border-[#E5E5E0] bg-white text-[#52525B]'
+                ? 'bg-pine text-white'
+                : 'border border-rule bg-paper text-muted'
             }`}
           >
             <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -134,7 +134,7 @@ function VisitForm({
 
       {tracks.length > 1 && (
         <div className="space-y-1.5">
-          <span className="block text-xs font-medium text-[#52525B]">Route hiked</span>
+          <span className="block text-xs font-medium text-muted">Route hiked</span>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Route hiked">
             {tracks.map((track) => {
               const selected = trackId === track.id;
@@ -146,8 +146,8 @@ function VisitForm({
                   onClick={() => setTrackId(track.id)}
                   className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
                     selected
-                      ? 'bg-[#1F5E3B] text-white'
-                      : 'border border-[#E5E5E0] bg-white text-[#52525B] hover:text-[#18181B]'
+                      ? 'bg-pine text-white'
+                      : 'border border-rule bg-paper text-muted hover:text-ink'
                   }`}
                 >
                   <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -161,8 +161,8 @@ function VisitForm({
               onClick={() => setTrackId(null)}
               className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-[transform,background-color,color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] ${
                 trackId === null
-                  ? 'bg-[#334155] text-white'
-                  : 'border border-[#E5E5E0] bg-white text-[#52525B] hover:text-[#18181B]'
+                  ? 'bg-ink text-white'
+                  : 'border border-rule bg-paper text-muted hover:text-ink'
               }`}
             >
               Place only
@@ -172,7 +172,7 @@ function VisitForm({
       )}
 
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-[#52525B]">Rating</span>
+        <span className="text-xs font-medium text-muted">Rating</span>
         <div className="flex items-center gap-1" role="group" aria-label="Rating 1 to 5">
           {[1, 2, 3, 4, 5].map((n) => (
             <button
@@ -181,13 +181,11 @@ function VisitForm({
               onClick={() => setRating((prev) => (prev === n ? null : n))}
               aria-label={`${n} star${n > 1 ? 's' : ''}`}
               aria-pressed={rating !== null && n <= rating}
-              className="rounded p-1 transition-transform hover:bg-white active:scale-[0.92]"
+              className="rounded p-1 transition-transform hover:bg-paper active:scale-[0.92]"
             >
               <Star
                 className={`h-4 w-4 ${
-                  rating !== null && n <= rating
-                    ? 'fill-amber-500 text-amber-500'
-                    : 'text-[#A1A1AA]'
+                  rating !== null && n <= rating ? 'fill-amber text-amber' : 'text-subtle'
                 }`}
               />
             </button>
@@ -204,21 +202,21 @@ function VisitForm({
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
         placeholder="Conditions, highlights, what you loved…"
-        className="w-full resize-none rounded-lg border border-[#E5E5E0] bg-white px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+        className="w-full resize-none rounded-lg border border-rule bg-paper px-2.5 py-2 text-sm text-ink placeholder:text-subtle focus:border-pine focus:outline-none"
       />
 
       <div className="flex gap-2">
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-[#1F5E3B] px-3 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
+          className="rounded-lg bg-pine px-3 py-1.5 text-xs font-medium text-white transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.97] disabled:opacity-60"
         >
           {submitting ? submittingLabel : submitLabel}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg px-2.5 py-1.5 text-xs text-[#52525B] transition-colors hover:bg-white"
+          className="rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-paper"
         >
           Cancel
         </button>
@@ -233,7 +231,9 @@ interface VisitSectionProps {
   tracks: ReadonlyArray<SpotTrack>;
   activeTrackId: string | null;
   adding: boolean;
+  markingVisited: boolean;
   onAddingChange: (open: boolean) => void;
+  onBeenHere: () => void;
   onSelectTrack: (trackId: string) => void;
   onChanged: () => Promise<void>;
   onError: (msg: string) => void;
@@ -245,7 +245,9 @@ export function VisitSection({
   tracks,
   activeTrackId,
   adding,
+  markingVisited,
   onAddingChange,
+  onBeenHere,
   onSelectTrack,
   onChanged,
   onError,
@@ -336,23 +338,33 @@ export function VisitSection({
   };
 
   return (
-    <section className="mt-5 border-t border-[#E5E5E0] pt-4" aria-label="Visit journal">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
-          <Calendar className="h-3.5 w-3.5 text-[#52525B]" aria-hidden="true" />
-          Visit journal ({visits.length})
-        </span>
-        <button
-          type="button"
-          onClick={() => onAddingChange(!adding)}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#F7F7F5] active:scale-[0.97]"
-        >
-          <Plus className="h-3.5 w-3.5" /> Log visit
-        </button>
+    <section className="mt-5 border-t border-rule pt-4" aria-label="Visit journal">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold tracking-tight text-ink">Journal</h3>
+        <div className="flex items-center gap-1.5">
+          {visits.length === 0 && (
+            <button
+              type="button"
+              disabled={markingVisited}
+              onClick={onBeenHere}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-fog px-2.5 text-xs font-medium text-ink transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-pine-soft hover:text-pine active:scale-[0.97] disabled:opacity-60"
+            >
+              <Check className="h-3.5 w-3.5 text-pine" aria-hidden="true" />
+              {markingVisited ? 'Saving…' : 'Been here'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onAddingChange(!adding)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg bg-pine px-2.5 text-xs font-medium text-white transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-pine-dark active:scale-[0.97]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Log visit
+          </button>
+        </div>
       </div>
 
       {adding && (
-        <div className="mb-3">
+        <div className="mt-3">
           <VisitForm
             tracks={tracks}
             initialTrackId={defaultTrackId}
@@ -364,16 +376,12 @@ export function VisitSection({
         </div>
       )}
 
-      {visits.length === 0 ? (
-        <p className="text-xs text-[#71717A]">
-          No visits yet. Tap “Been here” above or log a visit with notes and a rating.
-        </p>
-      ) : (
-        <ul className="space-y-2">
+      {visits.length > 0 && (
+        <ul className="mt-3 divide-y divide-rule">
           {visits.map((visit) => {
             if (editingId === visit.id) {
               return (
-                <li key={visit.id}>
+                <li key={visit.id} className="py-3 first:pt-0">
                   <VisitForm
                     tracks={tracks}
                     initialDate={visit.visited_on ?? null}
@@ -393,23 +401,33 @@ export function VisitSection({
             const dateLabel = visit.visited_on ?? 'Visited';
 
             return (
-              <li key={visit.id} className="rounded-xl border border-[#E5E5E0] bg-white p-3">
+              <li key={visit.id} className="py-3 first:pt-0 last:pb-0">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 font-mono text-xs font-medium tabular-nums text-[#18181B]">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-muted">
                       {!visit.visited_on && (
-                        <Check className="h-3 w-3 text-[#334155]" aria-hidden="true" />
+                        <Check className="h-3.5 w-3.5 text-pine" aria-hidden="true" />
                       )}
                       {dateLabel}
                     </span>
                     {visit.rating !== null && visit.rating !== undefined && (
                       <span
-                        className="inline-flex items-center gap-0.5 text-xs font-medium tabular-nums text-amber-700"
+                        className="inline-flex items-center gap-0.5 text-xs font-medium tabular-nums text-amber-800"
                         aria-label={`Rated ${visit.rating} out of 5`}
                       >
-                        <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                        <Star className="h-3 w-3 fill-amber text-amber" />
                         {visit.rating}/5
                       </span>
+                    )}
+                    {linkedTrack && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectTrack(linkedTrack.id)}
+                        className="inline-flex max-w-[180px] items-center gap-1 rounded-full bg-fog px-2 py-0.5 text-[11px] font-medium text-pine transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-pine-soft active:scale-[0.97]"
+                      >
+                        <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{linkedTrack.name}</span>
+                      </button>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -417,7 +435,7 @@ export function VisitSection({
                       type="button"
                       onClick={() => setEditingId(visit.id)}
                       aria-label={`Edit visit ${dateLabel}`}
-                      className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-[#F7F7F5] hover:text-[#18181B]"
+                      className="rounded-md p-1.5 text-subtle transition-colors hover:bg-fog hover:text-ink"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -425,24 +443,14 @@ export function VisitSection({
                       type="button"
                       onClick={() => void handleDelete(visit)}
                       aria-label={`Delete visit ${dateLabel}`}
-                      className="rounded p-1.5 text-[#52525B] transition-colors hover:bg-red-50 hover:text-[#B91C1C]"
+                      className="rounded-md p-1.5 text-subtle transition-colors hover:bg-red-50 hover:text-danger"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
-                {linkedTrack && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectTrack(linkedTrack.id)}
-                    className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-[#EBF3EE] px-2 py-0.5 text-[11px] font-medium text-[#1F5E3B] transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-[#DCECE2] active:scale-[0.97]"
-                  >
-                    <Route className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{linkedTrack.name}</span>
-                  </button>
-                )}
                 {visit.notes && (
-                  <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#52525B]">
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink">
                     {visit.notes}
                   </p>
                 )}

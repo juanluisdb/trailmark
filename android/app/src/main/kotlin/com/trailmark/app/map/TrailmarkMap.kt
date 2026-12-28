@@ -19,8 +19,9 @@ import com.trailmark.app.data.SpotSummary
 import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.TrackBBox
 import com.trailmark.app.ui.theme.DraftAmber
-import com.trailmark.app.ui.theme.SpotUnvisited
-import com.trailmark.app.ui.theme.SpotVisited
+import com.trailmark.app.ui.theme.ForestGreen
+import com.trailmark.app.ui.theme.SurfaceCanvas
+import com.trailmark.app.ui.theme.TrailRust
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -74,7 +75,6 @@ private const val ACTIVE_TRACK_CASING_LAYER_ID = "trailmark-active-track-casing"
 private const val ACTIVE_TRACK_LAYER_ID = "trailmark-active-track"
 private const val TRACK_ENDPOINTS_LAYER_ID = "trailmark-track-endpoints"
 private const val TRACK_WAYPOINTS_LAYER_ID = "trailmark-track-waypoints"
-private const val SPOTS_TRACK_RING_LAYER_ID = "trailmark-spots-track-ring"
 private const val SPOTS_LAYER_ID = "trailmark-spots-circle"
 private const val SELECTED_RING_LAYER_ID = "trailmark-selected-ring"
 private const val DRAFT_TRACK_CASING_LAYER_ID = "trailmark-draft-track-casing"
@@ -214,7 +214,7 @@ fun TrailmarkMap(
             LineLayer(
                 id = ALL_TRACKS_CASING_LAYER_ID,
                 source = allTracksSource,
-                color = const(Color.White),
+                color = const(SurfaceCanvas),
                 width = const(5.dp),
                 opacity = const(0.85f),
             )
@@ -222,11 +222,11 @@ fun TrailmarkMap(
                 id = ALL_TRACKS_LAYER_ID,
                 source = allTracksSource,
                 color = switch(
-                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
-                    fallback = const(SpotUnvisited),
+                    condition(Feature.get("visited").eq(const(true)), const(ForestGreen)),
+                    fallback = const(TrailRust),
                 ),
                 width = const(3.dp),
-                opacity = const(0.9f),
+                opacity = const(0.88f),
                 onClick = { features ->
                     val id = (features.firstOrNull()?.properties?.get("spot_id") as? JsonPrimitive)?.contentOrNull
                     if (id != null && !currentIsMovingPin) {
@@ -265,15 +265,15 @@ fun TrailmarkMap(
             LineLayer(
                 id = ACTIVE_TRACK_CASING_LAYER_ID,
                 source = activeTrackSource,
-                color = const(Color.White),
-                width = const(6.5.dp),
+                color = const(SurfaceCanvas),
+                width = const(7.dp),
                 opacity = const(0.95f),
             )
             LineLayer(
                 id = ACTIVE_TRACK_LAYER_ID,
                 source = activeTrackSource,
-                color = const(SpotUnvisited),
-                width = const(3.75.dp),
+                color = const(TrailRust),
+                width = const(4.dp),
                 opacity = const(0.98f),
             )
 
@@ -344,37 +344,27 @@ fun TrailmarkMap(
                 id = SELECTED_RING_LAYER_ID,
                 source = spotsSource,
                 filter = Feature.get("selected").eq(const(true)),
-                radius = const(15.dp),
-                color = const(Color(0x33166534)),
-                strokeColor = const(SpotUnvisited),
+                radius = const(16.dp),
+                color = const(Color(0x33184D3E)),
+                strokeColor = const(ForestGreen),
                 strokeWidth = const(2.dp),
-            )
-
-            CircleLayer(
-                id = SPOTS_TRACK_RING_LAYER_ID,
-                source = spotsSource,
-                filter = Feature.get("has_track").eq(const(true)),
-                radius = const(12.dp),
-                color = const(Color.Transparent),
-                strokeColor = switch(
-                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
-                    fallback = const(SpotUnvisited),
-                ),
-                strokeWidth = const(1.75.dp),
             )
 
             CircleLayer(
                 id = SPOTS_LAYER_ID,
                 source = spotsSource,
                 radius = switch(
-                    condition(Feature.get("selected").eq(const(true)), const(10.dp)),
-                    fallback = const(8.5.dp),
+                    condition(Feature.get("selected").eq(const(true)), const(10.5.dp)),
+                    fallback = const(9.dp),
                 ),
                 color = switch(
-                    condition(Feature.get("visited").eq(const(true)), const(SpotVisited)),
-                    fallback = const(SpotUnvisited),
+                    condition(Feature.get("visited").eq(const(true)), const(ForestGreen)),
+                    fallback = const(SurfaceCanvas),
                 ),
-                strokeColor = const(Color.White),
+                strokeColor = switch(
+                    condition(Feature.get("visited").eq(const(true)), const(SurfaceCanvas)),
+                    fallback = const(ForestGreen),
+                ),
                 strokeWidth = const(2.5.dp),
                 onClick = { features ->
                     val id = (features.firstOrNull()?.properties?.get("id") as? JsonPrimitive)?.contentOrNull

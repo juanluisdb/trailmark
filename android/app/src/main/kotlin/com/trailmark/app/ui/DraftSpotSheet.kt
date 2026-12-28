@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -47,21 +48,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.trailmark.app.data.SpotSummary
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.domain.LinkHelpers
 import com.trailmark.app.domain.NearbySpots
 import com.trailmark.app.ui.theme.BorderLight
 import com.trailmark.app.ui.theme.ForestGreen
-import com.trailmark.app.ui.theme.ForestGreenDark
-import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import com.trailmark.app.ui.theme.SurfaceCanvas
 import com.trailmark.app.ui.theme.SurfaceMuted
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DraftSpotSheetContent(
     draft: DraftSpot,
@@ -110,6 +112,11 @@ fun DraftSpotSheetContent(
         }
     }
 
+    val effectiveTitle = (pendingSave?.payload?.title ?: title).trim()
+    val heroHeading = effectiveTitle.ifEmpty {
+        draft.initialGpx?.preview?.name?.takeIf { it.isNotBlank() } ?: "New spot"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -123,80 +130,85 @@ fun DraftSpotSheetContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = if (draft.initialGpx != null) "Import GPX route" else "New spot",
+                    text = if (draft.initialGpx != null) "GPX ROUTE" else "NEW SPOT",
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 0.8.sp,
+                    color = SlateSubtle,
+                )
+                Text(
+                    text = heroHeading,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
                     color = SlateInk,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = if (pendingSave != null) {
                     pendingSave.payload.locationLabel
                 } else {
                     draft.locationLabel ?: if (draft.isResolvingPlace) "Looking up place…" else null
                 }
-                subtitle?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 Text(
-                    text = String.format(Locale.US, "%.5f, %.5f", draft.coords.lat, draft.coords.lng),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = SlateSubtle,
+                    text = subtitle ?: String.format(Locale.US, "%.5f, %.5f", draft.coords.lat, draft.coords.lng),
+                    style = if (subtitle != null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
+                    fontFamily = if (subtitle != null) FontFamily.SansSerif else FontFamily.Monospace,
+                    color = SlateMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(onClick = onCancel, enabled = !isSubmitting) {
-                Icon(imageVector = Icons.Outlined.Close, contentDescription = "Close draft")
+                Icon(imageVector = Icons.Outlined.Close, contentDescription = "Close draft", tint = SlateMuted)
             }
         }
 
         draft.initialGpx?.let { gpx ->
             val p = gpx.preview
-            val stats = buildString {
-                append(if (p.isLoop) "Loop" else "Point-to-point")
-                append(" · ${formatTrackDistance(p.distanceM)}")
-                p.elevationGainM?.let { append(" · +${formatTrackElevation(it)}") }
-                if (p.waypoints.isNotEmpty()) {
-                    append(" · ${p.waypoints.size} wpts")
-                }
-            }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = ForestGreenSoft,
+                color = SurfaceMuted,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
+                FlowRow(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Route,
-                        contentDescription = null,
-                        tint = ForestGreenDark,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SurfaceCanvas,
+                    ) {
                         Text(
-                            text = gpx.filename,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ForestGreenDark,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = if (p.isLoop) "Loop" else "Point-to-point",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ForestGreen,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
+                    }
+                    Text(
+                        text = formatTrackDistance(p.distanceM),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = SlateInk,
+                    )
+                    p.elevationGainM?.let { gain ->
                         Text(
-                            text = stats,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            text = "+${formatTrackElevation(gain)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = SlateInk,
+                        )
+                    }
+                    if (p.waypoints.isNotEmpty()) {
+                        Text(
+                            text = "${p.waypoints.size} ${if (p.waypoints.size == 1) "waypoint" else "waypoints"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted,
                         )
                     }
                 }
@@ -207,34 +219,28 @@ fun DraftSpotSheetContent(
             val display = remember(seed) { LinkHelpers.formatDisplay(seed.url, seed.title) }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = ForestGreenSoft,
+                color = SurfaceMuted,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Link,
                         contentDescription = null,
                         tint = ForestGreen,
+                        modifier = Modifier.size(18.dp),
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Link will be attached",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ForestGreen,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = display.primary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = display.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -242,7 +248,7 @@ fun DraftSpotSheetContent(
         if (nearbySpots.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = if (draft.initialGpx != null) "Attach route to a nearby spot" else "Attach link to a nearby spot",
+                    text = "Attach to nearby spot",
                     style = MaterialTheme.typography.labelMedium,
                     color = SlateMuted,
                 )
@@ -338,33 +344,30 @@ fun DraftSpotSheetContent(
             enabled = canEdit,
             onValueChange = { title = it },
             label = { Text("Name") },
-            placeholder = { Text("e.g. Pedraforca, Estany de Banyoles") },
+            placeholder = { Text("e.g. Pedraforca") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
 
         if (lists.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Lists", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    lists.forEach { list ->
-                        val picked = list.id in (pendingSave?.payload?.listIds ?: selectedLists)
-                        FilterChip(
-                            enabled = canEdit,
-                            selected = picked,
-                            onClick = {
-                                selectedLists = if (picked) selectedLists - list.id else selectedLists + list.id
-                            },
-                            label = { Text(list.name) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SlateInk,
-                                selectedLabelColor = Color.White,
-                            ),
-                        )
-                    }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                lists.forEach { list ->
+                    val picked = list.id in (pendingSave?.payload?.listIds ?: selectedLists)
+                    FilterChip(
+                        enabled = canEdit,
+                        selected = picked,
+                        onClick = {
+                            selectedLists = if (picked) selectedLists - list.id else selectedLists + list.id
+                        },
+                        label = { Text(list.name) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ForestGreen,
+                            selectedLabelColor = Color.White,
+                        ),
+                    )
                 }
             }
         }
@@ -373,14 +376,14 @@ fun DraftSpotSheetContent(
             value = if (pendingSave == null) summary else pendingSave.payload.summary.orEmpty(),
             enabled = canEdit,
             onValueChange = { summary = it },
-            label = { Text("Note (optional)") },
-            placeholder = { Text("Why you saved it, best season, access tips…") },
+            label = { Text("Note") },
+            placeholder = { Text("Why you saved it…") },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -391,7 +394,7 @@ fun DraftSpotSheetContent(
                 enabled = !isSubmitting,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Cancel")
+                Text("Cancel", maxLines = 1)
             }
             Button(
                 onClick = {
@@ -409,12 +412,13 @@ fun DraftSpotSheetContent(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
-                    when {
+                    text = when {
                         isSubmitting -> "Saving…"
                         pendingSave != null -> "Retry save"
-                        draft.initialGpx != null -> "Save as new hike"
+                        draft.initialGpx != null -> "Save hike"
                         else -> "Save spot"
                     },
+                    maxLines = 1,
                 )
             }
         }
@@ -426,7 +430,7 @@ fun DraftSpotSheetContent(
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
                 Text(
-                    text = if (showAllSpotsPicker) "Hide existing spots" else "Or attach to an existing spot…",
+                    text = if (showAllSpotsPicker) "Hide existing spots" else "Attach to existing spot…",
                     color = SlateMuted,
                 )
             }
@@ -436,7 +440,7 @@ fun DraftSpotSheetContent(
                         value = spotQuery,
                         enabled = !isSubmitting,
                         onValueChange = { spotQuery = it },
-                        placeholder = { Text("Filter your spots…") },
+                        placeholder = { Text("Filter spots…") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.Search,

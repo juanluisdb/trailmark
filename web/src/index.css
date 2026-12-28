@@ -1,11 +1,30 @@
 @import 'tailwindcss';
 
+@theme {
+  --color-paper: #fffef9;
+  --color-canvas: #f6f4ec;
+  --color-fog: #eff2e9;
+  --color-ink: #192f27;
+  --color-muted: #5a6760;
+  --color-subtle: #78847d;
+  --color-rule: #e3e5db;
+  --color-pine: #184d3e;
+  --color-pine-dark: #113a2e;
+  --color-pine-soft: #e5f0eb;
+  --color-rust: #c24b28;
+  --color-amber: #d97706;
+  --color-danger: #b91c1c;
+}
+
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --shadow-border:
-    0 0 0 1px rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.06), 0 2px 4px 0 rgb(0 0 0 / 0.04);
-  --shadow-panel: 0 0 0 1px rgb(0 0 0 / 0.08), 0 8px 24px -6px rgb(0 0 0 / 0.14);
+    0 0 0 1px rgb(25 47 39 / 0.08), 0 1px 2px -1px rgb(25 47 39 / 0.06),
+    0 2px 4px 0 rgb(25 47 39 / 0.04);
+  --shadow-panel:
+    0 0 0 1px rgb(25 47 39 / 0.09), 0 3px 8px -2px rgb(25 47 39 / 0.1),
+    0 12px 32px -10px rgb(25 47 39 / 0.22);
 }
 
 html {
@@ -28,6 +47,10 @@ button,
 a,
 [role='button'] {
   touch-action: manipulation;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
 }
 
 button,
@@ -155,13 +178,14 @@ button,
 .trailmark-pin-tooltip .maplibregl-popup-content {
   border-radius: 10px;
   padding: 6px 10px;
-  background: rgb(255 255 255 / 0.96);
+  background: rgb(255 254 249 / 0.96);
+  color: var(--color-ink);
   box-shadow: var(--shadow-panel);
   pointer-events: none;
 }
 
 .trailmark-pin-tooltip .maplibregl-popup-tip {
-  border-top-color: rgb(255 255 255 / 0.96);
+  border-top-color: rgb(255 254 249 / 0.96);
 }
 
 @media (min-width: 768px) {

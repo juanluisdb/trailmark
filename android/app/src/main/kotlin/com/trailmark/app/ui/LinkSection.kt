@@ -20,10 +20,10 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,9 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.trailmark.app.data.SpotLink
 import com.trailmark.app.domain.LinkHelpers
-import com.trailmark.app.ui.theme.DangerRed
+import com.trailmark.app.ui.theme.BorderLight
 import com.trailmark.app.ui.theme.ForestGreen
-import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
@@ -62,40 +61,33 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 fun LinkSection(
     spotId: String,
     links: List<SpotLink>,
+    showAddForm: Boolean,
+    onShowAddFormChange: (Boolean) -> Unit,
     onAddLink: suspend (url: String, title: String?, labels: List<String>) -> Boolean,
     onUpdateLink: suspend (linkId: String, url: String, title: String?, labels: List<String>) -> Boolean,
     onDeleteLink: (SpotLink) -> Unit,
 ) {
     val context = LocalContext.current
-    var showAddForm by remember(spotId) { mutableStateOf(false) }
     var editingLinkId by remember(spotId) { mutableStateOf<String?>(null) }
 
+    if (links.isEmpty() && !showAddForm) return
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider(color = BorderLight)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Link,
-                    contentDescription = null,
-                    tint = SlateMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Links (${links.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SlateInk,
-                )
-            }
+            Text(
+                text = "Links",
+                style = MaterialTheme.typography.titleMedium,
+                color = SlateInk,
+            )
             TextButton(onClick = {
                 editingLinkId = null
-                showAddForm = !showAddForm
+                onShowAddFormChange(!showAddForm)
             }) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
@@ -115,22 +107,17 @@ fun LinkSection(
                 autoInferPresetsOnUrlChange = true,
                 onSubmit = { url, title, labels ->
                     val ok = onAddLink(url, title, labels)
-                    if (ok) showAddForm = false
+                    if (ok) onShowAddFormChange(false)
                     ok
                 },
-                onCancel = { showAddForm = false },
+                onCancel = { onShowAddFormChange(false) },
             )
         }
 
-        if (links.isEmpty() && !showAddForm) {
-            Text(
-                text = "Save Wikiloc routes, Google Maps pins, TikToks, or Instagram reels here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = SlateSubtle,
-            )
-        }
-
-        links.forEach { link ->
+        links.forEachIndexed { index, link ->
+            if (index > 0) {
+                HorizontalDivider(color = BorderLight.copy(alpha = 0.7f))
+            }
             if (editingLinkId == link.id) {
                 LinkEditorCard(
                     initialUrl = link.url,
@@ -146,18 +133,18 @@ fun LinkSection(
                     onCancel = { editingLinkId = null },
                 )
             } else {
-                LinkRowCard(
+                LinkRowItem(
                     link = link,
                     onOpen = {
-                        val safeUrl = link.url.trim().toHttpUrlOrNull() ?: return@LinkRowCard
-                        if (safeUrl.scheme != "http" && safeUrl.scheme != "https") return@LinkRowCard
+                        val safeUrl = link.url.trim().toHttpUrlOrNull() ?: return@LinkRowItem
+                        if (safeUrl.scheme != "http" && safeUrl.scheme != "https") return@LinkRowItem
                         runCatching {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl.toString()))
                             context.startActivity(intent)
                         }
                     },
                     onEdit = {
-                        showAddForm = false
+                        onShowAddFormChange(false)
                         editingLinkId = link.id
                     },
                     onDelete = { onDeleteLink(link) },
@@ -169,7 +156,7 @@ fun LinkSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LinkRowCard(
+private fun LinkRowItem(
     link: SpotLink,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
@@ -177,82 +164,79 @@ private fun LinkRowCard(
 ) {
     val display = remember(link.url, link.title) { LinkHelpers.formatDisplay(link.url, link.title) }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = SurfaceMuted,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen),
+            .clickable(onClick = onOpen)
+            .padding(vertical = 4.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = display.primary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = SlateInk,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${link.kind.displayLabel} · ${display.host}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateSubtle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = display.primary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = SlateInk,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${link.kind.displayLabel} · ${display.host}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateSubtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpen, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = "Open link",
+                        tint = SlateSubtle,
+                        modifier = Modifier.size(17.dp),
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpen, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = "Open link",
-                            tint = SlateMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Edit link",
-                            tint = SlateMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Delete link",
-                            tint = DangerRed,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Edit link",
+                        tint = SlateSubtle,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete link",
+                        tint = SlateSubtle,
+                        modifier = Modifier.size(17.dp),
+                    )
                 }
             }
+        }
 
-            if (link.labels.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    link.labels.forEach { label ->
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ForestGreenSoft,
-                        ) {
-                            Text(
-                                text = LinkHelpers.formatLabel(label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ForestGreen,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+        if (link.labels.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                link.labels.forEach { label ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SurfaceMuted,
+                    ) {
+                        Text(
+                            text = LinkHelpers.formatLabel(label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
                     }
                 }
             }
@@ -311,7 +295,7 @@ fun LinkEditorCard(
                     }
                 },
                 label = { Text("URL") },
-                placeholder = { Text("https://wikiloc.com/… or TikTok / Maps") },
+                placeholder = { Text("https://…") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(),
@@ -319,8 +303,7 @@ fun LinkEditorCard(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Title (optional)") },
-                placeholder = { Text("e.g. Circular route via north ridge") },
+                label = { Text("Name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -351,7 +334,7 @@ fun LinkEditorCard(
             OutlinedTextField(
                 value = customLabelsText,
                 onValueChange = { customLabelsText = it },
-                label = { Text("Custom labels (optional, comma-separated)") },
+                label = { Text("Custom tags") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

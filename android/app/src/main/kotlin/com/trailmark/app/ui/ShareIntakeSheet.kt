@@ -51,6 +51,8 @@ import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import com.trailmark.app.ui.theme.SurfaceCanvas
+import com.trailmark.app.ui.theme.SurfaceMuted
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -92,7 +94,7 @@ fun ShareIntakeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White,
+        containerColor = SurfaceCanvas,
     ) {
         Column(
             modifier = Modifier
@@ -105,15 +107,14 @@ fun ShareIntakeSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Save link to Trailmark",
+                text = "Save link",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
                 color = SlateInk,
             )
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = ForestGreenSoft,
+                color = SurfaceMuted,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -240,8 +241,7 @@ fun ShareIntakeSheet(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Link title (optional)") },
-                placeholder = { Text("Leave blank or add a short note") },
+                label = { Text("Name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Lock } from 'lucide-react';
 
 import { login } from '../api/auth';
 
@@ -34,23 +33,21 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   };
 
   return (
-    <main className="flex h-full w-full items-center justify-center bg-[#F7F7F5] p-6">
+    <main className="flex h-full w-full items-center justify-center bg-canvas p-6">
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full max-w-sm rounded-2xl bg-white p-6"
+        className="w-full max-w-sm rounded-2xl bg-paper p-6"
         style={{ boxShadow: 'var(--shadow-panel)' }}
       >
-        <div className="mb-4 flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1F5E3B] text-white">
-            <Lock className="h-4 w-4" aria-hidden="true" />
-          </span>
+        <div className="mb-5 flex items-center gap-2.5">
+          <img src="/mark.svg" alt="" className="h-7 w-auto" />
           <div>
-            <h1 className="text-base font-semibold text-[#18181B]">Trailmark</h1>
-            <p className="text-xs text-[#52525B]">Enter your personal access token</p>
+            <h1 className="text-lg font-bold tracking-tight text-pine">Trailmark</h1>
+            <p className="text-xs text-muted">Enter your personal access token</p>
           </div>
         </div>
 
-        <label htmlFor="api-token" className="mb-1.5 block text-xs font-medium text-[#18181B]">
+        <label htmlFor="api-token" className="mb-1.5 block text-xs font-medium text-ink">
           Access token
         </label>
         <input
@@ -62,11 +59,11 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
           value={token}
           onChange={(e) => setToken(e.target.value)}
           placeholder="API_TOKEN"
-          className="mb-3 w-full rounded-xl border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#18181B] focus:border-[#1F5E3B] focus:outline-none"
+          className="mb-3 w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink placeholder:text-subtle focus:border-pine focus:outline-none"
         />
 
         {error && (
-          <p role="alert" className="mb-3 text-xs text-[#B91C1C]">
+          <p role="alert" className="mb-3 text-xs text-danger">
             {error}
           </p>
         )}
@@ -74,7 +71,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-xl bg-[#1F5E3B] px-4 py-2.5 text-sm font-medium text-white transition-transform active:scale-[0.98] disabled:opacity-60"
+          className="w-full rounded-xl bg-pine px-4 py-2.5 text-sm font-medium text-white transition-[transform,background-color] hover:bg-pine-dark active:scale-[0.98] disabled:opacity-60"
         >
           {submitting ? 'Verifying…' : 'Unlock map'}
         </button>
