@@ -216,3 +216,86 @@ async fn tracks_http_lifecycle_auth_limit_and_download_headers() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_body(resp).await["code"].as_str(), Some("not_found"));
 }
+
+#[tokio::test]
+async fn preview_gpx_returns_stats_without_persisting_and_enforces_limits() {
+    let app = test_app(Some("secret-token"));
+    let gpx = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1">
+  <wpt lat="42.2400" lon="1.7030"><ele>1650</ele><name>Parking</name></wpt>
+  <trk>
+    <name>Puig Ou</name>
+    <trkseg>
+      <trkpt lat="42.2400" lon="1.7030"><ele>1650</ele></trkpt>
+      <trkpt lat="42.2450" lon="1.7060"><ele>1950</ele></trkpt>
+      <trkpt lat="42.2401" lon="1.7031"><ele>1650</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>"#;
+
+    let unauth = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/gpx/preview?filename=Puig_Ou.gpx")
+        .header(CONTENT_TYPE, "application/gpx+xml")
+        .body(Body::from(gpx))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(unauth).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let ok_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/gpx/preview?filename=Puig_Ou.gpx")
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .header(CONTENT_TYPE, "application/gpx+xml")
+        .body(Body::from(gpx))
+        .unwrap();
+    let resp = app.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let preview = json_body(resp).await;
+    assert_eq!(preview["name"], "Puig Ou");
+    assert_eq!(preview["filename"], "Puig_Ou.gpx");
+    assert_eq!(preview["is_loop"], true);
+    assert!(preview["distance_m"].as_f64().unwrap() > 1000.0);
+    assert!(preview["elevation_gain_m"].as_f64().unwrap() > 250.0);
+    assert_eq!(preview["waypoints"].as_array().unwrap().len(), 1);
+    assert!(preview["preview_coords"].as_array().unwrap().len() >= 2);
+
+    // Preview does not persist any spot
+    let list_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/spots")
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .body(Body::empty())
+        .unwrap();
+    let listed = json_body(app.clone().oneshot(list_req).await.unwrap()).await;
+    assert!(listed["items"].as_array().unwrap().is_empty());
+
+    // Invalid XML / DTD returns 400
+    let bad_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/gpx/preview")
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .body(Body::from("<!DOCTYPE gpx><gpx/>"))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(bad_req).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // Oversized payload returns JSON 413
+    let oversized = vec![b' '; domain::MAX_GPX_BYTES + 1];
+    let big_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/gpx/preview")
+        .header(AUTHORIZATION, "Bearer secret-token")
+        .body(Body::from(oversized))
+        .unwrap();
+    let resp = app.clone().oneshot(big_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        json_body(resp).await["code"].as_str(),
+        Some("payload_too_large")
+    );
+}

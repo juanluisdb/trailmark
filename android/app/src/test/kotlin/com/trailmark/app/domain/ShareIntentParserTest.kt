@@ -10,13 +10,26 @@ import org.junit.Test
 class ShareIntentParserTest {
 
     @Test
-    fun shareIntentParser_extractsWikilocUrlAndTitle() {
+    fun shareIntentParser_wikilocShareLeavesTitleEmptyAndKeepsSnippet() {
+        val parsed = ShareIntentParser.parseSharedText(
+            rawText = "¡Mira esta ruta de @Wikiloc! https://loc.wiki/t/300183030?h=bpba2lnxrz&wa=sd&la=es (Puig Ou)",
+            subject = null,
+        )
+        assertEquals("https://loc.wiki/t/300183030?h=bpba2lnxrz&wa=sd&la=es", parsed?.url)
+        assertNull(parsed?.suggestedTitle)
+        assertEquals("¡Mira esta ruta de @Wikiloc! (Puig Ou)", parsed?.sharedSnippet)
+        assertFalse(parsed!!.isGoogleMaps)
+    }
+
+    @Test
+    fun shareIntentParser_extractsWikilocUrlAndExplicitSubject() {
         val parsed = ShareIntentParser.parseSharedText(
             rawText = "Check out this hike on Wikiloc! https://www.wikiloc.com/hiking-trails/pedraforca-12345",
             subject = "Pedraforca Pollegó Superior",
         )
         assertEquals("https://www.wikiloc.com/hiking-trails/pedraforca-12345", parsed?.url)
         assertEquals("Pedraforca Pollegó Superior", parsed?.suggestedTitle)
+        assertEquals("Check out this hike on Wikiloc!", parsed?.sharedSnippet)
         assertFalse(parsed!!.isGoogleMaps)
     }
 
@@ -28,6 +41,18 @@ class ShareIntentParserTest {
         assertEquals("https://maps.app.goo.gl/XyZ123456", parsed?.url)
         assertEquals("Refugi d'Estasen", parsed?.suggestedTitle)
         assertTrue(parsed!!.isGoogleMaps)
+    }
+
+    @Test
+    fun nearbySpots_filtersAndSortsByHaversineDistance() {
+        val spots = listOf(
+            com.trailmark.app.data.SpotSummary("far", "Banyoles", null, 42.126, 2.755, null, emptyList(), 0, null, null, 0, null, null, null, null, "", ""),
+            com.trailmark.app.data.SpotSummary("mid", "Mirador", null, 42.245, 1.708, null, emptyList(), 0, null, null, 0, null, null, null, null, "", ""),
+            com.trailmark.app.data.SpotSummary("close", "Puig Ou", null, 42.2405, 1.7032, null, emptyList(), 0, null, null, 0, null, null, null, null, "", ""),
+        )
+        val matches = NearbySpots.find(LatLng(42.2400, 1.7030), spots)
+        assertEquals(listOf("close", "mid"), matches.map { it.spot.id })
+        assertTrue(matches[0].distanceMeters < 100.0)
     }
 
     @Test

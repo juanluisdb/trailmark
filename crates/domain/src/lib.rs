@@ -18,8 +18,9 @@ pub use gmaps::{
     strip_leading_title_from_location, unwrap_consent_url,
 };
 pub use gpx::{
-    ELEVATION_DEADBAND_M, MAX_GPX_BYTES, MAX_TRACK_NAME_LEN, ParsedGpx, SpotTrack, TrackBBox,
-    TrackName, TrackPoint, TrackWaypoint, decompress_gpx, parse_gpx, sanitize_gpx_filename,
+    ELEVATION_DEADBAND_M, GpxPreview, MAX_GPX_BYTES, MAX_TRACK_NAME_LEN, ParsedGpx, SpotTrack,
+    TrackBBox, TrackName, TrackPoint, TrackWaypoint, decompress_gpx, parse_gpx, parse_gpx_preview,
+    sanitize_gpx_filename,
 };
 pub use id::{LinkId, ListId, SpotId, TrackId, VisitId};
 pub use link::{

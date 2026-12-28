@@ -8,15 +8,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Link
@@ -53,6 +51,7 @@ import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -64,7 +63,16 @@ fun ShareIntakeSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val display = remember(pending) { LinkHelpers.formatDisplay(pending.url, pending.suggestedTitle) }
+    val cleanUrlPreview = remember(pending.url) {
+        val parsed = pending.url.toHttpUrlOrNull()
+        if (parsed != null) {
+            val host = parsed.host.removePrefix("www.")
+            val path = parsed.encodedPath.trimEnd('/')
+            if (path.isNotEmpty() && path != "/") "$host$path" else host
+        } else {
+            pending.url
+        }
+    }
     var title by remember(pending.url) { mutableStateOf(pending.suggestedTitle.orEmpty()) }
     var selectedPresets by remember(pending.url) { mutableStateOf(pending.defaultLabels.toSet()) }
     var spotQuery by remember { mutableStateOf("") }
@@ -89,6 +97,7 @@ fun ShareIntakeSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
@@ -118,54 +127,28 @@ fun ShareIntakeSheet(
                         tint = ForestGreen,
                     )
                     Column(modifier = Modifier.weight(1f)) {
+                        pending.sharedSnippet?.takeIf { it.isNotBlank() }?.let { snippet ->
+                            Text(
+                                text = snippet,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = SlateInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = display.primary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = SlateInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = display.host.ifEmpty { pending.url },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateMuted,
+                            text = cleanUrlPreview,
+                            style = if (pending.sharedSnippet.isNullOrBlank()) {
+                                MaterialTheme.typography.bodyMedium
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            },
+                            color = if (pending.sharedSnippet.isNullOrBlank()) SlateInk else SlateMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            }
-
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Link title (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                LinkHelpers.PRESETS.forEach { preset ->
-                    val picked = preset.id in selectedPresets
-                    FilterChip(
-                        selected = picked,
-                        onClick = {
-                            selectedPresets = if (picked) {
-                                selectedPresets - preset.id
-                            } else {
-                                selectedPresets + preset.id
-                            }
-                        },
-                        label = { Text(preset.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ForestGreen,
-                            selectedLabelColor = Color.White,
-                        ),
-                    )
                 }
             }
 
@@ -181,7 +164,7 @@ fun ShareIntakeSheet(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.size(8.dp))
-                Text("Create new spot on map")
+                Text("Find place on map")
             }
 
             if (spots.isNotEmpty()) {
@@ -206,12 +189,8 @@ fun ShareIntakeSheet(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp),
-                ) {
-                    items(matchingSpots, key = { it.id }) { spot ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    matchingSpots.take(10).forEach { spot ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -253,6 +232,41 @@ fun ShareIntakeSheet(
                         }
                         HorizontalDivider(color = BorderLight.copy(alpha = 0.5f))
                     }
+                }
+            }
+
+            HorizontalDivider(color = BorderLight)
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Link title (optional)") },
+                placeholder = { Text("Leave blank or add a short note") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                LinkHelpers.PRESETS.forEach { preset ->
+                    val picked = preset.id in selectedPresets
+                    FilterChip(
+                        selected = picked,
+                        onClick = {
+                            selectedPresets = if (picked) {
+                                selectedPresets - preset.id
+                            } else {
+                                selectedPresets + preset.id
+                            }
+                        },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ForestGreen,
+                            selectedLabelColor = Color.White,
+                        ),
+                    )
                 }
             }
         }

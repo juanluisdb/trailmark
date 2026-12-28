@@ -95,6 +95,49 @@ pub struct SpotTrack {
     pub updated_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct GpxPreview {
+    pub name: String,
+    pub filename: String,
+    pub distance_m: f64,
+    pub elevation_gain_m: Option<f64>,
+    pub elevation_loss_m: Option<f64>,
+    pub min_ele_m: Option<f64>,
+    pub max_ele_m: Option<f64>,
+    pub start_lat: f64,
+    pub start_lng: f64,
+    pub end_lat: f64,
+    pub end_lng: f64,
+    pub bbox: TrackBBox,
+    pub is_loop: bool,
+    pub point_count: u32,
+    pub preview_coords: Vec<[f64; 2]>,
+    pub waypoints: Vec<TrackWaypoint>,
+}
+
+impl From<ParsedGpx> for GpxPreview {
+    fn from(parsed: ParsedGpx) -> Self {
+        Self {
+            name: parsed.name.as_str().to_string(),
+            filename: parsed.filename,
+            distance_m: parsed.distance_m,
+            elevation_gain_m: parsed.elevation_gain_m,
+            elevation_loss_m: parsed.elevation_loss_m,
+            min_ele_m: parsed.min_ele_m,
+            max_ele_m: parsed.max_ele_m,
+            start_lat: parsed.start_lat,
+            start_lng: parsed.start_lng,
+            end_lat: parsed.end_lat,
+            end_lng: parsed.end_lng,
+            bbox: parsed.bbox,
+            is_loop: parsed.is_loop,
+            point_count: parsed.point_count,
+            preview_coords: parsed.preview_coords,
+            waypoints: parsed.waypoints,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedGpx {
     pub name: TrackName,
@@ -125,11 +168,57 @@ struct RawPoint {
     ele_m: Option<f64>,
 }
 
+pub fn parse_gpx_preview(
+    raw_bytes: &[u8],
+    name_override: Option<&str>,
+    filename_hint: Option<&str>,
+) -> Result<GpxPreview, DomainError> {
+    let (preview, _) = parse_gpx_core(raw_bytes, name_override, filename_hint)?;
+    Ok(preview)
+}
+
 pub fn parse_gpx(
     raw_bytes: &[u8],
     name_override: Option<&str>,
     filename_hint: Option<&str>,
 ) -> Result<ParsedGpx, DomainError> {
+    let (preview, cumulative) = parse_gpx_core(raw_bytes, name_override, filename_hint)?;
+    let detail_points = sample_detail_points(&cumulative, MAX_DETAIL_POINTS);
+
+    let mut hasher = Sha256::new();
+    hasher.update(raw_bytes);
+    let sha256: [u8; 32] = hasher.finalize().into();
+
+    let gpx_gzip = compress_gpx(raw_bytes)?;
+
+    Ok(ParsedGpx {
+        name: TrackName::parse(preview.name)?,
+        filename: preview.filename,
+        sha256,
+        distance_m: preview.distance_m,
+        elevation_gain_m: preview.elevation_gain_m,
+        elevation_loss_m: preview.elevation_loss_m,
+        min_ele_m: preview.min_ele_m,
+        max_ele_m: preview.max_ele_m,
+        start_lat: preview.start_lat,
+        start_lng: preview.start_lng,
+        end_lat: preview.end_lat,
+        end_lng: preview.end_lng,
+        bbox: preview.bbox,
+        is_loop: preview.is_loop,
+        point_count: preview.point_count,
+        preview_coords: preview.preview_coords,
+        detail_points,
+        waypoints: preview.waypoints,
+        gpx_gzip,
+    })
+}
+
+fn parse_gpx_core(
+    raw_bytes: &[u8],
+    name_override: Option<&str>,
+    filename_hint: Option<&str>,
+) -> Result<(GpxPreview, Vec<TrackPoint>), DomainError> {
     if raw_bytes.is_empty() {
         return Err(DomainError::Validation("GPX file is empty".into()));
     }
@@ -303,7 +392,6 @@ pub fn parse_gpx(
     let is_loop = dist_m >= MIN_LOOP_LENGTH_M && start_to_end <= LOOP_DISTANCE_THRESHOLD_M;
 
     let preview_coords = build_preview_coords(&cumulative, MAX_PREVIEW_POINTS);
-    let detail_points = sample_detail_points(&cumulative, MAX_DETAIL_POINTS);
 
     let fallback_from_filename = filename_hint
         .map(sanitize_gpx_filename)
@@ -322,16 +410,9 @@ pub fn parse_gpx(
     let name = TrackName::parse(truncate_chars(&resolved_name, MAX_TRACK_NAME_LEN))?;
     let filename = sanitize_gpx_filename(filename_hint.unwrap_or(name.as_str()));
 
-    let mut hasher = Sha256::new();
-    hasher.update(raw_bytes);
-    let sha256: [u8; 32] = hasher.finalize().into();
-
-    let gpx_gzip = compress_gpx(raw_bytes)?;
-
-    Ok(ParsedGpx {
-        name,
+    let preview = GpxPreview {
+        name: name.as_str().to_string(),
         filename,
-        sha256,
         distance_m: round1(dist_m),
         elevation_gain_m: has_elevation.then(|| round1(gain_m)),
         elevation_loss_m: has_elevation.then(|| round1(loss_m)),
@@ -350,10 +431,10 @@ pub fn parse_gpx(
         is_loop,
         point_count: u32::try_from(total_points).unwrap_or(u32::MAX),
         preview_coords,
-        detail_points,
         waypoints,
-        gpx_gzip,
-    })
+    };
+
+    Ok((preview, cumulative))
 }
 
 pub fn sanitize_gpx_filename(raw: &str) -> String {

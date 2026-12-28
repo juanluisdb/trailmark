@@ -128,11 +128,13 @@ fun SpotDetailSheetContent(
     LaunchedEffect(detail.id) {
         scrollState.scrollTo(0)
     }
+    LaunchedEffect(showAddVisitForm) {
+        if (showAddVisitForm) {
+            scrollState.animateScrollTo(Int.MAX_VALUE)
+        }
+    }
     val openLogVisit: () -> Unit = {
         showAddVisitForm = true
-        scope.launch {
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
     }
 
     Column(

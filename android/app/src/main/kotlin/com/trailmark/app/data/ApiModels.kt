@@ -238,6 +238,26 @@ data class UpdateTrackRequest(
 )
 
 @Serializable
+data class GpxPreview(
+    val name: String,
+    val filename: String,
+    @SerialName("distance_m") val distanceM: Double,
+    @SerialName("elevation_gain_m") val elevationGainM: Double? = null,
+    @SerialName("elevation_loss_m") val elevationLossM: Double? = null,
+    @SerialName("min_ele_m") val minEleM: Double? = null,
+    @SerialName("max_ele_m") val maxEleM: Double? = null,
+    @SerialName("start_lat") val startLat: Double,
+    @SerialName("start_lng") val startLng: Double,
+    @SerialName("end_lat") val endLat: Double,
+    @SerialName("end_lng") val endLng: Double,
+    val bbox: TrackBBox,
+    @SerialName("is_loop") val isLoop: Boolean,
+    @SerialName("point_count") val pointCount: Int,
+    @SerialName("preview_coords") val previewCoords: List<List<Double>> = emptyList(),
+    val waypoints: List<TrackWaypoint> = emptyList(),
+)
+
+@Serializable
 data class CreateListRequest(
     val name: String,
 )

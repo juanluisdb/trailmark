@@ -68,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/gpx/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_gpx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/links/{link_id}": {
         parameters: {
             query?: never;
@@ -407,6 +423,34 @@ export interface components {
             lng: number;
             subtitle?: string | null;
             title: string;
+        };
+        GpxPreview: {
+            bbox: components["schemas"]["TrackBBox"];
+            /** Format: double */
+            distance_m: number;
+            /** Format: double */
+            elevation_gain_m?: number | null;
+            /** Format: double */
+            elevation_loss_m?: number | null;
+            /** Format: double */
+            end_lat: number;
+            /** Format: double */
+            end_lng: number;
+            filename: string;
+            is_loop: boolean;
+            /** Format: double */
+            max_ele_m?: number | null;
+            /** Format: double */
+            min_ele_m?: number | null;
+            name: string;
+            /** Format: int32 */
+            point_count: number;
+            preview_coords: number[][];
+            /** Format: double */
+            start_lat: number;
+            /** Format: double */
+            start_lng: number;
+            waypoints: components["schemas"]["TrackWaypoint"][];
         };
         HealthResponse: {
             status: string;
@@ -800,6 +844,61 @@ export interface operations {
             };
             /** @description Geocoder unavailable */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    preview_gpx: {
+        parameters: {
+            query?: {
+                name?: string;
+                filename?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Raw GPX XML payload (up to 10 MiB) */
+        requestBody: {
+            content: {
+                "application/gpx+xml": string;
+            };
+        };
+        responses: {
+            /** @description Parsed GPX preview without saving */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpxPreview"];
+                };
+            };
+            /** @description Invalid GPX XML or coordinates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description GPX exceeds 10 MiB limit */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2043,7 +2142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/gpx+xml": unknown;
+                    "application/gpx+xml": string;
                 };
             };
             /** @description Validation error */

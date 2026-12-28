@@ -8,6 +8,7 @@ import java.util.Locale
 data class SharedLinkPayload(
     val url: String,
     val suggestedTitle: String?,
+    val sharedSnippet: String? = null,
     val isGoogleMaps: Boolean,
 )
 
@@ -26,19 +27,32 @@ object ShareIntentParser {
         if (text.isEmpty()) return null
         val match = urlRegex.find(text) ?: return null
         val url = match.value.trimEnd('.', ',', ')', ']', '"', '\'')
+        val isGoogleMaps = isGoogleMapsUrl(url)
 
         val cleanedSubject = subject?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http") }
-        val textWithoutUrl = text.replace(match.value, "")
+        val nonUrlLines = text.replace(match.value, "")
             .lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .firstOrNull()
-        val title = cleanedSubject ?: textWithoutUrl?.take(80)
+            .toList()
+        val snippet = nonUrlLines
+            .joinToString(" ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.take(160)
+        // Google Maps puts the place name alone on line 1; generic apps put marketing copy in EXTRA_TEXT.
+        val title = if (isGoogleMaps) {
+            cleanedSubject ?: nonUrlLines.firstOrNull()?.take(80)
+        } else {
+            cleanedSubject
+        }
 
         return SharedLinkPayload(
             url = url,
             suggestedTitle = title,
-            isGoogleMaps = isGoogleMapsUrl(url),
+            sharedSnippet = snippet,
+            isGoogleMaps = isGoogleMaps,
         )
     }
 
