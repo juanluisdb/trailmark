@@ -134,18 +134,34 @@ class TrailmarkApiTest {
                 .build()
             val api = TrailmarkApi(client) { config }
             val key = UUID.fromString("6f932cec-31ea-4dc9-b558-f550b9a404a7")
-            val payload = CreateSpotRequest("Ridgeline", "Saldes", 42.24, 1.7, "North approach")
+            val payload = CreateSpotRequest(
+                title = "Ridgeline",
+                locationLabel = "Saldes",
+                lat = 42.24,
+                lng = 1.7,
+                summary = "North approach",
+                listIds = listOf("walks"),
+                links = listOf(
+                    CreateLinkRequest(
+                        url = "https://www.wikiloc.com/hiking-trails/ridgeline-42",
+                        title = "Ridgeline",
+                        labels = listOf("route"),
+                    ),
+                ),
+            )
             val detail = """{"id":"spot_42","title":"Ridgeline","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":["walks"],"links":[],"visits":[],"tracks":[]}"""
             server.enqueue(MockResponse().setResponseCode(201).setBody(detail))
             server.enqueue(MockResponse().setResponseCode(200).setBody(detail))
             server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Spot has been deleted"}"""))
 
             val created = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Success
-            val replay = api.createSpot(key, payload, config.parsedBaseUrl!!)
+            val replay = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Success
             val conflict = api.createSpot(key, payload, config.parsedBaseUrl!!) as ApiResult.Failure
             assertEquals("spot_42", created.data.id)
             assertEquals(listOf("walks"), created.data.listIds)
-            assertEquals(created, replay)
+            assertEquals(201, created.statusCode)
+            assertEquals(200, replay.statusCode)
+            assertEquals(created.data, replay.data)
             assertEquals(409, conflict.statusCode)
             assertEquals("Spot has been deleted", conflict.message)
             assertEquals(3, server.requestCount)
@@ -155,7 +171,9 @@ class TrailmarkApiTest {
                 assertEquals("Bearer configured-token", request.getHeader("Authorization"))
                 assertEquals("/api/v1/spot-creations/6f932cec-31ea-4dc9-b558-f550b9a404a7", request.path)
                 assertEquals(
-                    Json.parseToJsonElement("""{"title":"Ridgeline","location_label":"Saldes","lat":42.24,"lng":1.7,"summary":"North approach"}"""),
+                    Json.parseToJsonElement(
+                        """{"title":"Ridgeline","location_label":"Saldes","lat":42.24,"lng":1.7,"summary":"North approach","list_ids":["walks"],"links":[{"url":"https://www.wikiloc.com/hiking-trails/ridgeline-42","title":"Ridgeline","labels":["route"]}]}""",
+                    ),
                     Json.parseToJsonElement(request.body.readUtf8()),
                 )
             }

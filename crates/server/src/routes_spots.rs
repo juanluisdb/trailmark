@@ -8,13 +8,15 @@ use utoipa::{IntoParams, ToSchema};
 
 use domain::spot::normalize_summary;
 use domain::{
-    BBox, Coordinates, CreateSpotInput, ListId, ListSpotsFilter, Paginated, PatchField, SpotDetail,
-    SpotId, SpotSummary, SpotTitle, UpdateSpotInput, normalize_location_label,
+    BBox, Coordinates, CreateLinkInput, CreateSpotInput, ListId, ListSpotsFilter, Paginated,
+    PatchField, SpotDetail, SpotId, SpotSummary, SpotTitle, SpotUrl, UpdateSpotInput,
+    normalize_labels, normalize_link_title, normalize_location_label,
 };
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
 use crate::extract::{AppJson, AppPath, AppQuery, deserialize_non_null_opt};
+use crate::routes_links::CreateLinkRequest;
 use storage::spot_repo::SpotCreation;
 use uuid::Uuid;
 
@@ -38,6 +40,10 @@ pub struct CreateSpotRequest {
     pub lat: f64,
     pub lng: f64,
     pub summary: Option<String>,
+    #[serde(default)]
+    pub list_ids: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<CreateLinkRequest>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -101,7 +107,9 @@ pub async fn list_spots(
     responses(
         (status = 201, description = "Spot created", body = SpotDetail),
         (status = 400, description = "Validation error", body = ApiErrorBody),
-        (status = 401, description = "Unauthorized", body = ApiErrorBody)
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
+        (status = 404, description = "Referenced list not found", body = ApiErrorBody),
+        (status = 409, description = "Duplicate link URL", body = ApiErrorBody)
     )
 )]
 pub async fn create_spot(
@@ -114,11 +122,25 @@ pub async fn create_spot(
 
 impl CreateSpotRequest {
     fn into_input(self) -> Result<CreateSpotInput, ApiError> {
+        let mut list_ids = Vec::with_capacity(self.list_ids.len());
+        for raw_id in self.list_ids {
+            list_ids.push(ListId::from_str(&raw_id)?);
+        }
+        let mut links = Vec::with_capacity(self.links.len());
+        for link in self.links {
+            links.push(CreateLinkInput {
+                url: SpotUrl::parse(&link.url)?,
+                title: normalize_link_title(link.title)?,
+                labels: normalize_labels(link.labels)?,
+            });
+        }
         Ok(CreateSpotInput {
             title: SpotTitle::parse(self.title)?,
             location_label: normalize_location_label(self.location_label)?,
             coords: Coordinates::new(self.lat, self.lng)?,
             summary: normalize_summary(self.summary)?,
+            list_ids,
+            links,
         })
     }
 }
@@ -135,7 +157,8 @@ impl CreateSpotRequest {
         (status = 200, description = "Already created", body = SpotDetail),
         (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
-        (status = 409, description = "Different payload or deleted spot", body = ApiErrorBody),
+        (status = 404, description = "Referenced list not found", body = ApiErrorBody),
+        (status = 409, description = "Different payload, duplicate link, or deleted spot", body = ApiErrorBody),
         (status = 413, description = "Request exceeds 256 KiB", body = ApiErrorBody)
     )
 )]

@@ -325,7 +325,7 @@ fun DraftSpotSheetContent(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
                     lists.forEach { list ->
-                        val picked = list.id in (pendingSave?.listIds ?: selectedLists)
+                        val picked = list.id in (pendingSave?.payload?.listIds ?: selectedLists)
                         FilterChip(
                             enabled = canEdit,
                             selected = picked,

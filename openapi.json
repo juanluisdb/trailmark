@@ -999,8 +999,18 @@
               }
             }
           },
+          "404": {
+            "description": "Referenced list not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Different payload or deleted spot",
+            "description": "Different payload, duplicate link, or deleted spot",
             "content": {
               "application/json": {
                 "schema": {
@@ -1163,6 +1173,26 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced list not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate link URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -2254,6 +2284,18 @@
           "lat": {
             "type": "number",
             "format": "double"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateLinkRequest"
+            }
+          },
+          "list_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "lng": {
             "type": "number",

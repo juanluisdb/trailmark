@@ -172,7 +172,7 @@ test('retrying a committed save whose response was lost recovers one spot with t
   expect(await getSpots(request)).toEqual(beforeRetry);
 });
 
-test('retries a failed optional link on the saved spot while retaining its successful list attachment', async ({
+test('saves a spot with list and link atomically in one PUT without extra attachment calls', async ({
   page,
   request,
 }) => {
@@ -188,15 +188,14 @@ test('retries a failed optional link on the saved spot while retaining its succe
     creationUrls.push(route.request().url());
     await route.continue();
   });
-  const linkPaths: Array<string> = [];
-  await page.route(/\/api\/v1\/spots\/[^/]+\/links$/, async (route) => {
-    linkPaths.push(new URL(route.request().url()).pathname);
-    if (linkPaths.length === 1) {
-      await route.abort();
-      return;
-    }
-    await route.continue();
-  });
+  const extraAttachmentCalls: Array<string> = [];
+  await page.route(
+    /\/api\/v1\/(spots\/[^/]+\/links|lists\/[^/]+\/spots\/[^/]+)$/,
+    async (route) => {
+      extraAttachmentCalls.push(new URL(route.request().url()).pathname);
+      await route.continue();
+    },
+  );
 
   await page.goto('/');
   await page.getByRole('button', { name: new RegExp(listName) }).click();
@@ -206,26 +205,19 @@ test('retries a failed optional link on the saved spot while retaining its succe
   await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
-  await expect(page.getByText('Spot saved. Link still pending.', { exact: true })).toBeVisible();
-  const spots = await getSpots(request);
-  expect(spots).toEqual([expect.objectContaining({ title })]);
-  const spot = spots[0];
-  if (!spot) {
-    throw new Error('The spot was missing after saving with optional attachments.');
-  }
-  const linkPath = `${spotsPath}/${spot.id}/links`;
-  expect(linkPaths).toEqual([linkPath]);
-  expect(await getSpot(request, spot.id)).toMatchObject({ links: [], list_ids: [list.id] });
-
-  const retry = page.getByRole('button', { name: 'Retry attachments' });
-  await retry.click();
-  await expect(retry).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Larch traverse', exact: true })).toHaveAttribute(
     'href',
     linkUrl,
   );
-  expect(linkPaths).toEqual([linkPath, linkPath]);
   expect(creationUrls).toHaveLength(1);
+  expect(extraAttachmentCalls).toEqual([]);
+
+  const spots = await getSpots(request);
+  expect(spots).toEqual([expect.objectContaining({ title })]);
+  const spot = spots[0];
+  if (!spot) {
+    throw new Error('The spot was missing after saving with list and link.');
+  }
   expect(await getSpot(request, spot.id)).toMatchObject({
     list_ids: [list.id],
     links: [expect.objectContaining({ spot_id: spot.id, url: linkUrl })],
@@ -286,33 +278,49 @@ test.describe('locked journal', () => {
   });
 });
 
-test('a slow optional link does not block the saved map or navigation', async ({ page }) => {
-  const title = 'Windy Gap';
+test('a slow GPX upload does not block the saved map or navigation and retries cleanly', async ({
+  page,
+}) => {
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1"><trk><name>Windy Gap</name><trkseg><trkpt lat="42.2400" lon="1.7030"><ele>1650</ele></trkpt><trkpt lat="42.2450" lon="1.7070"><ele>1980</ele></trkpt></trkseg></trk></gpx>`;
   let release: (() => void) | undefined;
-  const linkGate = new Promise<void>((resolve) => {
+  let attempts = 0;
+  const trackGate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(/\/api\/v1\/spots\/[^/]+\/links$/, async (route) => {
-    await linkGate;
+  await page.route(/\/api\/v1\/spots\/[^/]+\/tracks/, async (route) => {
+    attempts += 1;
+    if (attempts === 1) {
+      await trackGate;
+      await route.abort();
+      return;
+    }
     await route.continue();
   });
+
   await page.goto('/');
-  const draft = await dropPin(page, title);
-  const linkUrl = 'https://example.com/windy-gap';
-  await draft.getByLabel('Optional link').fill(linkUrl);
-  const started = page.waitForRequest(/\/api\/v1\/spots\/[^/]+\/links$/);
-  await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
+  const fileChooserPromise = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import GPX file' }).click();
+  const fileChooser = await fileChooserPromise;
+  await fileChooser.setFiles({
+    name: 'windy_gap.gpx',
+    mimeType: 'application/gpx+xml',
+    buffer: Buffer.from(gpx, 'utf8'),
+  });
+
+  const started = page.waitForRequest(/\/api\/v1\/spots\/[^/]+\/tracks/);
+  await page.getByRole('button', { name: 'Save as new hike' }).click();
   await started;
   try {
     await page.getByRole('button', { name: 'Spots', exact: true }).click();
-    await page.getByRole('button', { name: new RegExp(title) }).click();
-    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await page.getByRole('button', { name: /Windy Gap/ }).click();
+    await expect(page.getByRole('heading', { name: 'Windy Gap' })).toBeVisible();
     await expect(page.getByText('Spot saved. Adding attachments…')).toBeVisible();
   } finally {
     release?.();
   }
-  await expect(page.getByRole('link', { name: 'Windy gap', exact: true })).toHaveAttribute(
-    'href',
-    linkUrl,
-  );
+
+  await expect(page.getByText('Spot saved. GPX route still pending.')).toBeVisible();
+  await page.getByRole('button', { name: 'Retry attachments' }).click();
+  await expect(page.getByRole('button', { name: 'Retry attachments' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'GPX routes' })).toContainText('Windy Gap');
 });

@@ -194,6 +194,8 @@ data class CreateSpotRequest(
     val lat: Double,
     val lng: Double,
     val summary: String? = null,
+    @SerialName("list_ids") val listIds: List<String> = emptyList(),
+    val links: List<CreateLinkRequest> = emptyList(),
 )
 
 data class UpdateSpotRequest(

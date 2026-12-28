@@ -10,6 +10,40 @@ use domain::{
 use crate::spot_repo::fetch_spot_by_id;
 use crate::{Storage, StorageError, format_rfc3339, parse_rfc3339};
 
+pub(crate) fn insert_link_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    spot_id: SpotId,
+    input: CreateLinkInput,
+    now: &str,
+) -> Result<LinkId, StorageError> {
+    let id = LinkId::new();
+    let labels_json = serde_json::to_string(&input.labels)
+        .map_err(|e| StorageError::Internal(format!("serialize labels failed: {e}")))?;
+
+    let res = tx.execute(
+        "INSERT INTO spot_links (id, spot_id, url, title, labels, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            id.to_string(),
+            spot_id.to_string(),
+            input.url.as_str(),
+            input.title.as_deref(),
+            labels_json,
+            now,
+            now,
+        ],
+    );
+    if let Err(err) = res {
+        if is_unique_violation(&err) {
+            return Err(
+                DomainError::Conflict("this URL is already attached to this spot".into()).into(),
+            );
+        }
+        return Err(err.into());
+    }
+    Ok(id)
+}
+
 impl Storage {
     pub async fn create_link(
         &self,
@@ -21,34 +55,8 @@ impl Storage {
             if fetch_spot_by_id(&tx, spot_id)?.is_none() {
                 return Err(DomainError::NotFound(format!("spot {spot_id}")).into());
             }
-            let id = LinkId::new();
             let now = format_rfc3339(OffsetDateTime::now_utc())?;
-            let labels_json = serde_json::to_string(&input.labels)
-                .map_err(|e| StorageError::Internal(format!("serialize labels failed: {e}")))?;
-
-            let res = tx.execute(
-                "INSERT INTO spot_links (id, spot_id, url, title, labels, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![
-                    id.to_string(),
-                    spot_id.to_string(),
-                    input.url.as_str(),
-                    input.title.as_deref(),
-                    labels_json,
-                    now,
-                    now,
-                ],
-            );
-            if let Err(err) = res {
-                if is_unique_violation(&err) {
-                    return Err(DomainError::Conflict(
-                        "this URL is already attached to this spot".into(),
-                    )
-                    .into());
-                }
-                return Err(err.into());
-            }
-
+            let id = insert_link_in_tx(&tx, spot_id, input, &now)?;
             let created = fetch_link_by_id(&tx, id)?
                 .ok_or_else(|| StorageError::Internal("inserted link missing".into()))?;
             tx.commit()?;
