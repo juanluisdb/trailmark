@@ -1,8 +1,10 @@
 package com.trailmark.app.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -32,20 +34,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,12 +61,15 @@ import androidx.compose.ui.unit.sp
 import com.trailmark.app.data.SpotTrack
 import com.trailmark.app.data.TrackPoint
 import com.trailmark.app.data.Visit
+import com.trailmark.app.domain.ElevationScrubReading
+import com.trailmark.app.domain.findTrackPointAtFraction
 import com.trailmark.app.ui.theme.BorderLight
 import com.trailmark.app.ui.theme.DangerRed
 import com.trailmark.app.ui.theme.ForestGreen
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import com.trailmark.app.ui.theme.SurfaceCanvas
 import com.trailmark.app.ui.theme.TrailRust
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -97,6 +107,7 @@ fun TrackSection(
     activeTrackId: String?,
     uploading: Boolean,
     onSelectTrack: (String) -> Unit,
+    onScrubPoint: (TrackPoint?) -> Unit,
     onPickGpxFile: () -> Unit,
     onRenameTrack: suspend (trackId: String, name: String) -> Boolean,
     onDeleteTrack: (SpotTrack) -> Unit,
@@ -200,7 +211,11 @@ fun TrackSection(
             )
         }
 
-        ElevationProfileCanvas(points = activeTrack.detailPoints)
+        ElevationProfileCanvas(
+            trackId = activeTrack.id,
+            points = activeTrack.detailPoints,
+            onScrubPoint = onScrubPoint,
+        )
 
         if (editingId == activeTrack.id) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,83 +389,175 @@ private fun MetricColumn(
 }
 
 @Composable
-private fun ElevationProfileCanvas(points: List<TrackPoint>) {
+private fun ElevationProfileCanvas(
+    trackId: String,
+    points: List<TrackPoint>,
+    onScrubPoint: (TrackPoint?) -> Unit,
+) {
     val elePoints = remember(points) {
         points.filter { it.eleM != null && it.eleM.isFinite() }
     }
+    val currentOnScrub by rememberUpdatedState(onScrubPoint)
+    var activeScrub by remember(trackId) { mutableStateOf<ElevationScrubReading?>(null) }
+
+    DisposableEffect(trackId) {
+        onDispose { currentOnScrub(null) }
+    }
+
     if (elePoints.size < 2) return
 
     val minEle = remember(elePoints) { elePoints.minOf { it.eleM!! } }
     val maxEle = remember(elePoints) { elePoints.maxOf { it.eleM!! } }
     val maxDist = remember(elePoints) { max(elePoints.last().distM, 1.0) }
+    val eleSpan = remember(minEle, maxEle) { max(maxEle - minEle, 20.0) }
+
+    fun updateScrub(xPx: Float, widthPx: Int) {
+        if (widthPx <= 0) return
+        val reading = findTrackPointAtFraction(elePoints, xPx / widthPx.toFloat())
+        activeScrub = reading
+        currentOnScrub(reading?.point)
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "Elevation",
                 style = MaterialTheme.typography.labelSmall,
                 color = SlateSubtle,
             )
-            Text(
-                text = formatElevationRange(minEle, maxEle),
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = SlateSubtle,
-            )
+            val reading = activeScrub
+            if (reading != null) {
+                val gradeText = reading.gradePct?.let { g ->
+                    if (g > 0) " · +$g%" else " · $g%"
+                }.orEmpty()
+                Text(
+                    text = "${formatTrackDistance(reading.distM)} · ${formatTrackElevation(reading.eleM)}$gradeText",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    fontFamily = FontFamily.Monospace,
+                    color = TrailRust,
+                )
+            } else {
+                Text(
+                    text = formatElevationRange(minEle, maxEle),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontFamily = FontFamily.Monospace,
+                    color = SlateSubtle,
+                )
+            }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(78.dp),
-        ) {
-            val eleSpan = max(maxEle - minEle, 20.0)
-            val linePath = Path()
-            val fillPath = Path()
-            var lastX = 0f
-            elePoints.forEachIndexed { idx, pt ->
-                val x = ((pt.distM / maxDist) * size.width).toFloat()
-                lastX = x
-                val y = ((1.0 - (pt.eleM!! - minEle) / eleSpan) * (size.height - 6.dp.toPx())).toFloat() + 3.dp.toPx()
-                if (idx == 0) {
-                    linePath.moveTo(x, y)
-                    fillPath.moveTo(x, size.height)
-                    fillPath.lineTo(x, y)
-                } else {
-                    linePath.lineTo(x, y)
-                    fillPath.lineTo(x, y)
+                .height(84.dp)
+                .pointerInput(elePoints) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> updateScrub(offset.x, size.width) },
+                        onDragEnd = {
+                            activeScrub = null
+                            currentOnScrub(null)
+                        },
+                        onDragCancel = {
+                            activeScrub = null
+                            currentOnScrub(null)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            updateScrub(change.position.x, size.width)
+                        },
+                    )
                 }
-            }
-            fillPath.lineTo(lastX, size.height)
-            fillPath.close()
+                .pointerInput(elePoints) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            if (activeScrub != null) {
+                                activeScrub = null
+                                currentOnScrub(null)
+                            } else {
+                                updateScrub(offset.x, size.width)
+                            }
+                        },
+                    )
+                }
+                .drawWithCache {
+                    val topPad = 4.dp.toPx()
+                    val plotHeight = max(1f, size.height - topPad - 2.dp.toPx())
+                    val linePath = Path()
+                    val fillPath = Path()
+                    var lastX = 0f
+                    elePoints.forEachIndexed { idx, pt ->
+                        val x = ((pt.distM / maxDist) * size.width).toFloat()
+                        lastX = x
+                        val y = ((1.0 - (pt.eleM!! - minEle) / eleSpan) * plotHeight).toFloat() + topPad
+                        if (idx == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, size.height)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            linePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(lastX, size.height)
+                    fillPath.close()
 
-            drawLine(
-                color = BorderLight,
-                start = Offset(0f, size.height),
-                end = Offset(size.width, size.height),
-                strokeWidth = 1.dp.toPx(),
-            )
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        TrailRust.copy(alpha = 0.22f),
-                        TrailRust.copy(alpha = 0.02f),
-                    ),
-                ),
-            )
-            drawPath(
-                path = linePath,
-                color = TrailRust,
-                style = Stroke(
-                    width = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
-        }
+                    val fillBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            TrailRust.copy(alpha = 0.22f),
+                            TrailRust.copy(alpha = 0.02f),
+                        ),
+                    )
+                    val lineStroke = Stroke(
+                        width = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    val baselineStroke = 1.dp.toPx()
+                    val scrubOuterRadius = 5.5.dp.toPx()
+                    val scrubInnerRadius = 3.5.dp.toPx()
+
+                    onDrawBehind {
+                        drawLine(
+                            color = BorderLight,
+                            start = Offset(0f, size.height),
+                            end = Offset(size.width, size.height),
+                            strokeWidth = baselineStroke,
+                        )
+                        drawPath(path = fillPath, brush = fillBrush)
+                        drawPath(path = linePath, color = TrailRust, style = lineStroke)
+
+                        val reading = activeScrub
+                        if (reading != null) {
+                            val sx = ((reading.distM / maxDist) * size.width).toFloat()
+                            val sy = ((1.0 - (reading.eleM - minEle) / eleSpan) * plotHeight).toFloat() + topPad
+                            drawLine(
+                                color = TrailRust.copy(alpha = 0.55f),
+                                start = Offset(sx, 0f),
+                                end = Offset(sx, size.height),
+                                strokeWidth = 1.25.dp.toPx(),
+                                pathEffect = dashEffect,
+                            )
+                            drawCircle(
+                                color = SurfaceCanvas,
+                                radius = scrubOuterRadius,
+                                center = Offset(sx, sy),
+                            )
+                            drawCircle(
+                                color = TrailRust,
+                                radius = scrubInnerRadius,
+                                center = Offset(sx, sy),
+                            )
+                        }
+                    }
+                },
+        )
     }
 }

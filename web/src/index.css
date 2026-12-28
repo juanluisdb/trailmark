@@ -163,6 +163,10 @@ button,
   animation: dialog-in 200ms var(--ease-out);
 }
 
+.mobile-sheet-shell {
+  transition: transform 280ms var(--ease-drawer);
+}
+
 .mobile-sheet-animated {
   animation: sheet-up 220ms var(--ease-drawer);
 }
@@ -188,6 +192,12 @@ button,
   border-top-color: rgb(255 254 249 / 0.96);
 }
 
+@media (max-width: 767px) {
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
+    display: none;
+  }
+}
+
 @media (min-width: 768px) {
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
     box-sizing: border-box;
@@ -196,6 +206,9 @@ button,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mobile-sheet-shell {
+    transition: none;
+  }
   .popover-animated,
   .dropdown-animated,
   .dialog-content-animated,

@@ -18,6 +18,8 @@ import com.trailmark.app.data.SpotDetail
 import com.trailmark.app.data.SpotLink
 import com.trailmark.app.data.SpotSummary
 import com.trailmark.app.data.SpotTrack
+import com.trailmark.app.data.TrackBBox
+import com.trailmark.app.data.TrackPoint
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.data.TrailmarkApi
 import com.trailmark.app.data.UpdateLinkRequest
@@ -28,12 +30,12 @@ import com.trailmark.app.domain.LinkHelpers
 import com.trailmark.app.domain.ShareIntentParser
 import com.trailmark.app.domain.SharedGeoPayload
 import com.trailmark.app.domain.SharedLinkPayload
+import com.trailmark.app.map.CameraTarget
 import com.trailmark.app.map.FlyToRequest
 import com.trailmark.app.map.LatLng
 import com.trailmark.app.map.LocationProvider
 import com.trailmark.app.map.MapPickEvent
 import com.trailmark.app.map.MapViewMode
-import com.trailmark.app.map.flyToForTrackBBox
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -137,6 +139,7 @@ data class TrailmarkUiState(
     val spotFilterQuery: String = "",
     val sheetState: SheetState = SheetState.SpotList,
     val activeTrackId: String? = null,
+    val scrubPoint: TrackPoint? = null,
     val isUploadingTrack: Boolean = false,
     val pendingShareLink: PendingShareLink? = null,
     val awaitingMapPickForShare: PendingShareLink? = null,
@@ -180,6 +183,16 @@ data class TrailmarkUiState(
 
     val draftTrackCoords: List<List<Double>>?
         get() = (sheetState as? SheetState.Draft)?.draft?.initialGpx?.preview?.previewCoords
+
+    val activeTrackBBox: TrackBBox?
+        get() = when (val s = sheetState) {
+            is SheetState.Detail -> {
+                val tracks = (s.loadState as? DetailLoadState.Loaded)?.detail?.tracks.orEmpty()
+                (tracks.firstOrNull { it.id == activeTrackId } ?: tracks.firstOrNull())?.bbox
+            }
+            is SheetState.Draft -> s.draft.initialGpx?.preview?.bbox
+            else -> null
+        }
 
     val movingPinCoords: LatLng?
         get() = (sheetState as? SheetState.MovePin)?.coords
@@ -397,8 +410,32 @@ class TrailmarkViewModel(
         _state.update {
             it.copy(
                 activeTrackId = trackId,
-                flyTo = chosen?.let { t -> flyToForTrackBBox(t.bbox, ++flySeq) } ?: it.flyTo,
+                scrubPoint = null,
+                flyTo = chosen?.let { t -> nextFitBounds(t.bbox) } ?: it.flyTo,
             )
+        }
+    }
+
+    fun setScrubPoint(point: TrackPoint?) {
+        _state.update { it.copy(scrubPoint = point) }
+    }
+
+    fun refitActiveRoute() {
+        val current = _state.value
+        val bbox = current.activeTrackBBox
+        if (bbox != null) {
+            _state.update { it.copy(flyTo = nextFitBounds(bbox)) }
+            return
+        }
+        when (val sheet = current.sheetState) {
+            is SheetState.Detail -> {
+                val detail = (sheet.loadState as? DetailLoadState.Loaded)?.detail ?: return
+                _state.update { it.copy(flyTo = nextFlyTo(LatLng(detail.lat, detail.lng), zoom = 14.0)) }
+            }
+            is SheetState.Draft -> {
+                _state.update { it.copy(flyTo = nextFlyTo(sheet.draft.coords, zoom = 14.0)) }
+            }
+            else -> Unit
         }
     }
 
@@ -467,6 +504,7 @@ class TrailmarkViewModel(
         _state.update {
             it.copy(
                 activeTrackId = null,
+                scrubPoint = null,
                 sheetState = SheetState.Detail(
                     spotId = spotId,
                     loadState = existingLoaded ?: DetailLoadState.Loading,
@@ -491,7 +529,7 @@ class TrailmarkViewModel(
 
     fun clearSelection() {
         detailJob?.cancel()
-        _state.update { it.copy(sheetState = SheetState.SpotList, activeTrackId = null) }
+        _state.update { it.copy(sheetState = SheetState.SpotList, activeTrackId = null, scrubPoint = null) }
     }
 
     private fun loadSpotDetail(spotId: String, fitTrack: Boolean = false) {
@@ -510,7 +548,7 @@ class TrailmarkViewModel(
                                     loadState = DetailLoadState.Loaded(res.data),
                                 ),
                                 flyTo = if (fitTrack && primaryTrack != null) {
-                                    flyToForTrackBBox(primaryTrack.bbox, ++flySeq)
+                                    nextFitBounds(primaryTrack.bbox)
                                 } else {
                                     current.flyTo
                                 },
@@ -551,6 +589,7 @@ class TrailmarkViewModel(
         _state.update {
             it.copy(
                 awaitingMapPickForShare = null,
+                scrubPoint = null,
                 sheetState = SheetState.Draft(
                     DraftSpot(
                         coords = coords,
@@ -761,7 +800,8 @@ class TrailmarkViewModel(
                             if (current.selectedSpotId == spot.id) {
                                 current.copy(
                                     activeTrackId = result.data.id,
-                                    flyTo = flyToForTrackBBox(result.data.bbox, ++flySeq),
+                                    scrubPoint = null,
+                                    flyTo = nextFitBounds(result.data.bbox),
                                 )
                             } else {
                                 current
@@ -811,7 +851,8 @@ class TrailmarkViewModel(
                             it.copy(
                                 sheetState = SheetState.Detail(spotId, DetailLoadState.Loading),
                                 activeTrackId = res.data.id,
-                                flyTo = flyToForTrackBBox(res.data.bbox, ++flySeq),
+                                scrubPoint = null,
+                                flyTo = nextFitBounds(res.data.bbox),
                             )
                         }
                         refreshAll(reloadActiveDetail = false)
@@ -887,7 +928,10 @@ class TrailmarkViewModel(
 
     fun startMovePin(detail: SpotDetail) {
         _state.update {
-            it.copy(sheetState = SheetState.MovePin(detail = detail, coords = LatLng(detail.lat, detail.lng)))
+            it.copy(
+                scrubPoint = null,
+                sheetState = SheetState.MovePin(detail = detail, coords = LatLng(detail.lat, detail.lng)),
+            )
         }
     }
 
@@ -1202,7 +1246,8 @@ class TrailmarkViewModel(
                             if (current.selectedSpotId == spotId) {
                                 current.copy(
                                     activeTrackId = track.id,
-                                    flyTo = flyToForTrackBBox(track.bbox, ++flySeq),
+                                    scrubPoint = null,
+                                    flyTo = nextFitBounds(track.bbox),
                                 )
                             } else {
                                 current
@@ -1238,7 +1283,7 @@ class TrailmarkViewModel(
                 is ApiResult.Failure -> showNotice(res.message)
                 is ApiResult.Success -> {
                     _state.update {
-                        if (it.activeTrackId == track.id) it.copy(activeTrackId = null) else it
+                        if (it.activeTrackId == track.id) it.copy(activeTrackId = null, scrubPoint = null) else it
                     }
                     refreshAll(reloadActiveDetail = false)
                     loadSpotDetail(spotId)
@@ -1393,7 +1438,8 @@ class TrailmarkViewModel(
                             snackbar = null,
                             pendingShareLink = null,
                             awaitingMapPickForShare = null,
-                            flyTo = flyToForTrackBBox(preview.bbox, ++flySeq),
+                            flyTo = nextFitBounds(preview.bbox),
+                            scrubPoint = null,
                             sheetState = SheetState.Draft(newDraft),
                         )
                     }
@@ -1606,7 +1652,10 @@ class TrailmarkViewModel(
     }
 
     private fun nextFlyTo(coords: LatLng, zoom: Double): FlyToRequest =
-        FlyToRequest(coords = coords, zoom = zoom, seq = ++flySeq)
+        FlyToRequest(target = CameraTarget.Point(coords = coords, zoom = zoom), seq = ++flySeq)
+
+    private fun nextFitBounds(bbox: TrackBBox): FlyToRequest =
+        FlyToRequest(target = CameraTarget.Bounds(bbox = bbox), seq = ++flySeq)
 
     private fun showNotice(
         message: String,

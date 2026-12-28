@@ -1087,6 +1087,45 @@ class TrailmarkViewModelTest {
         }
     }
 
+    @Test
+    fun scrubPointAndRefitActiveRoute_emitBoundsTargetAndClearOnTrackSwitch() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val track1 = """{"id":"t1","spot_id":"s1","name":"Loop","filename":"loop.gpx","distance_m":9400.0,"elevation_gain_m":910.0,"elevation_loss_m":910.0,"min_ele_m":1550.0,"max_ele_m":2460.0,"start_lat":42.23,"start_lng":1.70,"end_lat":42.23,"end_lng":1.70,"bbox":{"min_lat":42.22,"max_lat":42.25,"min_lng":1.69,"max_lng":1.72},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.23],[1.71,42.24]],"detail_points":[{"lat":42.23,"lng":1.70,"ele_m":1550.0,"dist_m":0.0},{"lat":42.24,"lng":1.71,"ele_m":2460.0,"dist_m":9400.0}],"waypoints":[],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}"""
+            server.dispatcher = responding { request ->
+                when (request.path) {
+                    "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.70,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[$track1]}""",
+                    )
+                    "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Pedraforca","lat":42.24,"lng":1.70,"list_ids":[],"visit_count":0,"track_count":1,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.selectSpot("s1", flyToSpot = true)
+            val loaded = vm.state.first {
+                (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded
+            }
+            val initialFly = loaded.flyTo!!
+            assertTrue(initialFly.target is com.trailmark.app.map.CameraTarget.Bounds)
+
+            val pt = com.trailmark.app.data.TrackPoint(lat = 42.24, lng = 1.71, eleM = 2460.0, distM = 9400.0)
+            vm.setScrubPoint(pt)
+            assertEquals(pt, vm.state.value.scrubPoint)
+
+            vm.refitActiveRoute()
+            val refitted = vm.state.value.flyTo!!
+            assertTrue(refitted.seq > initialFly.seq)
+            assertTrue(refitted.target is com.trailmark.app.map.CameraTarget.Bounds)
+
+            vm.clearSelection()
+            assertEquals(null, vm.state.value.scrubPoint)
+        }
+    }
+
     private fun model(server: MockWebServer, listener: EventListener = EventListener.NONE): TrailmarkViewModel {
         val settings = FakeSettingsRepo(CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))))
         val client = OkHttpClient.Builder()
