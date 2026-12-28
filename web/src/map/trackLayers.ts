@@ -3,6 +3,7 @@ import type maplibregl from 'maplibre-gl';
 import type { SpotSummary, SpotTrack, TrackBBox, TrackPoint, TrackWaypoint } from '../api/client';
 import { formatElevation } from '../lib/gpx';
 import type { ParsedGpxPreview } from '../lib/gpx';
+import type { MapPadding } from '../lib/sheetMath';
 
 export const ALL_TRACKS_SOURCE_ID = 'trailmark-all-tracks-src';
 export const HOVER_TRACK_SOURCE_ID = 'trailmark-hover-track-src';
@@ -461,22 +462,33 @@ export function buildWaypointPopupDom(name: string, eleRaw: unknown, desc: strin
   return wrap;
 }
 
-export function fitMapToBBox(map: maplibregl.Map, bbox: TrackBBox) {
+export function fitMapToBBox(map: maplibregl.Map, bbox: TrackBBox, padding?: MapPadding) {
+  const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+  const resolvedPadding: MapPadding = padding ?? {
+    top: 88,
+    bottom: 72,
+    left: isDesktop ? 416 : 40,
+    right: 44,
+  };
   if (
     Math.abs(bbox.max_lng - bbox.min_lng) < 1e-6 &&
     Math.abs(bbox.max_lat - bbox.min_lat) < 1e-6
   ) {
-    map.easeTo({ center: [bbox.min_lng, bbox.min_lat], zoom: 14, duration: 450 });
+    map.easeTo({
+      center: [bbox.min_lng, bbox.min_lat],
+      zoom: 14,
+      padding: resolvedPadding,
+      duration: 450,
+    });
     return;
   }
-  const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
   map.fitBounds(
     [
       [bbox.min_lng, bbox.min_lat],
       [bbox.max_lng, bbox.max_lat],
     ],
     {
-      padding: { top: 88, bottom: 72, left: isDesktop ? 416 : 40, right: 44 },
+      padding: resolvedPadding,
       maxZoom: 15,
       duration: 500,
     },

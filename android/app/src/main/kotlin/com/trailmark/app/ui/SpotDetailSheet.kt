@@ -69,6 +69,7 @@ import com.trailmark.app.data.PatchField
 import com.trailmark.app.data.SpotDetail
 import com.trailmark.app.data.SpotLink
 import com.trailmark.app.data.SpotTrack
+import com.trailmark.app.data.TrackPoint
 import com.trailmark.app.data.TrailList
 import com.trailmark.app.data.Visit
 import com.trailmark.app.domain.LinkHelpers
@@ -101,6 +102,7 @@ fun SpotDetailSheetContent(
     onDeleteSpot: () -> Unit,
     onSetListMembership: (String, Boolean) -> Unit,
     onSelectTrack: (String) -> Unit,
+    onScrubPoint: (TrackPoint?) -> Unit,
     onPickGpxFile: () -> Unit,
     onRenameTrack: suspend (trackId: String, name: String) -> Boolean,
     onDeleteTrack: (SpotTrack) -> Unit,
@@ -421,6 +423,7 @@ fun SpotDetailSheetContent(
             activeTrackId = activeTrackId,
             uploading = uploadingTrack,
             onSelectTrack = onSelectTrack,
+            onScrubPoint = onScrubPoint,
             onPickGpxFile = onPickGpxFile,
             onRenameTrack = onRenameTrack,
             onDeleteTrack = onDeleteTrack,

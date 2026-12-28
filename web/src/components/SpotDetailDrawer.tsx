@@ -335,7 +335,7 @@ export function SpotDetailDrawer({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+      <div className="sheet-scroll-area flex-1 overflow-y-auto overscroll-contain px-5 pt-4">
         {movingPin && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <p className="text-xs font-medium text-amber-950">

@@ -163,6 +163,10 @@ button,
   animation: dialog-in 200ms var(--ease-out);
 }
 
+.mobile-sheet-shell {
+  transition: transform 280ms var(--ease-drawer);
+}
+
 .mobile-sheet-animated {
   animation: sheet-up 220ms var(--ease-drawer);
 }
@@ -188,7 +192,26 @@ button,
   border-top-color: rgb(255 254 249 / 0.96);
 }
 
+.sheet-scroll-area {
+  padding-bottom: calc(var(--sheet-scroll-pad, 0px) + env(safe-area-inset-bottom, 0px) + 1rem);
+}
+
+@media (max-width: 767px) {
+  .maplibregl-ctrl-bottom-right {
+    left: 8px;
+    right: auto;
+    bottom: calc(var(--mobile-sheet-visible, 148px) + 8px);
+    transition: bottom 280ms var(--ease-drawer);
+  }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
+    display: none;
+  }
+}
+
 @media (min-width: 768px) {
+  .sheet-scroll-area {
+    padding-bottom: 1rem;
+  }
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
     box-sizing: border-box;
     max-width: calc(100vw - 432px);
@@ -196,6 +219,10 @@ button,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mobile-sheet-shell,
+  .maplibregl-ctrl-bottom-right {
+    transition: none;
+  }
   .popover-animated,
   .dropdown-animated,
   .dialog-content-animated,

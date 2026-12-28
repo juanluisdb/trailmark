@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@radix-ui/react-popover';
 import {
   Check,
+  Focus,
   Layers,
   LogOut,
   MapPin,
   Mountain,
-  PanelLeftClose,
-  PanelLeftOpen,
   Route,
   Search,
   Star,
@@ -36,6 +36,7 @@ import { AuthGate } from './components/AuthGate';
 import { DraftSpotForm } from './components/DraftSpotForm';
 import type { DraftState } from './components/DraftSpotForm';
 import { ListManager } from './components/ListManager';
+import { MobileSheetContainer } from './components/MobileSheetContainer';
 import { RouteTrace } from './components/RouteTrace';
 import { SearchBar } from './components/SearchBar';
 import { SpotDetailDrawer } from './components/SpotDetailDrawer';
@@ -47,6 +48,8 @@ import {
   parseGpxPreview,
 } from './lib/gpx';
 import { defaultLabelsForUrl } from './lib/links';
+import { computeMapPadding, getSheetVisibleHeightPx } from './lib/sheetMath';
+import type { SheetLevel } from './lib/sheetMath';
 import { MAP_VIEWS } from './map/basemaps';
 import type { MapViewId } from './map/basemaps';
 import { MapCanvas } from './map/MapCanvas';
@@ -88,7 +91,20 @@ export function App() {
   const [mapView, setMapView] = useState<MapViewId>('map');
   const [terrain3d, setTerrain3d] = useState(false);
   const [showAllTracks, setShowAllTracks] = useState(false);
-  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(() => Boolean(initialRecovered));
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
+  const isMobile = viewport.width < 768;
+  const [sheetLevel, setSheetLevel] = useState<SheetLevel>(() =>
+    initialRecovered ? 'half' : 'peek',
+  );
+  const [chromeMetrics, setChromeMetrics] = useState({
+    topBottomPx: 64,
+    desktopPanelRightPx: 392,
+  });
+  const topChromeRef = useRef<HTMLDivElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredSpotId, setHoveredSpotId] = useState<string | null>(null);
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
@@ -181,6 +197,50 @@ export function App() {
   }, [checkAuth]);
 
   useEffect(() => {
+    const updateViewport = () => {
+      setViewport({
+        width: window.innerWidth,
+        height: window.visualViewport?.height ?? window.innerHeight,
+      });
+    };
+    window.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    const measure = () => {
+      const topRect = topChromeRef.current?.getBoundingClientRect();
+      const panelRect = asideRef.current?.getBoundingClientRect();
+      const nextTop = topRect ? Math.round(topRect.bottom) : 64;
+      const nextRight = !isMobile && panelRect ? Math.round(panelRect.right) : 0;
+      setChromeMetrics((prev) =>
+        prev.topBottomPx === nextTop && prev.desktopPanelRightPx === nextRight
+          ? prev
+          : { topBottomPx: nextTop, desktopPanelRightPx: nextRight },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    if (topChromeRef.current) {
+      ro.observe(topChromeRef.current);
+    }
+    if (asideRef.current) {
+      ro.observe(asideRef.current);
+    }
+    return () => ro.disconnect();
+  }, [ready, isMobile, selectedId, draft, movingPin]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
@@ -208,6 +268,7 @@ export function App() {
     setDraftSummary('');
     setDraftLinkUrl('');
     setDraftAttachListId(null);
+    setSheetLevel('peek');
   }, []);
 
   const clearSpotSelection = useCallback(() => {
@@ -215,6 +276,7 @@ export function App() {
     setActiveTrackId(null);
     setScrubPoint(null);
     setMovingPin(null);
+    setSheetLevel('peek');
   }, []);
 
   useEffect(() => {
@@ -299,7 +361,7 @@ export function App() {
       setDraftSummary('');
       setDraftLinkUrl('');
       setDraftAttachListId(listFilter);
-      setSidebarOpenMobile(true);
+      setSheetLevel('half');
       void fetchReverseForDraft(activeCoords.lat, activeCoords.lng, snapped?.title ?? null);
     },
     [listFilter, fetchReverseForDraft, saveAttempt, clearSpotSelection],
@@ -394,7 +456,7 @@ export function App() {
         setDraftSummary('');
         setDraftLinkUrl('');
         setDraftAttachListId(listFilter);
-        setSidebarOpenMobile(true);
+        setSheetLevel('half');
         setFitBounds({ bbox: preview.bbox, seq: Date.now() });
         void fetchReverseForDraft(preview.start.lat, preview.start.lng, preview.name);
       } catch (error) {
@@ -436,6 +498,7 @@ export function App() {
       setSelectedId(spotId);
       setActiveTrackId(data.id);
       setScrubPoint(null);
+      setSheetLevel('half');
       setFitBounds({ bbox: data.bbox, seq: Date.now() });
       await invalidateJournal(queryClient, spotId);
       toast.success(`Attached "${data.name}"`);
@@ -523,6 +586,7 @@ export function App() {
       abandonDraft();
       queryClient.setQueryData(spotQuery(spot.id).queryKey, spot);
       setSelectedId(spot.id);
+      setSheetLevel('half');
       const gpxNeedsReattach = Boolean(attempt.hadGpxBeforeReload && !attempt.attachments.gpx);
       if (droppedFields) {
         notifyError(
@@ -630,10 +694,51 @@ export function App() {
   const draftTargetList = lists.find((l) => l.id === draftAttachListId) ?? null;
 
   const pending = selectedId ? pendingAttachments[selectedId] : undefined;
+  const hideMobileSearch =
+    isMobile && (selectedId !== null || draft !== null || movingPin !== null);
+  const activeTrack =
+    selectedSpotTracks.find((t) => t.id === resolvedActiveTrackId) ?? selectedSpotTracks[0] ?? null;
+  const activeBBox = activeTrack?.bbox ?? draft?.gpxPreview?.bbox ?? null;
+  const mobileCameraVisiblePx =
+    selectedId !== null || draft !== null
+      ? getSheetVisibleHeightPx(sheetLevel === 'peek' ? 'peek' : 'half', viewport.height)
+      : getSheetVisibleHeightPx('peek', viewport.height);
+  const mapPadding = computeMapPadding({
+    viewportWidth: viewport.width,
+    viewportHeight: viewport.height,
+    isMobile,
+    desktopPanelRightPx: chromeMetrics.desktopPanelRightPx,
+    topChromeBottomPx: hideMobileSearch ? 12 : chromeMetrics.topBottomPx,
+    mobileSheetVisiblePx: mobileCameraVisiblePx,
+  });
+
+  const handleFitActiveRoute = () => {
+    if (activeBBox) {
+      setFitBounds({ bbox: activeBBox, seq: Date.now() });
+      return;
+    }
+    if (selectedSpot) {
+      setFlyTo({ lat: selectedSpot.lat, lng: selectedSpot.lng, zoom: 14, seq: Date.now() });
+      return;
+    }
+    if (draft) {
+      setFlyTo({ lat: draft.lat, lng: draft.lng, zoom: 14, seq: Date.now() });
+    }
+  };
+
+  const showFitButton =
+    (activeBBox !== null || selectedSpot !== undefined || draft !== null) &&
+    (!isMobile || sheetLevel !== 'full');
+  const mobileSheetVisiblePx = getSheetVisibleHeightPx(sheetLevel, viewport.height);
+  const mobileFitBottomPx = mobileSheetVisiblePx + 12;
+  const rootStyle: (CSSProperties & { '--mobile-sheet-visible'?: string }) | undefined = isMobile
+    ? { '--mobile-sheet-visible': `${mobileSheetVisiblePx}px` }
+    : undefined;
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-canvas"
+      className="relative h-full w-full overflow-clip bg-canvas"
+      style={rootStyle}
       onDragEnter={(e) => {
         if (!isFileDrag(e)) {
           return;
@@ -674,9 +779,9 @@ export function App() {
       }}
     >
       <Toaster
-        position="bottom-right"
+        position={isMobile ? 'top-center' : 'bottom-right'}
         offset={{ bottom: 44, right: 56 }}
-        mobileOffset={{ bottom: 56 }}
+        mobileOffset={{ top: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}
         richColors
         closeButton
       />
@@ -721,6 +826,7 @@ export function App() {
         movingPin={movingPin}
         mapView={mapView}
         terrain3d={terrain3d}
+        mapPadding={mapPadding}
         flyTo={flyTo}
         fitBounds={fitBounds}
         onSelectSpot={(id) => {
@@ -732,7 +838,7 @@ export function App() {
           setActiveTrackId(null);
           setScrubPoint(null);
           setSelectedId(id);
-          setSidebarOpenMobile(true);
+          setSheetLevel('half');
         }}
         onSelectTrack={(trackId) => {
           setActiveTrackId(trackId);
@@ -749,52 +855,42 @@ export function App() {
 
       {/* Top Overlay Bar: Search + Unified Map Views */}
       <div
-        className="pointer-events-none absolute left-3 right-3 z-10 flex items-center justify-between gap-2 md:left-[25rem] md:right-4"
-        style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
+        ref={topChromeRef}
+        className={`pointer-events-none absolute left-3 right-3 z-10 flex items-center gap-2 md:left-[25rem] md:right-4 md:top-4 ${
+          hideMobileSearch ? 'justify-end' : 'justify-between'
+        }`}
+        style={!isMobile ? undefined : { top: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
-        <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSidebarOpenMobile((v) => !v)}
-            aria-label={sidebarOpenMobile ? 'Hide spots panel' : 'Show spots panel'}
-            aria-expanded={sidebarOpenMobile}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-paper/95 text-ink backdrop-blur transition-transform active:scale-[0.96] md:hidden"
-            style={{ boxShadow: 'var(--shadow-panel)' }}
-          >
-            {sidebarOpenMobile ? (
-              <PanelLeftClose className="h-4 w-4" />
-            ) : (
-              <PanelLeftOpen className="h-4 w-4" />
-            )}
-          </button>
-
-          <SearchBar
-            onPickLocation={(picked) => {
-              if (savingRef.current || saveAttempt) {
-                return;
-              }
-              abandonDraft();
-              clearSpotSelection();
-              setDraft({
-                lat: picked.lat,
-                lng: picked.lng,
-                rawCoords: { lat: picked.lat, lng: picked.lng },
-                snappedCoords: null,
-                snappedTitle: null,
-                usingSnapped: false,
-                reverseSuggestion: null,
-              });
-              setDraftTitle(picked.suggestedTitle ?? '');
-              setDraftLocationLabel(picked.locationLabel ?? '');
-              setDraftSummary('');
-              setDraftLinkUrl(picked.attachedUrl ?? '');
-              setDraftAttachListId(listFilter);
-              setSidebarOpenMobile(true);
-              setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
-            }}
-            onError={notifyError}
-          />
-        </div>
+        {!hideMobileSearch && (
+          <div className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2">
+            <SearchBar
+              onPickLocation={(picked) => {
+                if (savingRef.current || saveAttempt) {
+                  return;
+                }
+                abandonDraft();
+                clearSpotSelection();
+                setDraft({
+                  lat: picked.lat,
+                  lng: picked.lng,
+                  rawCoords: { lat: picked.lat, lng: picked.lng },
+                  snappedCoords: null,
+                  snappedTitle: null,
+                  usingSnapped: false,
+                  reverseSuggestion: null,
+                });
+                setDraftTitle(picked.suggestedTitle ?? '');
+                setDraftLocationLabel(picked.locationLabel ?? '');
+                setDraftSummary('');
+                setDraftLinkUrl(picked.attachedUrl ?? '');
+                setDraftAttachListId(listFilter);
+                setSheetLevel('half');
+                setFlyTo({ lat: picked.lat, lng: picked.lng, zoom: 12, seq: Date.now() });
+              }}
+              onError={notifyError}
+            />
+          </div>
+        )}
 
         {/* Desktop Unified View Switcher + Tracks + 3D Relief */}
         <div className="pointer-events-auto hidden items-center gap-1.5 lg:flex">
@@ -921,27 +1017,31 @@ export function App() {
         </div>
       </div>
 
-      {/* Spots Panel: Floating shrink-wrap card on desktop, full-width bottom sheet on mobile */}
-      <aside
-        className={`${
-          sidebarOpenMobile ? 'mobile-sheet-animated flex' : 'hidden md:flex'
-        } absolute inset-x-0 bottom-0 z-20 max-h-[78dvh] flex-col overflow-hidden rounded-t-2xl bg-paper/97 backdrop-blur md:inset-x-auto md:bottom-auto md:left-4 md:top-4 md:max-h-[calc(100dvh-2rem)] md:w-[376px] md:rounded-2xl`}
-        style={{
-          boxShadow: 'var(--shadow-panel)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-        }}
-        aria-label="Saved hiking spots"
-      >
-        {/* Mobile sheet grab handle */}
-        <div className="flex shrink-0 items-center justify-center pt-2 md:hidden">
-          <button
-            type="button"
-            onClick={() => setSidebarOpenMobile(false)}
-            aria-label="Close spots sheet"
-            className="h-1.5 w-10 rounded-full bg-rule"
-          />
-        </div>
+      {showFitButton && (
+        <button
+          type="button"
+          onClick={handleFitActiveRoute}
+          aria-label={activeBBox ? 'Fit route' : 'Center on spot'}
+          title={activeBBox ? 'Fit route in view' : 'Center map on spot'}
+          className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-paper/95 text-ink backdrop-blur transition-[bottom,transform,background-color] duration-[280ms] ease-[var(--ease-drawer)] hover:bg-fog active:scale-[0.96] motion-reduce:transition-none md:bottom-[156px] md:right-2.5 md:h-9 md:w-9"
+          style={{
+            boxShadow: 'var(--shadow-panel)',
+            ...(isMobile ? { bottom: `${mobileFitBottomPx}px` } : null),
+          }}
+        >
+          <Focus className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
 
+      {/* Spots Panel: Floating shrink-wrap card on desktop, 3-stop bottom sheet on mobile */}
+      <MobileSheetContainer
+        asideRef={asideRef}
+        isMobile={isMobile}
+        viewportHeight={viewport.height}
+        level={sheetLevel}
+        onLevelChange={setSheetLevel}
+        ariaLabel="Saved hiking spots"
+      >
         {selectedSpot ? (
           <>
             {pending === 'saving' && (
@@ -1041,7 +1141,7 @@ export function App() {
           />
         ) : (
           <>
-            <header className="shrink-0 border-b border-rule px-5 pt-4 pb-3">
+            <header className="shrink-0 border-b border-rule px-5 pt-2 pb-2.5 md:pt-4 md:pb-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <img src="/mark.svg" alt="" className="h-5 w-auto" />
@@ -1108,49 +1208,50 @@ export function App() {
                 })}
               </div>
 
-              {(spots.length > 0 ||
-                lists.length > 0 ||
-                Boolean(searchQuery) ||
-                listFilter !== null ||
-                visitFilter !== 'all') && (
-                <>
-                  <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
-                    <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
-                    <label htmlFor="spot-filter-q" className="sr-only">
-                      Filter saved spots, regions, and visit notes
-                    </label>
-                    <input
-                      id="spot-filter-q"
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter spots & notes…"
-                      className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Clear filter"
-                        className="rounded p-0.5 text-muted hover:bg-paper"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+              {(!isMobile || sheetLevel !== 'peek') &&
+                (spots.length > 0 ||
+                  lists.length > 0 ||
+                  Boolean(searchQuery) ||
+                  listFilter !== null ||
+                  visitFilter !== 'all') && (
+                  <>
+                    <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
+                      <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+                      <label htmlFor="spot-filter-q" className="sr-only">
+                        Filter saved spots, regions, and visit notes
+                      </label>
+                      <input
+                        id="spot-filter-q"
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter spots & notes…"
+                        className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear filter"
+                          className="rounded p-0.5 text-muted hover:bg-paper"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-                  <ListManager
-                    lists={lists}
-                    selectedListId={listFilter}
-                    onSelectList={setListFilter}
-                    onChanged={() => invalidateJournal(queryClient)}
-                    onError={notifyError}
-                  />
-                </>
-              )}
+                    <ListManager
+                      lists={lists}
+                      selectedListId={listFilter}
+                      onSelectList={setListFilter}
+                      onChanged={() => invalidateJournal(queryClient)}
+                      onError={notifyError}
+                    />
+                  </>
+                )}
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1">
+            <div className="sheet-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1">
               {spotResults.isPending ? (
                 <p className="p-4 text-xs text-muted">Loading spots…</p>
               ) : spots.length === 0 ? (
@@ -1202,6 +1303,7 @@ export function App() {
                             setActiveTrackId(null);
                             setScrubPoint(null);
                             setSelectedId(s.id);
+                            setSheetLevel('half');
                             if (s.track_count === 0) {
                               setFlyTo({ lat: s.lat, lng: s.lng, seq: Date.now() });
                             }
@@ -1271,7 +1373,7 @@ export function App() {
             </div>
           </>
         )}
-      </aside>
+      </MobileSheetContainer>
     </div>
   );
 }

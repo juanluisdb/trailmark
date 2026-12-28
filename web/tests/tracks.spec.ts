@@ -210,3 +210,66 @@ test('nearby spot suggestion ignores active sidebar filter', async ({ page, requ
 
   await expect(page.getByRole('button', { name: /Pedraforca Summit/ })).toBeVisible();
 });
+
+test('mobile viewport opens route detail at half-sheet with map unobstructed and search hidden', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const createResp = await request.post('/api/v1/spots', {
+    data: { title: 'Pedraforca Mobile', lat: 42.24, lng: 1.703 },
+  });
+  expect(createResp.status()).toBe(201);
+  const seeded: SpotDetail = await createResp.json();
+
+  const uploadResp = await request.post(`/api/v1/spots/${seeded.id}/tracks`, {
+    headers: { 'content-type': 'application/gpx+xml' },
+    data: SYNTHETIC_LOOP_GPX,
+  });
+  expect(uploadResp.status()).toBe(201);
+
+  await page.goto('/');
+
+  // Starts at peek on mobile with search visible and unclipped header.
+  const sheet = page.getByRole('complementary', { name: 'Saved hiking spots' });
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'peek');
+  await expect(page.getByRole('combobox', { name: /Search a place/i })).toBeVisible();
+  const headerBox = await sheet.locator('header').boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(844);
+
+  // Drag handle upward to expand from peek to half.
+  const handle = page.getByRole('button', { name: 'Expand spots sheet' });
+  const handleBox = await handle.boundingBox();
+  expect(handleBox).not.toBeNull();
+  const hx = handleBox!.x + handleBox!.width / 2;
+  const hy = handleBox!.y + handleBox!.height / 2;
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.mouse.move(hx, hy - 220, { steps: 6 });
+  await page.mouse.up();
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'half');
+  await sheet.getByRole('button', { name: /Pedraforca Mobile/ }).click();
+
+  // Detail opens at half-height, hides top search bar, shows Fit route button, and displays elevation profile.
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'half');
+  await expect(page.getByRole('combobox', { name: /Search a place/i })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Fit route' })).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: 'GPX routes' })
+      .getByRole('img', { name: 'Route elevation profile' }),
+  ).toBeVisible();
+
+  // Top edge of the half-sheet leaves generous unobscured map space above.
+  await expect.poll(async () => (await sheet.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(420);
+
+  // Tapping handle cycles half -> full -> half, and closing detail returns to peek.
+  await page.getByRole('button', { name: 'Expand spots sheet to full height' }).click();
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'full');
+  await page.getByRole('button', { name: 'Collapse spots sheet to half height' }).click();
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'half');
+  await page.getByRole('button', { name: 'Spots', exact: true }).click();
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'peek');
+});

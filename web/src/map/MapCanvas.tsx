@@ -6,6 +6,7 @@ import mlcontour from 'maplibre-contour';
 import type { SpotSummary, SpotTrack, TrackBBox, TrackPoint } from '../api/client';
 import { formatDistance, formatElevation } from '../lib/gpx';
 import type { ParsedGpxPreview } from '../lib/gpx';
+import type { MapPadding } from '../lib/sheetMath';
 import {
   EOX_SATELLITE_TILES,
   OPENFREEMAP_STYLE_URL,
@@ -100,6 +101,7 @@ export interface MapCanvasProps {
   movingPin: { lat: number; lng: number } | null;
   mapView: MapViewId;
   terrain3d: boolean;
+  mapPadding: MapPadding;
   flyTo: { lat: number; lng: number; zoom?: number; seq: number } | null;
   fitBounds: { bbox: TrackBBox; seq: number } | null;
   onSelectSpot: (id: string) => void;
@@ -505,6 +507,7 @@ export function MapCanvas({
   movingPin,
   mapView,
   terrain3d,
+  mapPadding,
   flyTo,
   fitBounds,
   onSelectSpot,
@@ -530,6 +533,7 @@ export function MapCanvas({
   const movingPinRef = useRef(movingPin);
   const viewRef = useRef(mapView);
   const terrainRef = useRef(terrain3d);
+  const mapPaddingRef = useRef(mapPadding);
   const selectedRef = useRef(selectedSpotId);
   const callbacksRef = useRef({
     onSelectSpot,
@@ -551,6 +555,7 @@ export function MapCanvas({
     movingPinRef.current = movingPin;
     viewRef.current = mapView;
     terrainRef.current = terrain3d;
+    mapPaddingRef.current = mapPadding;
     selectedRef.current = selectedSpotId;
     callbacksRef.current = {
       onSelectSpot,
@@ -588,6 +593,7 @@ export function MapCanvas({
 
     map.on('load', () => {
       readyRef.current = true;
+      map.setPadding(mapPaddingRef.current);
       ensureSpotLayers(map);
       syncMapViewLayers(map, viewRef.current);
       if (terrainRef.current) {
@@ -981,12 +987,26 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    map.setPadding({
+      top: mapPadding.top,
+      right: mapPadding.right,
+      bottom: mapPadding.bottom,
+      left: mapPadding.left,
+    });
+  }, [mapPadding.top, mapPadding.right, mapPadding.bottom, mapPadding.left]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !flyTo) {
       return;
     }
     map.easeTo({
       center: [flyTo.lng, flyTo.lat],
       zoom: flyTo.zoom ?? Math.max(map.getZoom(), 11),
+      padding: mapPaddingRef.current,
       duration: 450,
     });
   }, [flyTo]);
@@ -996,7 +1016,7 @@ export function MapCanvas({
     if (!map || !fitBounds) {
       return;
     }
-    fitMapToBBox(map, fitBounds.bbox);
+    fitMapToBBox(map, fitBounds.bbox, mapPaddingRef.current);
   }, [fitBounds]);
 
   useEffect(() => {
@@ -1010,7 +1030,7 @@ export function MapCanvas({
       return;
     }
     lastFittedSpotRef.current = selectedSpotId;
-    fitMapToBBox(map, primary.bbox);
+    fitMapToBBox(map, primary.bbox, mapPaddingRef.current);
   }, [selectedSpotId, selectedSpotTracks]);
 
   return (
