@@ -231,13 +231,24 @@ test('mobile viewport opens route detail at half-sheet with map unobstructed and
 
   await page.goto('/');
 
-  // Starts at peek on mobile with search visible.
+  // Starts at peek on mobile with search visible and unclipped header.
   const sheet = page.getByRole('complementary', { name: 'Saved hiking spots' });
   await expect(sheet).toHaveAttribute('data-sheet-level', 'peek');
   await expect(page.getByRole('combobox', { name: /Search a place/i })).toBeVisible();
+  const headerBox = await sheet.locator('header').boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(844);
 
-  // Expand to half to tap the spot row.
-  await page.getByRole('button', { name: 'Expand spots sheet' }).click();
+  // Drag handle upward to expand from peek to half.
+  const handle = page.getByRole('button', { name: 'Expand spots sheet' });
+  const handleBox = await handle.boundingBox();
+  expect(handleBox).not.toBeNull();
+  const hx = handleBox!.x + handleBox!.width / 2;
+  const hy = handleBox!.y + handleBox!.height / 2;
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.mouse.move(hx, hy - 220, { steps: 6 });
+  await page.mouse.up();
   await expect(sheet).toHaveAttribute('data-sheet-level', 'half');
   await sheet.getByRole('button', { name: /Pedraforca Mobile/ }).click();
 
@@ -254,9 +265,11 @@ test('mobile viewport opens route detail at half-sheet with map unobstructed and
   // Top edge of the half-sheet leaves generous unobscured map space above.
   await expect.poll(async () => (await sheet.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(420);
 
-  // Tapping handle cycles half -> full -> half.
+  // Tapping handle cycles half -> full -> half, and closing detail returns to peek.
   await page.getByRole('button', { name: 'Expand spots sheet to full height' }).click();
   await expect(sheet).toHaveAttribute('data-sheet-level', 'full');
   await page.getByRole('button', { name: 'Collapse spots sheet to half height' }).click();
   await expect(sheet).toHaveAttribute('data-sheet-level', 'half');
+  await page.getByRole('button', { name: 'Spots', exact: true }).click();
+  await expect(sheet).toHaveAttribute('data-sheet-level', 'peek');
 });

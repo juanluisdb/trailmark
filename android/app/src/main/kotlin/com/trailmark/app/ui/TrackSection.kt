@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -397,6 +399,7 @@ private fun ElevationProfileCanvas(
     val elePoints = remember(points) {
         points.filter { it.eleM != null && it.eleM.isFinite() }
     }
+    val currentElePoints by rememberUpdatedState(elePoints)
     val currentOnScrub by rememberUpdatedState(onScrubPoint)
     var activeScrub by remember(trackId) { mutableStateOf<ElevationScrubReading?>(null) }
 
@@ -408,15 +411,21 @@ private fun ElevationProfileCanvas(
 
     val minEle = remember(elePoints) { elePoints.minOf { it.eleM!! } }
     val maxEle = remember(elePoints) { elePoints.maxOf { it.eleM!! } }
-    val maxDist = remember(elePoints) { max(elePoints.last().distM, 1.0) }
+    val startDist = remember(elePoints) { elePoints.first().distM }
+    val distSpan = remember(elePoints) { max(elePoints.last().distM - elePoints.first().distM, 1.0) }
     val eleSpan = remember(minEle, maxEle) { max(maxEle - minEle, 20.0) }
 
     fun updateScrub(xPx: Float, widthPx: Int) {
         if (widthPx <= 0) return
-        val reading = findTrackPointAtFraction(elePoints, xPx / widthPx.toFloat())
+        val reading = findTrackPointAtFraction(currentElePoints, xPx / widthPx.toFloat())
         activeScrub = reading
         currentOnScrub(reading?.point)
     }
+
+    val chartA11yDescription = activeScrub?.let { r ->
+        val grade = r.gradePct?.let { g -> if (g > 0) ", plus $g percent grade" else ", $g percent grade" }.orEmpty()
+        "Elevation profile, ${formatTrackDistance(r.distM)}, ${formatTrackElevation(r.eleM)}$grade"
+    } ?: "Elevation profile, ${formatElevationRange(minEle, maxEle)}"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -457,7 +466,8 @@ private fun ElevationProfileCanvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp)
-                .pointerInput(elePoints) {
+                .semantics { contentDescription = chartA11yDescription }
+                .pointerInput(trackId) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset -> updateScrub(offset.x, size.width) },
                         onDragEnd = {
@@ -474,7 +484,7 @@ private fun ElevationProfileCanvas(
                         },
                     )
                 }
-                .pointerInput(elePoints) {
+                .pointerInput(trackId) {
                     detectTapGestures(
                         onTap = { offset ->
                             if (activeScrub != null) {
@@ -493,7 +503,7 @@ private fun ElevationProfileCanvas(
                     val fillPath = Path()
                     var lastX = 0f
                     elePoints.forEachIndexed { idx, pt ->
-                        val x = ((pt.distM / maxDist) * size.width).toFloat()
+                        val x = (((pt.distM - startDist) / distSpan) * size.width).toFloat()
                         lastX = x
                         val y = ((1.0 - (pt.eleM!! - minEle) / eleSpan) * plotHeight).toFloat() + topPad
                         if (idx == 0) {
@@ -536,7 +546,7 @@ private fun ElevationProfileCanvas(
 
                         val reading = activeScrub
                         if (reading != null) {
-                            val sx = ((reading.distM / maxDist) * size.width).toFloat()
+                            val sx = (((reading.distM - startDist) / distSpan) * size.width).toFloat()
                             val sy = ((1.0 - (reading.eleM - minEle) / eleSpan) * plotHeight).toFloat() + topPad
                             drawLine(
                                 color = TrailRust.copy(alpha = 0.55f),

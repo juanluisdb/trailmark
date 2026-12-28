@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -183,7 +184,7 @@ fun HomeScreen(
 
     val canHandleBack = isMovingPin ||
         state.sheetState !is SheetState.SpotList ||
-        sheetState.targetDetent == SheetDetent.FULL
+        sheetState.targetDetent != SheetDetent.PEEK
     BackHandler(enabled = canHandleBack) {
         when (val sheet = state.sheetState) {
             is SheetState.MovePin -> viewModel.cancelMovePin()
@@ -202,9 +203,12 @@ fun HomeScreen(
                 }
             }
             SheetState.SpotList -> {
-                if (sheetState.targetDetent == SheetDetent.FULL) {
-                    scope.launch { sheetState.animateTo(SheetDetent.PEEK) }
+                val target = if (sheetState.targetDetent == SheetDetent.FULL) {
+                    SheetDetent.HALF
+                } else {
+                    SheetDetent.PEEK
                 }
+                scope.launch { sheetState.animateTo(target) }
             }
         }
     }
@@ -295,105 +299,119 @@ fun HomeScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .onSizeChanged { topChromeHeightPx = it.height }
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!hideSearchBar) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    MapSearchBar(
-                        query = state.mapSearchQuery,
-                        results = state.mapSearchResults,
-                        isSearching = state.isMapSearching,
-                        focusTrigger = state.focusSearchSeq,
-                        onFocusConsumed = viewModel::consumeSearchFocus,
-                        onQueryChange = viewModel::onMapSearchQueryChanged,
-                        onSubmit = {
-                            focusManager.clearFocus()
-                            viewModel.submitMapSearch()
-                        },
-                        onPickResult = { result ->
-                            focusManager.clearFocus()
-                            viewModel.pickGeocodeResult(result)
-                        },
-                        onClear = {
-                            focusManager.clearFocus()
-                            viewModel.clearMapSearch()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MapLayersButton(
-                        mapView = state.mapView,
-                        showAllTracks = state.showAllTracks,
-                        onSelectMapView = viewModel::setMapView,
-                        onToggleAllTracks = viewModel::toggleShowAllTracks,
-                    )
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    MapLayersButton(
-                        mapView = state.mapView,
-                        showAllTracks = state.showAllTracks,
-                        onSelectMapView = viewModel::setMapView,
-                        onToggleAllTracks = viewModel::toggleShowAllTracks,
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    )
-                }
-            }
-
-            when (val banner = state.connectionBanner) {
-                ConnectionBanner.Hidden -> Unit
-                ConnectionBanner.Unauthorized -> {
-                    ConnectionAlertBanner(
-                        message = "API token required to connect to server",
-                        actionLabel = "Settings",
-                        onAction = viewModel::openSettings,
-                    )
-                }
-                is ConnectionBanner.Offline -> {
-                    ConnectionAlertBanner(
-                        message = "Server unreachable: ${banner.message}",
-                        actionLabel = "Settings",
-                        onAction = viewModel::openSettings,
-                    )
-                }
-            }
-
-            state.awaitingMapPickForShare?.let {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ForestGreenSoft,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { topChromeHeightPx = it.height + statusBarTopPx.roundToInt() + with(density) { 20.dp.roundToPx() } },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!hideSearchBar) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        Text(
-                            text = "Search above, tap the map, or tap a spot pin to attach",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ForestGreen,
-                            fontWeight = FontWeight.Medium,
+                        MapSearchInput(
+                            query = state.mapSearchQuery,
+                            isSearching = state.isMapSearching,
+                            focusTrigger = state.focusSearchSeq,
+                            onFocusConsumed = viewModel::consumeSearchFocus,
+                            onQueryChange = viewModel::onMapSearchQueryChanged,
+                            onSubmit = {
+                                focusManager.clearFocus()
+                                viewModel.submitMapSearch()
+                            },
+                            onClear = {
+                                focusManager.clearFocus()
+                                viewModel.clearMapSearch()
+                            },
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = viewModel::cancelAwaitingMapPickForShare) {
-                            Text("Cancel", color = ForestGreen)
+                        MapLayersButton(
+                            mapView = state.mapView,
+                            showAllTracks = state.showAllTracks,
+                            onSelectMapView = viewModel::setMapView,
+                            onToggleAllTracks = viewModel::toggleShowAllTracks,
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        MapLayersButton(
+                            mapView = state.mapView,
+                            showAllTracks = state.showAllTracks,
+                            onSelectMapView = viewModel::setMapView,
+                            onToggleAllTracks = viewModel::toggleShowAllTracks,
+                            modifier = Modifier.align(Alignment.TopEnd),
+                        )
+                    }
+                }
+
+                when (val banner = state.connectionBanner) {
+                    ConnectionBanner.Hidden -> Unit
+                    ConnectionBanner.Unauthorized -> {
+                        ConnectionAlertBanner(
+                            message = "API token required to connect to server",
+                            actionLabel = "Settings",
+                            onAction = viewModel::openSettings,
+                        )
+                    }
+                    is ConnectionBanner.Offline -> {
+                        ConnectionAlertBanner(
+                            message = "Server unreachable: ${banner.message}",
+                            actionLabel = "Settings",
+                            onAction = viewModel::openSettings,
+                        )
+                    }
+                }
+
+                state.awaitingMapPickForShare?.let {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ForestGreenSoft,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Search above, tap the map, or tap a spot pin to attach",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ForestGreen,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = viewModel::cancelAwaitingMapPickForShare) {
+                                Text("Cancel", color = ForestGreen)
+                            }
                         }
                     }
                 }
             }
+
+            if (!hideSearchBar && state.mapSearchResults.isNotEmpty()) {
+                MapSearchResultsCard(
+                    results = state.mapSearchResults,
+                    onPickResult = { result ->
+                        focusManager.clearFocus()
+                        viewModel.pickGeocodeResult(result)
+                    },
+                )
+            }
         }
 
-        val currentSheetTopPx = sheetState.currentTopPx(anchors)
-        val showFloatingControls = !isMovingPin &&
-            currentSheetTopPx > anchors.fullTopPx + with(density) { 120.dp.toPx() }
+        val fabHideThresholdPx = with(density) { 120.dp.toPx() }
+        val showFloatingControls by remember(anchors, isMovingPin, fabHideThresholdPx) {
+            derivedStateOf {
+                !isMovingPin && sheetState.currentTopPx(anchors) > anchors.fullTopPx + fabHideThresholdPx
+            }
+        }
         val showFitButton = state.activeTrackBBox != null ||
             state.sheetState is SheetState.Detail ||
             state.sheetState is SheetState.Draft
@@ -613,12 +631,14 @@ fun HomeScreen(
             }
         }
 
+        val snackbarTopDp = with(density) {
+            max(topChromeHeightPx.toFloat(), statusBarTopPx + 66.dp.toPx()).toDp()
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .align(Alignment.TopCenter)
+                .padding(top = snackbarTopDp, start = 12.dp, end = 12.dp),
         )
     }
 
@@ -787,15 +807,13 @@ private fun MapLayersButton(
 }
 
 @Composable
-private fun MapSearchBar(
+private fun MapSearchInput(
     query: String,
-    results: List<GeocodeResult>,
     isSearching: Boolean,
     focusTrigger: Int,
     onFocusConsumed: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onPickResult: (GeocodeResult) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -808,120 +826,121 @@ private fun MapSearchBar(
         }
     }
 
-    Column(modifier = modifier) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = SurfaceCanvas.copy(alpha = 0.96f),
-            shadowElevation = 5.dp,
-            modifier = Modifier.fillMaxWidth(),
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceCanvas.copy(alpha = 0.96f),
+        shadowElevation = 5.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = SlateSubtle,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Search place or paste link…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SlateSubtle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = SlateInk),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester),
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = SlateSubtle,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search place or paste link…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateSubtle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isSearching) {
-                    CircularProgressIndicator(
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = SlateInk),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+            }
+            if (isSearching) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = ForestGreen,
+                )
+            } else if (isMapsLink) {
+                TextButton(onClick = onSubmit) {
+                    Text("Import", color = ForestGreen, fontWeight = FontWeight.SemiBold)
+                }
+            } else if (query.isNotEmpty()) {
+                IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear search",
+                        tint = SlateMuted,
                         modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = ForestGreen,
                     )
-                } else if (isMapsLink) {
-                    TextButton(onClick = onSubmit) {
-                        Text("Import", color = ForestGreen, fontWeight = FontWeight.SemiBold)
-                    }
-                } else if (query.isNotEmpty()) {
-                    IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Clear search",
-                            tint = SlateMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
                 }
             }
         }
+    }
+}
 
-        if (results.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SurfaceCanvas,
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    results.take(5).forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPickResult(item) }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Place,
-                                contentDescription = null,
-                                tint = ForestGreen,
-                                modifier = Modifier.size(18.dp),
+@Composable
+private fun MapSearchResultsCard(
+    results: List<GeocodeResult>,
+    onPickResult: (GeocodeResult) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCanvas,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            results.take(5).forEachIndexed { index, item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPickResult(item) }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Place,
+                        contentDescription = null,
+                        tint = ForestGreen,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = SlateInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        item.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateSubtle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = SlateInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                item.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateSubtle,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                        if (index < results.take(5).lastIndex) {
-                            HorizontalDivider(color = BorderLight)
                         }
                     }
+                }
+                if (index < results.take(5).lastIndex) {
+                    HorizontalDivider(color = BorderLight)
                 }
             }
         }

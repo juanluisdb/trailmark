@@ -87,6 +87,12 @@ private const val DRAFT_LAYER_ID = "trailmark-draft-pin"
 private const val USER_LOC_LAYER_ID = "trailmark-user-loc"
 private const val SCRUB_POINT_LAYER_ID = "trailmark-scrub-point"
 
+// MapLibre Compose adds CameraFit.cameraPadding on top of MaplibreMap.viewportInsets,
+// so keep cameraPadding null here and let viewportInsets carry the measured chrome/sheet insets.
+internal fun trackBoundsCameraFit(): CameraFit = CameraFit(
+    fitPadding = DpPadding(28.dp, 28.dp, 28.dp, 28.dp),
+)
+
 @Composable
 @UiComposable
 fun TrailmarkMap(
@@ -121,7 +127,6 @@ fun TrailmarkMap(
     val currentOnPickMap by rememberUpdatedState(onPickMap)
     val currentOnMovePinCoords by rememberUpdatedState(onMovePinCoords)
     val currentIsMovingPin by rememberUpdatedState(isMovingPin)
-    val currentCameraPadding by rememberUpdatedState(cameraPadding)
 
     val spotsGeoJson = remember(spots, selectedSpotId) {
         buildSpotsGeoJson(spots, selectedSpotId)
@@ -396,7 +401,6 @@ fun TrailmarkMap(
 
     LaunchedEffect(flyTo?.seq) {
         val request = flyTo ?: return@LaunchedEffect
-        val padding = currentCameraPadding
         runCatching {
             when (val target = request.target) {
                 is CameraTarget.Point -> {
@@ -404,7 +408,6 @@ fun TrailmarkMap(
                         update = CameraUpdate(
                             center = Position(longitude = target.coords.lng, latitude = target.coords.lat),
                             zoom = target.zoom,
-                            padding = padding,
                         ),
                         animation = CameraAnimation.Ease.Standard,
                     )
@@ -419,7 +422,6 @@ fun TrailmarkMap(
                             update = CameraUpdate(
                                 center = Position(longitude = bbox.minLng, latitude = bbox.minLat),
                                 zoom = 14.5,
-                                padding = padding,
                             ),
                             animation = CameraAnimation.Ease.Standard,
                         )
@@ -429,10 +431,7 @@ fun TrailmarkMap(
                                 southwest = Position(longitude = bbox.minLng, latitude = bbox.minLat),
                                 northeast = Position(longitude = bbox.maxLng, latitude = bbox.maxLat),
                             ),
-                            fit = CameraFit(
-                                cameraPadding = padding,
-                                fitPadding = DpPadding(28.dp, 28.dp, 28.dp, 28.dp),
-                            ),
+                            fit = trackBoundsCameraFit(),
                             animation = CameraAnimation.Ease.Standard,
                         )
                     }

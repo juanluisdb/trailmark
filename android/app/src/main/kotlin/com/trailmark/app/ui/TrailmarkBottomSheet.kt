@@ -98,16 +98,17 @@ fun resolveSheetFlingTarget(
     velocityYPxPerSec: Float,
     anchors: SheetAnchorOffsets,
     velocityThresholdPxPerSec: Float,
+    hysteresisPx: Float = 12f,
 ): SheetDetent {
     if (velocityYPxPerSec < -velocityThresholdPxPerSec) {
         return when {
-            currentTopPx > anchors.halfTopPx + 12f -> SheetDetent.HALF
+            currentTopPx > anchors.halfTopPx + hysteresisPx -> SheetDetent.HALF
             else -> SheetDetent.FULL
         }
     }
     if (velocityYPxPerSec > velocityThresholdPxPerSec) {
         return when {
-            currentTopPx < anchors.halfTopPx - 12f -> SheetDetent.HALF
+            currentTopPx < anchors.halfTopPx - hysteresisPx -> SheetDetent.HALF
             else -> SheetDetent.PEEK
         }
     }
@@ -132,6 +133,7 @@ fun TrailmarkBottomSheet(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val flingVelocityThresholdPx = with(density) { 420.dp.toPx() }
+    val hysteresisPx = with(density) { 12.dp.toPx() }
 
     LaunchedEffect(anchors) {
         val newAnchors = DraggableAnchors {
@@ -151,7 +153,7 @@ fun TrailmarkBottomSheet(
         animationSpec = SheetSpringSpec,
     )
 
-    val nestedScrollConnection = remember(sheetState, anchors, flingVelocityThresholdPx) {
+    val nestedScrollConnection = remember(sheetState, anchors, flingVelocityThresholdPx, hysteresisPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val deltaY = available.y
@@ -186,6 +188,7 @@ fun TrailmarkBottomSheet(
                         velocityYPxPerSec = available.y,
                         anchors = anchors,
                         velocityThresholdPxPerSec = flingVelocityThresholdPx,
+                        hysteresisPx = hysteresisPx,
                     )
                     sheetState.animateTo(target)
                     return available
@@ -196,12 +199,13 @@ fun TrailmarkBottomSheet(
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 val currentTop = sheetState.currentTopPx(anchors)
                 val settledTop = anchors.topFor(sheetState.settledDetent)
-                if (abs(currentTop - settledTop) > 1f || available.y > flingVelocityThresholdPx) {
+                if (abs(currentTop - settledTop) > 1f) {
                     val target = resolveSheetFlingTarget(
                         currentTopPx = currentTop,
                         velocityYPxPerSec = available.y,
                         anchors = anchors,
                         velocityThresholdPxPerSec = flingVelocityThresholdPx,
+                        hysteresisPx = hysteresisPx,
                     )
                     sheetState.animateTo(target)
                     return available
@@ -228,6 +232,7 @@ fun TrailmarkBottomSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(48.dp)
                     .anchoredDraggable(
                         state = sheetState.draggableState,
                         orientation = Orientation.Vertical,
@@ -248,8 +253,7 @@ fun TrailmarkBottomSheet(
                             SheetDetent.HALF -> "Expand sheet to full height"
                             SheetDetent.FULL -> "Collapse sheet to half height"
                         }
-                    }
-                    .padding(top = 10.dp, bottom = 10.dp),
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

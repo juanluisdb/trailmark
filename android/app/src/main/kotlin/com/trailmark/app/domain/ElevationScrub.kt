@@ -18,12 +18,19 @@ fun findTrackPointAtFraction(
     points: List<TrackPoint>,
     fraction: Float,
 ): ElevationScrubReading? {
-    val elePoints = points.filter { it.eleM != null && it.eleM.isFinite() }
+    if (!fraction.isFinite()) return null
+    val elePoints = if (points.all { it.eleM != null && it.eleM.isFinite() }) {
+        points
+    } else {
+        points.filter { it.eleM != null && it.eleM.isFinite() }
+    }
     if (elePoints.size < 2) return null
 
     val clamped = fraction.coerceIn(0f, 1f)
-    val maxDist = max(elePoints.last().distM, 1.0)
-    val targetDist = clamped * maxDist
+    val startDist = elePoints.first().distM
+    val endDist = elePoints.last().distM
+    val distSpan = max(endDist - startDist, 1.0)
+    val targetDist = startDist + clamped * distSpan
 
     var bestIdx = 0
     var bestDiff = Double.POSITIVE_INFINITY

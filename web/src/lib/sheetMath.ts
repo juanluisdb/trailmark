@@ -7,7 +7,7 @@ export interface MapPadding {
   left: number;
 }
 
-export const MOBILE_PEEK_PX = 132;
+export const MOBILE_PEEK_PX = 148;
 const MOBILE_HALF_RATIO = 0.46;
 const MOBILE_HALF_MAX_PX = 430;
 const MOBILE_FULL_TOP_GAP_PX = 16;

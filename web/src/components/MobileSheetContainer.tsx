@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 
 import { getSheetVisibleHeightPx, resolveSheetSnap } from '../lib/sheetMath';
 import type { SheetLevel } from '../lib/sheetMath';
@@ -70,10 +70,12 @@ function MobileDraggableSheet({
 }: MobileDraggableSheetProps) {
   const [dragVisiblePx, setDragVisiblePx] = useState<number | null>(null);
   const [hasDragged, setHasDragged] = useState(false);
+  const suppressNextClickRef = useRef(false);
   const dragRef = useRef<{
     pointerId: number;
     startY: number;
     startVisiblePx: number;
+    lastVisiblePx: number;
     lastY: number;
     lastTime: number;
     velocityUpPxPerMs: number;
@@ -85,7 +87,7 @@ function MobileDraggableSheet({
   const settledVisiblePx = getSheetVisibleHeightPx(level, viewportHeight);
   const effectiveVisiblePx = dragVisiblePx ?? settledVisiblePx;
   const translateYPx = Math.max(0, fullHeightPx - effectiveVisiblePx);
-  const contentBottomInsetPx = hasDragged ? 0 : Math.max(0, fullHeightPx - settledVisiblePx);
+  const scrollPadPx = Math.max(0, fullHeightPx - settledVisiblePx);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!e.isPrimary) {
@@ -97,6 +99,7 @@ function MobileDraggableSheet({
       pointerId: e.pointerId,
       startY: e.clientY,
       startVisiblePx: settledVisiblePx,
+      lastVisiblePx: settledVisiblePx,
       lastY: e.clientY,
       lastTime: now,
       velocityUpPxPerMs: 0,
@@ -128,6 +131,7 @@ function MobileDraggableSheet({
       fullHeightPx,
       Math.max(peekHeightPx * 0.75, drag.startVisiblePx + dyFromStart),
     );
+    drag.lastVisiblePx = nextVisible;
     setDragVisiblePx(nextVisible);
   };
 
@@ -141,20 +145,26 @@ function MobileDraggableSheet({
     }
     const moved = drag.moved;
     const velocity = drag.velocityUpPxPerMs;
-    const finalVisible = dragVisiblePx ?? drag.startVisiblePx;
+    const finalVisible = drag.lastVisiblePx;
     dragRef.current = null;
     setDragVisiblePx(null);
     setHasDragged(false);
 
-    if (cancelled) {
+    if (moved) {
+      suppressNextClickRef.current = true;
+      if (!cancelled) {
+        const next = resolveSheetSnap(finalVisible, velocity, viewportHeight, level);
+        onLevelChange(next);
+      }
+    }
+  };
+
+  const handleClick = () => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
       return;
     }
-    if (!moved) {
-      onLevelChange(nextLevelOnTap(level));
-      return;
-    }
-    const next = resolveSheetSnap(finalVisible, velocity, viewportHeight, level);
-    onLevelChange(next);
+    onLevelChange(nextLevelOnTap(level));
   };
 
   const handleLabel =
@@ -164,17 +174,20 @@ function MobileDraggableSheet({
         ? 'Expand spots sheet to full height'
         : 'Collapse spots sheet to half height';
 
+  const sheetStyle: CSSProperties & { '--sheet-scroll-pad': string } = {
+    height: `${fullHeightPx}px`,
+    transform: `translate3d(0, ${translateYPx}px, 0)`,
+    transition: hasDragged ? 'none' : undefined,
+    boxShadow: 'var(--shadow-panel)',
+    '--sheet-scroll-pad': `${scrollPadPx}px`,
+  };
+
   return (
     <aside
       ref={asideRef}
       data-sheet-level={level}
       className="mobile-sheet-shell absolute inset-x-0 bottom-0 z-20 flex flex-col overflow-clip rounded-t-2xl bg-paper/97 backdrop-blur will-change-transform"
-      style={{
-        height: `${fullHeightPx}px`,
-        transform: `translate3d(0, ${translateYPx}px, 0)`,
-        transition: hasDragged ? 'none' : undefined,
-        boxShadow: 'var(--shadow-panel)',
-      }}
+      style={sheetStyle}
       aria-label={ariaLabel}
     >
       <button
@@ -183,29 +196,14 @@ function MobileDraggableSheet({
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishDrag(e, false)}
         onPointerCancel={(e) => finishDrag(e, true)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onLevelChange(nextLevelOnTap(level));
-          }
-        }}
+        onClick={handleClick}
         aria-label={handleLabel}
-        className="flex h-8 w-full shrink-0 touch-none items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-pine"
+        className="flex h-11 w-full shrink-0 touch-none items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-pine"
       >
         <span className="h-1.5 w-10 rounded-full bg-rule" aria-hidden="true" />
       </button>
 
-      <div
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
-        style={{
-          paddingBottom:
-            contentBottomInsetPx > 0
-              ? `calc(${contentBottomInsetPx}px + env(safe-area-inset-bottom, 0px))`
-              : 'env(safe-area-inset-bottom, 0px)',
-        }}
-      >
-        {children}
-      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </aside>
   );
 }

@@ -593,6 +593,7 @@ export function MapCanvas({
 
     map.on('load', () => {
       readyRef.current = true;
+      map.setPadding(mapPaddingRef.current);
       ensureSpotLayers(map);
       syncMapViewLayers(map, viewRef.current);
       if (terrainRef.current) {
@@ -983,6 +984,19 @@ export function MapCanvas({
     }
     syncTerrain3d(map, terrain3d);
   }, [terrain3d]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) {
+      return;
+    }
+    map.setPadding({
+      top: mapPadding.top,
+      right: mapPadding.right,
+      bottom: mapPadding.bottom,
+      left: mapPadding.left,
+    });
+  }, [mapPadding.top, mapPadding.right, mapPadding.bottom, mapPadding.left]);
 
   useEffect(() => {
     const map = mapRef.current;

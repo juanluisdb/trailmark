@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@radix-ui/react-popover';
 import {
   Check,
@@ -728,11 +729,16 @@ export function App() {
   const showFitButton =
     (activeBBox !== null || selectedSpot !== undefined || draft !== null) &&
     (!isMobile || sheetLevel !== 'full');
-  const mobileFitBottomPx = getSheetVisibleHeightPx(sheetLevel, viewport.height) + 12;
+  const mobileSheetVisiblePx = getSheetVisibleHeightPx(sheetLevel, viewport.height);
+  const mobileFitBottomPx = mobileSheetVisiblePx + 12;
+  const rootStyle: (CSSProperties & { '--mobile-sheet-visible'?: string }) | undefined = isMobile
+    ? { '--mobile-sheet-visible': `${mobileSheetVisiblePx}px` }
+    : undefined;
 
   return (
     <div
       className="relative h-full w-full overflow-clip bg-canvas"
+      style={rootStyle}
       onDragEnter={(e) => {
         if (!isFileDrag(e)) {
           return;
@@ -773,9 +779,9 @@ export function App() {
       }}
     >
       <Toaster
-        position="bottom-right"
+        position={isMobile ? 'top-center' : 'bottom-right'}
         offset={{ bottom: 44, right: 56 }}
-        mobileOffset={{ bottom: 56 }}
+        mobileOffset={{ top: 64 }}
         richColors
         closeButton
       />
@@ -1017,7 +1023,7 @@ export function App() {
           onClick={handleFitActiveRoute}
           aria-label={activeBBox ? 'Fit route' : 'Center on spot'}
           title={activeBBox ? 'Fit route in view' : 'Center map on spot'}
-          className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-paper/95 text-ink backdrop-blur transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-fog active:scale-[0.96] md:bottom-[156px] md:right-2.5 md:h-9 md:w-9"
+          className="absolute right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-paper/95 text-ink backdrop-blur transition-[bottom,transform,background-color] duration-[280ms] ease-[var(--ease-drawer)] hover:bg-fog active:scale-[0.96] md:bottom-[156px] md:right-2.5 md:h-9 md:w-9"
           style={{
             boxShadow: 'var(--shadow-panel)',
             ...(isMobile ? { bottom: `${mobileFitBottomPx}px` } : null),
@@ -1135,7 +1141,7 @@ export function App() {
           />
         ) : (
           <>
-            <header className="shrink-0 border-b border-rule px-5 pt-4 pb-3">
+            <header className="shrink-0 border-b border-rule px-5 pt-2 pb-2.5 md:pt-4 md:pb-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <img src="/mark.svg" alt="" className="h-5 w-auto" />
@@ -1202,49 +1208,50 @@ export function App() {
                 })}
               </div>
 
-              {(spots.length > 0 ||
-                lists.length > 0 ||
-                Boolean(searchQuery) ||
-                listFilter !== null ||
-                visitFilter !== 'all') && (
-                <>
-                  <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
-                    <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
-                    <label htmlFor="spot-filter-q" className="sr-only">
-                      Filter saved spots, regions, and visit notes
-                    </label>
-                    <input
-                      id="spot-filter-q"
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter spots & notes…"
-                      className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        aria-label="Clear filter"
-                        className="rounded p-0.5 text-muted hover:bg-paper"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+              {(!isMobile || sheetLevel !== 'peek') &&
+                (spots.length > 0 ||
+                  lists.length > 0 ||
+                  Boolean(searchQuery) ||
+                  listFilter !== null ||
+                  visitFilter !== 'all') && (
+                  <>
+                    <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-rule bg-fog/70 px-2.5 py-1.5 focus-within:border-pine focus-within:bg-paper">
+                      <Search className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+                      <label htmlFor="spot-filter-q" className="sr-only">
+                        Filter saved spots, regions, and visit notes
+                      </label>
+                      <input
+                        id="spot-filter-q"
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter spots & notes…"
+                        className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-subtle focus:outline-none"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear filter"
+                          className="rounded p-0.5 text-muted hover:bg-paper"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-                  <ListManager
-                    lists={lists}
-                    selectedListId={listFilter}
-                    onSelectList={setListFilter}
-                    onChanged={() => invalidateJournal(queryClient)}
-                    onError={notifyError}
-                  />
-                </>
-              )}
+                    <ListManager
+                      lists={lists}
+                      selectedListId={listFilter}
+                      onSelectList={setListFilter}
+                      onChanged={() => invalidateJournal(queryClient)}
+                      onError={notifyError}
+                    />
+                  </>
+                )}
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1">
+            <div className="sheet-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1">
               {spotResults.isPending ? (
                 <p className="p-4 text-xs text-muted">Loading spots…</p>
               ) : spots.length === 0 ? (

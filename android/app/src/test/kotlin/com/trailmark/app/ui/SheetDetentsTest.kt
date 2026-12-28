@@ -1,5 +1,7 @@
 package com.trailmark.app.ui
 
+import androidx.compose.ui.unit.dp
+import com.trailmark.app.map.trackBoundsCameraFit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,5 +85,12 @@ class SheetDetentsTest {
             SheetDetent.HALF,
             resolveSheetFlingTarget(anchors.halfTopPx + 40f, 0f, anchors, 400f),
         )
+    }
+
+    @Test
+    fun trackBoundsCameraFitLeavesCameraPaddingNullToAvoidDoubleInsets() {
+        val fit = trackBoundsCameraFit()
+        assertEquals(null, fit.cameraPadding)
+        assertEquals(28.dp, fit.fitPadding.top)
     }
 }

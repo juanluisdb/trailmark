@@ -69,7 +69,7 @@ export function DraftSpotForm({
   return (
     <form
       onSubmit={onSubmit}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper px-5 py-4"
+      className="sheet-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper px-5 pt-4"
       aria-label="Save new spot"
     >
       <div className="mb-3 flex items-start justify-between gap-2">

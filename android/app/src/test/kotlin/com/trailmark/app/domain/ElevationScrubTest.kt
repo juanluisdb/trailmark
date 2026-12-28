@@ -52,4 +52,20 @@ class ElevationScrubTest {
         assertEquals(1000.0, mid.distM, 1e-6)
         assertEquals(5, mid.gradePct)
     }
+
+    @Test
+    fun returnsNullOnNonFiniteFractionAndHandlesNonZeroStartDistance() {
+        assertNull(findTrackPointAtFraction(samplePoints, Float.NaN))
+        assertNull(findTrackPointAtFraction(samplePoints, Float.POSITIVE_INFINITY))
+
+        val offsetPoints = listOf(
+            TrackPoint(lat = 42.240, lng = 1.703, eleM = 1000.0, distM = 1000.0),
+            TrackPoint(lat = 42.244, lng = 1.707, eleM = 1100.0, distM = 2000.0),
+            TrackPoint(lat = 42.248, lng = 1.711, eleM = 1200.0, distM = 3000.0),
+        )
+        val mid = findTrackPointAtFraction(offsetPoints, 0.5f)
+        assertNotNull(mid)
+        assertEquals(1, mid!!.index)
+        assertEquals(2000.0, mid.distM, 1e-6)
+    }
 }
