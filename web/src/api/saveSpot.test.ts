@@ -2,7 +2,15 @@ import type CreateClient from 'openapi-fetch';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SpotDetail } from './client';
-import { attachToSpot, beginSpotSave, createSpot, retrySpotAttachments } from './saveSpot';
+import {
+  attachToSpot,
+  beginSpotSave,
+  clearPendingSpotSave,
+  createSpot,
+  loadPendingSpotSave,
+  persistPendingSpotSave,
+  retrySpotAttachments,
+} from './saveSpot';
 
 const transport = vi.hoisted(() => vi.fn<(request: Request) => Promise<Response>>());
 vi.mock('openapi-fetch', async (importOriginal) => {
@@ -147,5 +155,96 @@ describe('GPX attachment recovery for a saved spot', () => {
     ).rejects.toThrow('Offline');
     expect(transport).toHaveBeenCalledTimes(1);
     expect(transport.mock.calls[0]?.[0].method).toBe('GET');
+  });
+});
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    setItem: (key, value) => {
+      store.set(key, value);
+    },
+  };
+}
+
+describe('pending spot save persistence', () => {
+  it('round-trips a composite save attempt and tracks whether GPX must be re-attached', () => {
+    const storage = createMemoryStorage();
+    const attempt = beginSpotSave(
+      {
+        title: 'Ridge route',
+        location_label: 'Pyrenees',
+        lat: 42.375,
+        lng: -0.8125,
+        summary: 'Eastern trail',
+        list_ids: ['weekend-ideas'],
+        links: [{ url: 'https://routes.example/ridge', labels: ['route'] }],
+      },
+      { gpx: { content: '<gpx/>', filename: 'ridge.gpx', name: 'Ridge route' } },
+    );
+
+    persistPendingSpotSave(attempt, storage);
+    expect(loadPendingSpotSave(storage)).toEqual({
+      requestId: attempt.requestId,
+      body: attempt.body,
+      attachments: { gpx: null },
+      hadGpxBeforeReload: true,
+    });
+
+    clearPendingSpotSave(storage);
+    expect(loadPendingSpotSave(storage)).toBeNull();
+  });
+
+  it('clears corrupt or schema-invalid persisted payloads and returns null', () => {
+    const storage = createMemoryStorage();
+    const invalidPayloads = [
+      '{not-json',
+      JSON.stringify({
+        version: 2,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 1, lng: 2 },
+      }),
+      JSON.stringify({ version: 1, requestId: 'not-a-uuid', body: { title: 'X', lat: 1, lng: 2 } }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: '', lat: 42, lng: 2 },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: '42', lng: 2 },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2, list_ids: [123] },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2, links: [{ url: 42 }] },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2 },
+        hadGpx: 'yes',
+      }),
+    ];
+    for (const raw of invalidPayloads) {
+      storage.setItem('trailmark.pendingSpotSave.v1', raw);
+      expect(loadPendingSpotSave(storage)).toBeNull();
+      expect(storage.length).toBe(0);
+    }
   });
 });

@@ -307,6 +307,32 @@ fun DraftSpotSheetContent(
             }
         }
 
+        if (pendingSave != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SurfaceMuted,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "The server may have saved this spot. Tap Retry save to recover without creating a duplicate.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateInk,
+                    )
+                    if (pendingSave.hadGpxBeforeRestart && draft.initialGpx == null) {
+                        Text(
+                            text = "Your GPX file could not be kept across restart. Re-attach it from spot details after recovery.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted,
+                        )
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = pendingSave?.payload?.title ?: title,
             enabled = canEdit,

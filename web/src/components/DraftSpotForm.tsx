@@ -28,6 +28,7 @@ interface DraftSpotFormProps {
   creating: boolean;
   attachingToExisting?: boolean;
   recovery: 'unknown' | 'conflict' | null;
+  gpxLostAfterReload?: boolean;
   onTitleChange: (value: string) => void;
   onClearLocationLabel: () => void;
   onLinkUrlChange: (value: string) => void;
@@ -49,6 +50,7 @@ export function DraftSpotForm({
   creating,
   attachingToExisting = false,
   recovery,
+  gpxLostAfterReload = false,
   onTitleChange,
   onClearLocationLabel,
   onLinkUrlChange,
@@ -253,6 +255,12 @@ export function DraftSpotForm({
               ? 'The server may have saved this spot. Retry to recover the same save.'
               : 'This save could not be recovered because the request conflicts with an earlier save.'}
           </p>
+          {recovery === 'unknown' && gpxLostAfterReload && (
+            <p className="mt-1 text-[#52525B]">
+              Your GPX file could not be kept across reload. Re-attach it from the spot details
+              after recovery.
+            </p>
+          )}
           <button type="button" disabled={busy} className="mt-1 underline" onClick={onCancel}>
             Discard draft
           </button>

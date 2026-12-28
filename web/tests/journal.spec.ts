@@ -172,6 +172,91 @@ test('retrying a committed save whose response was lost recovers one spot with t
   expect(await getSpots(request)).toEqual(beforeRetry);
 });
 
+test('retrying a committed save after a full page reload recovers one spot with the same key', async ({
+  page,
+  request,
+}) => {
+  const title = 'Mist Ridge';
+  const listName = 'Reload Recovery';
+  const linkUrl = 'https://example.com/mist-ridge';
+  const listResponse = await request.post('/api/v1/lists', { data: { name: listName } });
+  expect(listResponse.status()).toBe(201);
+  const list: List = await listResponse.json();
+
+  const attempts: Array<{ url: string; body: string | null }> = [];
+  let committed: SpotDetail | undefined;
+  await page.route(creationPath, async (route) => {
+    const save = route.request();
+    attempts.push({ url: save.url(), body: save.postData() });
+    if (attempts.length === 1) {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      committed = await response.json();
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: new RegExp(listName) }).click();
+  const draft = await dropPin(page, title);
+  await draft.getByLabel('Optional link').fill(linkUrl);
+  await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
+  await expect(draft.getByRole('alert')).toHaveText(
+    'The server may have saved this spot. Retry to recover the same save.',
+  );
+
+  await page.reload();
+
+  const recoveredDraft = page.getByRole('form', { name: 'Save new spot' });
+  await expect(recoveredDraft.getByRole('alert')).toHaveText(
+    'The server may have saved this spot. Retry to recover the same save.',
+  );
+  await expect(recoveredDraft.getByLabel('Spot title')).toBeDisabled();
+  await expect(recoveredDraft.getByLabel('Spot title')).toHaveValue(title);
+  await expect(recoveredDraft.getByLabel('Optional link')).toHaveValue(linkUrl);
+
+  const replayResponse = page.waitForResponse(
+    (response) => response.request().method() === 'PUT' && creationPath.test(response.url()),
+  );
+  await recoveredDraft.getByRole('button', { name: 'Retry save' }).click();
+  const replay = await replayResponse;
+  expect(replay.status()).toBe(200);
+  expect(await replay.json()).toMatchObject({
+    id: committed?.id,
+    title,
+    list_ids: [list.id],
+    links: [expect.objectContaining({ url: linkUrl })],
+  });
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(recoveredDraft).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(await getSpots(request)).toEqual([expect.objectContaining({ id: committed?.id, title })]);
+
+  await page.reload();
+  await expect(page.getByRole('form', { name: 'Save new spot' })).toHaveCount(0);
+});
+
+test('discarding an unconfirmed draft clears recovery state across page reload', async ({
+  page,
+}) => {
+  await page.route(creationPath, async (route) => {
+    await route.abort();
+  });
+
+  await page.goto('/');
+  const draft = await dropPin(page, 'Discarded Ridge');
+  await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
+  await expect(draft.getByRole('button', { name: 'Discard draft' })).toBeVisible();
+  await draft.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(draft).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole('form', { name: 'Save new spot' })).toHaveCount(0);
+});
+
 test('saves a spot with list and link atomically in one PUT without extra attachment calls', async ({
   page,
   request,
