@@ -1622,7 +1622,7 @@ class TrailmarkViewModel(
                             pendingShareLink = PendingShareLink(
                                 url = normalizedUrl,
                                 suggestedTitle = fallbackTitle,
-                                searchQuery = fallbackTitle,
+                                searchQuery = null,
                                 defaultLabels = emptyList(),
                             ),
                         )
@@ -1660,7 +1660,6 @@ class TrailmarkViewModel(
                             val resolvedTitle = data.suggestedTitle?.takeIf { s -> s.isNotBlank() }
                                 ?: fallbackTitle
                             val query = data.searchQuery?.takeIf { s -> s.isNotBlank() }
-                                ?: resolvedTitle
                             _state.update {
                                 it.copy(
                                     snackbar = null,

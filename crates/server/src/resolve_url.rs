@@ -70,12 +70,14 @@ impl GoogleMapsResolver {
         )
     }
 
-    pub fn with_endpoints(
+    pub(crate) fn with_endpoints(
         api_key: String,
         mapstools_base_url: String,
         places_base_url: String,
     ) -> Self {
         let http = reqwest::Client::builder()
+            // Never forward X-Goog-Api-Key across redirects.
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(GOOGLE_API_TIMEOUT)
             .build()
             .expect("build Google Maps API reqwest client");
@@ -345,13 +347,19 @@ where
         }
         // Only short-link hosts issue redirect hops; www.google.*/maps.google.* serve HTML
         // and trigger anti-bot tarpits without exposing coordinates.
-        let is_short = current.host_str().is_some_and(is_short_gmaps_host);
-        if !is_short || hops >= MAX_REDIRECTS {
-            break;
+        if !current.host_str().is_some_and(is_short_gmaps_host) {
+            return Ok(RedirectOutcome::ExpandedWithoutCoords(current));
+        }
+        if hops >= MAX_REDIRECTS {
+            return Err(ApiError::unprocessable(
+                "Google Maps short link exceeded redirect limit",
+            ));
         }
 
         let Some(loc) = fetch_location(current.clone(), hops).await? else {
-            break;
+            return Err(ApiError::unprocessable(
+                "Google Maps short link did not redirect",
+            ));
         };
         let next = current
             .join(&loc)
@@ -360,8 +368,6 @@ where
         current = next;
         hops += 1;
     }
-
-    Ok(RedirectOutcome::ExpandedWithoutCoords(current))
 }
 
 fn enrich_resolved_coords(
@@ -400,6 +406,70 @@ async fn maybe_enrich_with_reverse(
     }
 }
 
+async fn resolve_with_google_maps(
+    state: &AppState,
+    maps_url: &str,
+    suggested_title: Option<String>,
+    resolved_url: String,
+) -> Option<ResolveUrlResponse> {
+    let google = state.google_maps.as_ref()?;
+    let coords = google.resolve_coords(maps_url).await?;
+    let base = ResolvedUrlCoords {
+        lat: coords.lat,
+        lng: coords.lng,
+        suggested_title,
+        location_label: None,
+        resolved_url,
+    };
+    Some(maybe_enrich_with_reverse(state, base).await.into())
+}
+
+async fn resolve_url_with_fetcher<F, Fut>(
+    state: &AppState,
+    initial: Url,
+    fetch_location: F,
+) -> Result<ResolveUrlResponse, ApiError>
+where
+    F: Fn(Url, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, ApiError>>,
+{
+    match resolve_redirect_chain(initial.clone(), validate_allowed_url, fetch_location).await {
+        Ok(RedirectOutcome::Coords(resolved)) => {
+            let enriched = maybe_enrich_with_reverse(state, resolved).await;
+            Ok(enriched.into())
+        }
+        Ok(RedirectOutcome::ExpandedWithoutCoords(expanded)) => {
+            let (suggested_title, search_query) = parse_gmaps_place_slug(&expanded);
+            if let Some(resolved) = resolve_with_google_maps(
+                state,
+                expanded.as_str(),
+                suggested_title.clone(),
+                expanded.to_string(),
+            )
+            .await
+            {
+                return Ok(resolved);
+            }
+            Ok(ResolveUrlResponse::NeedsLocation {
+                suggested_title,
+                search_query,
+                resolved_url: expanded.to_string(),
+            })
+        }
+        Err(short_err) => {
+            // If an SSRF/validation 400 occurred mid-chain, never bypass it.
+            if short_err.status == StatusCode::UNPROCESSABLE_ENTITY
+                && let Some(resolved) =
+                    resolve_with_google_maps(state, initial.as_str(), None, initial.to_string())
+                        .await
+            {
+                return Ok(resolved);
+            }
+            Err(short_err)
+        }
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/resolve-url",
@@ -420,7 +490,7 @@ pub async fn resolve_url(
     validate_allowed_url(&initial)?;
 
     let http = state.http.clone();
-    let outcome = resolve_redirect_chain(initial.clone(), validate_allowed_url, move |url, hop| {
+    let response = resolve_url_with_fetcher(&state, initial, move |url, hop| {
         let http = http.clone();
         async move {
             let host = url.host_str().unwrap_or("<unknown>").to_string();
@@ -473,54 +543,9 @@ pub async fn resolve_url(
                 .map(str::to_string))
         }
     })
-    .await;
+    .await?;
 
-    match outcome {
-        Ok(RedirectOutcome::Coords(resolved)) => {
-            let enriched = maybe_enrich_with_reverse(&state, resolved).await;
-            Ok(Json(enriched.into()))
-        }
-        Ok(RedirectOutcome::ExpandedWithoutCoords(expanded)) => {
-            let (suggested_title, search_query) = parse_gmaps_place_slug(&expanded);
-            if let Some(google) = state.google_maps.as_ref()
-                && let Some(coords) = google.resolve_coords(expanded.as_str()).await
-            {
-                let base = ResolvedUrlCoords {
-                    lat: coords.lat,
-                    lng: coords.lng,
-                    suggested_title,
-                    location_label: None,
-                    resolved_url: expanded.to_string(),
-                };
-                let enriched = maybe_enrich_with_reverse(&state, base).await;
-                return Ok(Json(enriched.into()));
-            }
-            Ok(Json(ResolveUrlResponse::NeedsLocation {
-                suggested_title,
-                search_query,
-                resolved_url: expanded.to_string(),
-            }))
-        }
-        Err(short_err) => {
-            // If an SSRF/validation 400 occurred mid-chain, never bypass it.
-            if short_err.status == StatusCode::UNPROCESSABLE_ENTITY
-                && let Some(google) = state.google_maps.as_ref()
-                && let Some(coords) = google.resolve_coords(initial.as_str()).await
-            {
-                let (suggested_title, _) = parse_gmaps_place_slug(&initial);
-                let base = ResolvedUrlCoords {
-                    lat: coords.lat,
-                    lng: coords.lng,
-                    suggested_title,
-                    location_label: None,
-                    resolved_url: initial.to_string(),
-                };
-                let enriched = maybe_enrich_with_reverse(&state, base).await;
-                return Ok(Json(enriched.into()));
-            }
-            Err(short_err)
-        }
-    }
+    Ok(Json(response))
 }
 
 #[cfg(test)]
@@ -529,14 +554,21 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use axum::http::StatusCode;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use storage::Storage;
     use url::Url;
 
     use super::{
         GoogleMapsResolver, RedirectOutcome, enrich_resolved_coords, is_global_ip,
-        resolve_redirect_chain, validate_allowed_url,
+        resolve_redirect_chain, resolve_url_with_fetcher, validate_allowed_url,
     };
+    use crate::AppState;
+    use crate::auth::AuthConfig;
+    use crate::error::ApiError;
     use crate::geocode::ReverseGeocodeDetails;
-    use domain::ResolvedUrlCoords;
+    use domain::{ResolveUrlResponse, ResolvedUrlCoords};
 
     #[test]
     fn google_maps_resolver_debug_redacts_api_key() {
@@ -607,7 +639,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_clone = calls.clone();
         let outcome = resolve_redirect_chain(
-            Url::parse("https://maps.app.goo.gl/LTVv7Mrtufc8KeTN9").unwrap(),
+            Url::parse("https://maps.app.goo.gl/SyntheticPin123").unwrap(),
             validate_allowed_url,
             move |url, _hop| {
                 let calls = calls_clone.clone();
@@ -615,7 +647,7 @@ mod tests {
                     calls.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(url.host_str(), Some("maps.app.goo.gl"));
                     Ok(Some(
-                        "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2".into(),
+                        "https://www.google.com/maps/place/Pine+Refuge,+Valley+Road,+12,+17000+Alpine+Village,+Ridge/data=!4m2!3m1!1s0x1:0x2".into(),
                     ))
                 }
             },
@@ -633,14 +665,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redirect_loop_extracts_coords_from_short_hops_and_blocks_mid_chain_ssrf() {
+    async fn redirect_loop_enforces_max_redirects_and_rejects_unexpanded_short_links() {
+        // Exact 5th short-link hop succeeds
         let outcome = resolve_redirect_chain(
             Url::parse("https://maps.app.goo.gl/hop0").unwrap(),
             validate_allowed_url,
             |url, _| async move {
                 let next = match url.path() {
-                    "/hop0" => Some("https://goo.gl/maps/hop1".into()),
-                    "/maps/hop1" => Some(
+                    "/hop0" => Some("https://maps.app.goo.gl/hop1".into()),
+                    "/hop1" => Some("https://goo.gl/maps/hop2".into()),
+                    "/maps/hop2" => Some("https://maps.app.goo.gl/hop3".into()),
+                    "/hop3" => Some("https://goo.gl/maps/hop4".into()),
+                    "/maps/hop4" => Some(
                         "https://www.google.es/maps/place/Ordesa/@42.0,0.0,10z/data=!3d42.651!4d-0.055"
                             .into(),
                     ),
@@ -661,13 +697,124 @@ mod tests {
             RedirectOutcome::ExpandedWithoutCoords(_) => panic!("expected Coords"),
         }
 
+        // Exceeding MAX_REDIRECTS (6th hop) while still on a short host fails with 422
+        let too_many = resolve_redirect_chain(
+            Url::parse("https://maps.app.goo.gl/hop0").unwrap(),
+            validate_allowed_url,
+            |_, hop| async move { Ok(Some(format!("https://maps.app.goo.gl/hop{}", hop + 1))) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Non-redirect / missing Location while still on a short host fails with 422
+        let no_redirect = resolve_redirect_chain(
+            Url::parse("https://maps.app.goo.gl/dead-link").unwrap(),
+            validate_allowed_url,
+            |_, _| async { Ok(None) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(no_redirect.status, StatusCode::UNPROCESSABLE_ENTITY);
+
         // Redirecting to a disallowed host mid-chain fails validation with 400
         let ssrf_mid_chain = resolve_redirect_chain(
             Url::parse("https://maps.app.goo.gl/start").unwrap(),
             validate_allowed_url,
             |_, _| async { Ok(Some("https://maps.google.evil.com/maps/@42,0,10z".into())) },
         )
-        .await;
-        assert!(ssrf_mid_chain.is_err());
+        .await
+        .unwrap_err();
+        assert_eq!(ssrf_mid_chain.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn resolve_url_rescues_422_via_google_api_but_never_bypasses_400_ssrf() {
+        let api_calls = Arc::new(AtomicUsize::new(0));
+        let api_calls_route = api_calls.clone();
+
+        let mock_google = Router::new()
+            .route(
+                "/v1:resolveMapsUrls",
+                post(move || {
+                    let calls = api_calls_route.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Json(serde_json::json!({
+                            "entities": [{ "place": "places/ChIJSyntheticPlace123" }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/v1/places/ChIJSyntheticPlace123",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "location": { "latitude": 42.1234, "longitude": 2.5678 }
+                    }))
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock_google).await.unwrap();
+        });
+
+        let state_with_key = AppState::new(
+            Storage::open_in_memory().unwrap(),
+            AuthConfig::disabled(),
+            Some("http://127.0.0.1:9/api".into()),
+        )
+        .with_google_maps(Some(GoogleMapsResolver::with_endpoints(
+            "test-google-key".into(),
+            base.clone(),
+            base,
+        )));
+
+        // Mid-chain SSRF 400 must never invoke GoogleMapsResolver
+        let ssrf_err = resolve_url_with_fetcher(
+            &state_with_key,
+            Url::parse("https://maps.app.goo.gl/SyntheticSsrf").unwrap(),
+            |_, _| async { Ok(Some("https://maps.google.evil.com/maps/@42,0,10z".into())) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(ssrf_err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(api_calls.load(Ordering::SeqCst), 0);
+
+        // Short-link 422 (e.g. blocked/timeout) is rescued by GoogleMapsResolver
+        let rescued = resolve_url_with_fetcher(
+            &state_with_key,
+            Url::parse("https://maps.app.goo.gl/SyntheticBlocked").unwrap(),
+            |_, _| async { Err(ApiError::unprocessable("upstream blocked")) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(api_calls.load(Ordering::SeqCst), 1);
+        match rescued {
+            ResolveUrlResponse::Resolved { lat, lng, .. } => {
+                assert_eq!(lat, 42.1234);
+                assert_eq!(lng, 2.5678);
+            }
+            ResolveUrlResponse::NeedsLocation { .. } => panic!("expected Resolved"),
+        }
+
+        // Without GoogleMapsResolver, an unexpanded short link returns 422 (not 200 needs_location)
+        let state_no_key = AppState::new(
+            Storage::open_in_memory().unwrap(),
+            AuthConfig::disabled(),
+            Some("http://127.0.0.1:9/api".into()),
+        );
+        let err = resolve_url_with_fetcher(
+            &state_no_key,
+            Url::parse("https://maps.app.goo.gl/SyntheticDead").unwrap(),
+            |_, _| async { Ok(None) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        server.abort();
     }
 }

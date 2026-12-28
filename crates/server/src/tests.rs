@@ -557,7 +557,7 @@ async fn resolve_url_blocks_ssrf_and_extracts_expanded_google_maps_pin() {
 
     // Feature-ID-only place URL without coordinates returns 200 needs_location immediately
     // without attempting an outbound fetch to www.google.com.
-    let feature_only_url = "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2";
+    let feature_only_url = "https://www.google.com/maps/place/Pine+Refuge,+Valley+Road,+12,+17000+Alpine+Village,+Ridge/data=!4m2!3m1!1s0x1:0x2";
     let req = Request::builder()
         .method(Method::POST)
         .uri("/api/v1/resolve-url")
@@ -571,10 +571,10 @@ async fn resolve_url_blocks_ssrf_and_extracts_expanded_google_maps_pin() {
     let body: serde_json::Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["status"], "needs_location");
-    assert_eq!(body["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(body["suggested_title"], "Pine Refuge");
     assert_eq!(
         body["search_query"],
-        "Passeig Darder, 28, 17820 Banyoles, Girona"
+        "Valley Road, 12, 17000 Alpine Village, Ridge"
     );
     assert_eq!(body["resolved_url"], feature_only_url);
 }
@@ -604,7 +604,7 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
                             headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()),
                             Some("test-google-key")
                         );
-                        assert!(body["urls"][0].as_str().unwrap().contains("Banyoles"));
+                        assert!(body["urls"][0].as_str().unwrap().contains("Alpine+Village"));
                         if fail.load(Ordering::SeqCst) {
                             return (
                                 StatusCode::FORBIDDEN,
@@ -614,7 +614,7 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
                         (
                             StatusCode::OK,
                             Json(serde_json::json!({
-                                "entities": [{ "place": "places/ChIJaZPdlB_CuhIR8uBD2IXnm_0" }]
+                                "entities": [{ "place": "places/ChIJSyntheticPlaceId12345" }]
                             })),
                         )
                     }
@@ -622,7 +622,7 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
             ),
         )
         .route(
-            "/v1/places/ChIJaZPdlB_CuhIR8uBD2IXnm_0",
+            "/v1/places/ChIJSyntheticPlaceId12345",
             get(|headers: HeaderMap| async move {
                 assert_eq!(
                     headers.get("x-goog-api-key").and_then(|v| v.to_str().ok()),
@@ -635,7 +635,7 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
                     Some("location")
                 );
                 Json(serde_json::json!({
-                    "location": { "latitude": 42.1173521, "longitude": 2.7565456 }
+                    "location": { "latitude": 42.1234, "longitude": 2.5678 }
                 }))
             }),
         );
@@ -659,7 +659,7 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
         None,
     );
 
-    let feature_only_url = "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2";
+    let feature_only_url = "https://www.google.com/maps/place/Pine+Refuge,+Valley+Road,+12,+17000+Alpine+Village,+Ridge/data=!4m2!3m1!1s0x1:0x2";
     let req = Request::builder()
         .method(Method::POST)
         .uri("/api/v1/resolve-url")
@@ -673,9 +673,9 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
     let body: serde_json::Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["status"], "resolved");
-    assert_eq!(body["lat"], 42.1173521);
-    assert_eq!(body["lng"], 2.7565456);
-    assert_eq!(body["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(body["lat"], 42.1234);
+    assert_eq!(body["lng"], 2.5678);
+    assert_eq!(body["suggested_title"], "Pine Refuge");
     assert_eq!(body["resolved_url"], feature_only_url);
 
     // When Google API fails, gracefully fall back to needs_location instead of 422/500.
@@ -693,10 +693,10 @@ async fn resolve_url_uses_optional_google_maps_api_and_falls_back_on_error() {
     let body2: serde_json::Value =
         serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body2["status"], "needs_location");
-    assert_eq!(body2["suggested_title"], "Restaurant La Carpa de l'Estany");
+    assert_eq!(body2["suggested_title"], "Pine Refuge");
     assert_eq!(
         body2["search_query"],
-        "Passeig Darder, 28, 17820 Banyoles, Girona"
+        "Valley Road, 12, 17000 Alpine Village, Ridge"
     );
 
     server_handle.abort();

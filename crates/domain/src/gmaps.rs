@@ -429,21 +429,21 @@ mod tests {
     #[test]
     fn parse_place_slug_splits_poi_and_address_for_search() {
         let poi = Url::parse(
-            "https://www.google.com/maps/place/Restaurant+La+Carpa+de+l'Estany,+Passeig+Darder,+28,+17820+Banyoles,+Girona/data=!4m2!3m1!1s0x12bac21f94dd9369:0xfd9be785d843e0f2",
+            "https://www.google.com/maps/place/Pine+Refuge,+Valley+Road,+12,+17000+Alpine+Village,+Ridge/data=!4m2!3m1!1s0x1:0x2",
         )
         .unwrap();
         assert_eq!(
             parse_gmaps_place_slug(&poi),
             (
-                Some("Restaurant La Carpa de l'Estany".into()),
-                Some("Passeig Darder, 28, 17820 Banyoles, Girona".into()),
+                Some("Pine Refuge".into()),
+                Some("Valley Road, 12, 17000 Alpine Village, Ridge".into()),
             )
         );
 
-        let peak = Url::parse("https://www.google.es/maps/place/Pedraforca/data=!4m2").unwrap();
+        let peak = Url::parse("https://www.google.es/maps/place/Granite+Peak/data=!4m2").unwrap();
         assert_eq!(
             parse_gmaps_place_slug(&peak),
-            (Some("Pedraforca".into()), Some("Pedraforca".into()))
+            (Some("Granite Peak".into()), Some("Granite Peak".into()))
         );
 
         let village =
@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn validate_google_place_id_rejects_traversal_and_junk() {
         assert_eq!(
-            validate_google_place_id("places/ChIJaZPdlB_CuhIR8uBD2IXnm_0"),
-            Some("ChIJaZPdlB_CuhIR8uBD2IXnm_0")
+            validate_google_place_id("places/ChIJSyntheticPlaceId12345"),
+            Some("ChIJSyntheticPlaceId12345")
         );
         assert_eq!(validate_google_place_id("ChIJ123"), None);
         assert_eq!(validate_google_place_id("places/"), None);
@@ -482,13 +482,13 @@ mod tests {
     #[test]
     fn resolve_url_response_serializes_with_status_tag() {
         let needs = ResolveUrlResponse::NeedsLocation {
-            suggested_title: Some("La Carpa".into()),
-            search_query: Some("Banyoles".into()),
-            resolved_url: "https://www.google.com/maps/place/La+Carpa".into(),
+            suggested_title: Some("Pine Refuge".into()),
+            search_query: Some("Alpine Village".into()),
+            resolved_url: "https://www.google.com/maps/place/Pine+Refuge".into(),
         };
         let json = serde_json::to_value(&needs).unwrap();
         assert_eq!(json["status"], "needs_location");
-        assert_eq!(json["suggested_title"], "La Carpa");
-        assert_eq!(json["search_query"], "Banyoles");
+        assert_eq!(json["suggested_title"], "Pine Refuge");
+        assert_eq!(json["search_query"], "Alpine Village");
     }
 }

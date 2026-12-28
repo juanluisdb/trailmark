@@ -1139,12 +1139,12 @@ class TrailmarkViewModelTest {
             server.dispatcher = responding { request ->
                 when {
                     request.path == "/api/v1/resolve-url" -> json(
-                        """{"status":"needs_location","resolved_url":"https://www.google.com/maps/place/La+Carpa","suggested_title":"Restaurant La Carpa de l'Estany","search_query":"Passeig Darder, 28, 17820 Banyoles, Girona"}""",
+                        """{"status":"needs_location","resolved_url":"https://www.google.com/maps/place/Pine+Refuge","suggested_title":"Pine Refuge","search_query":"Valley Road, 12, 17000 Alpine Village, Ridge"}""",
                     )
                     request.requestUrl?.encodedPath == "/api/v1/geocode" -> {
                         geocodeQueries += request.requestUrl?.queryParameter("q")
                         json(
-                            """{"items":[{"title":"Passeig Darder","subtitle":"Banyoles, Catalunya, Spain","lat":42.118,"lng":2.756}]}""",
+                            """{"items":[{"title":"Valley Road","subtitle":"Alpine Village, Ridge","lat":42.123,"lng":2.567}]}""",
                         )
                     }
                     else -> incidentalResponse(request)
@@ -1156,24 +1156,64 @@ class TrailmarkViewModelTest {
 
             vm.handleSharedLink(
                 SharedLinkPayload(
-                    url = "https://maps.app.goo.gl/LTVv7Mrtufc8KeTN9",
-                    suggestedTitle = "Restaurant La Carpa de l'Estany",
+                    url = "https://maps.app.goo.gl/SyntheticPin123",
+                    suggestedTitle = "Pine Refuge",
                     isGoogleMaps = true,
                 ),
             )
             val pendingState = vm.state.first { it.pendingShareLink != null }
             assertEquals(null, pendingState.snackbar)
-            assertEquals("Restaurant La Carpa de l'Estany", pendingState.pendingShareLink?.suggestedTitle)
+            assertEquals("Pine Refuge", pendingState.pendingShareLink?.suggestedTitle)
             assertEquals(
-                "Passeig Darder, 28, 17820 Banyoles, Girona",
+                "Valley Road, 12, 17000 Alpine Village, Ridge",
                 pendingState.pendingShareLink?.searchQuery,
             )
 
-            vm.startNewSpotForPendingShare(title = "Restaurant La Carpa de l'Estany", labels = emptyList())
+            vm.startNewSpotForPendingShare(title = "Pine Refuge", labels = emptyList())
             val searchState = vm.state.first { it.mapSearchResults.isNotEmpty() }
-            assertEquals("Passeig Darder, 28, 17820 Banyoles, Girona", searchState.mapSearchQuery)
-            assertEquals(listOf("Passeig Darder, 28, 17820 Banyoles, Girona"), geocodeQueries)
-            assertEquals("Passeig Darder", searchState.mapSearchResults.single().title)
+            assertEquals("Valley Road, 12, 17000 Alpine Village, Ridge", searchState.mapSearchQuery)
+            assertEquals(listOf("Valley Road, 12, 17000 Alpine Village, Ridge"), geocodeQueries)
+            assertEquals("Valley Road", searchState.mapSearchResults.single().title)
+        }
+    }
+
+    @Test
+    fun shareIntakeSheet_usesEditedTitleForSearchWhenServerProvidedNoSearchQuery() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val geocodeQueries = mutableListOf<String?>()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path == "/api/v1/resolve-url" -> json(
+                        """{"code":"unprocessable","message":"Google Maps short link did not redirect"}""",
+                        code = 422,
+                    )
+                    request.requestUrl?.encodedPath == "/api/v1/geocode" -> {
+                        geocodeQueries += request.requestUrl?.queryParameter("q")
+                        json(
+                            """{"items":[{"title":"Cedar Pass","subtitle":"North Ridge","lat":42.20,"lng":2.40}]}""",
+                        )
+                    }
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+
+            vm.handleSharedLink(
+                SharedLinkPayload(
+                    url = "https://maps.app.goo.gl/SyntheticDeadPin",
+                    suggestedTitle = "Noisy Cedar Pass 2026",
+                    isGoogleMaps = true,
+                ),
+            )
+            val pendingState = vm.state.first { it.pendingShareLink != null }
+            assertEquals(null, pendingState.pendingShareLink?.searchQuery)
+
+            vm.startNewSpotForPendingShare(title = "Cedar Pass", labels = emptyList())
+            val searchState = vm.state.first { it.mapSearchResults.isNotEmpty() }
+            assertEquals("Cedar Pass", searchState.mapSearchQuery)
+            assertEquals(listOf("Cedar Pass"), geocodeQueries)
         }
     }
 
