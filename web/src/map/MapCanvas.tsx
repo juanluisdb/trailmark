@@ -592,14 +592,21 @@ export function MapCanvas({
     });
     hoverPopupRef.current = hoverPopup;
 
-    map.on('load', () => {
-      readyRef.current = true;
-      map.setPadding(mapPaddingRef.current);
+    const collapseMobileAttribution = () => {
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         const attrib = containerRef.current?.querySelector('.maplibregl-ctrl-attrib');
         attrib?.classList.remove('maplibregl-compact-show');
         attrib?.removeAttribute('open');
       }
+    };
+
+    const mobileMq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)') : null;
+    mobileMq?.addEventListener('change', collapseMobileAttribution);
+
+    map.on('load', () => {
+      readyRef.current = true;
+      map.setPadding(mapPaddingRef.current);
+      collapseMobileAttribution();
       applyAtlasStyle(map);
       ensureSpotLayers(map);
       syncMapViewLayers(map, viewRef.current);
@@ -856,6 +863,7 @@ export function MapCanvas({
     });
 
     return () => {
+      mobileMq?.removeEventListener('change', collapseMobileAttribution);
       if (hoverRaf) {
         window.cancelAnimationFrame(hoverRaf);
       }

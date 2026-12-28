@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fitMapToBBox, TRACK_FIT_MARGIN_PX } from './trackLayers';
+import { fitMapToBBox } from './trackLayers';
 
 describe('fitMapToBBox', () => {
-  it('passes only the breathing margin to fitBounds so persistent setPadding is never doubled', () => {
+  it('passes only a 20px breathing margin to fitBounds so persistent setPadding is never doubled', () => {
     const fitBounds = vi.fn();
     const easeTo = vi.fn();
 
@@ -19,7 +19,7 @@ describe('fitMapToBBox', () => {
         [1.71, 42.25],
       ],
       {
-        padding: TRACK_FIT_MARGIN_PX,
+        padding: 20,
         maxZoom: 15,
         duration: 500,
       },
