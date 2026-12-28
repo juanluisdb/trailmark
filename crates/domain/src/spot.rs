@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::{BBox, DomainError, ListId, PatchField, SpotId, SpotLink, SpotTrack, Visit};
+use crate::{
+    BBox, CreateLinkInput, DomainError, ListId, PatchField, SpotId, SpotLink, SpotTrack, Visit,
+};
 
 pub const MAX_TITLE_LEN: usize = 200;
 pub const MAX_LOCATION_LABEL_LEN: usize = 200;
@@ -139,6 +141,8 @@ pub struct CreateSpotInput {
     pub location_label: Option<String>,
     pub coords: Coordinates,
     pub summary: Option<String>,
+    pub list_ids: Vec<ListId>,
+    pub links: Vec<CreateLinkInput>,
 }
 
 #[derive(Debug, Clone, Default)]

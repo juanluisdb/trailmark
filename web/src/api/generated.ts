@@ -399,6 +399,8 @@ export interface components {
         CreateSpotRequest: {
             /** Format: double */
             lat: number;
+            links?: components["schemas"]["CreateLinkRequest"][];
+            list_ids?: string[];
             /** Format: double */
             lng: number;
             location_label?: string | null;
@@ -1463,7 +1465,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Different payload or deleted spot */
+            /** @description Referenced list not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Different payload, duplicate link, or deleted spot */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1563,6 +1574,24 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Referenced list not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Duplicate link URL */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

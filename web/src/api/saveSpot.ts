@@ -1,4 +1,3 @@
-import { defaultLabelsForUrl } from '../lib/links';
 import { api, uploadTrackGpx } from './client';
 import type { SpotDetail } from './client';
 import type { components } from './generated';
@@ -13,9 +12,7 @@ export interface PendingGpxAttachment {
 }
 
 export interface PendingAttachments {
-  linkUrl: string | null;
-  listId: string | null;
-  gpx?: PendingGpxAttachment | null;
+  gpx: PendingGpxAttachment | null;
 }
 
 export interface SpotSaveAttempt {
@@ -27,11 +24,12 @@ export interface SpotSaveAttempt {
 export type SpotCreationResult =
   | { kind: 'saved'; spot: SpotDetail }
   | { kind: 'unknown'; attempt: SpotSaveAttempt }
-  | { kind: 'rejected' | 'conflict' | 'unsupported' | 'too-large' };
+  | { kind: 'rejected'; message?: string }
+  | { kind: 'conflict' | 'unsupported' | 'too-large' };
 
 export function beginSpotSave(
   body: CreateSpotRequest,
-  attachments: PendingAttachments,
+  attachments: PendingAttachments = { gpx: null },
 ): SpotSaveAttempt {
   // getRandomValues is available on HTTP LAN origins where randomUUID may be unavailable.
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -49,8 +47,6 @@ export function beginSpotSave(
     requestId,
     body: { ...body },
     attachments: {
-      linkUrl: attachments.linkUrl,
-      listId: attachments.listId,
       gpx: attachments.gpx ?? null,
     },
   };
@@ -58,14 +54,20 @@ export function beginSpotSave(
 
 export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreationResult> {
   try {
-    const { data, response } = await api.PUT('/api/v1/spot-creations/{request_id}', {
+    const { data, error, response } = await api.PUT('/api/v1/spot-creations/{request_id}', {
       params: { path: { request_id: attempt.requestId } },
       body: attempt.body,
     });
     if (response.ok && data?.id) {
       return { kind: 'saved', spot: data };
     }
-    if (response.status === 404 || response.status === 405) {
+    if (response.status === 405) {
+      return { kind: 'unsupported' };
+    }
+    if (response.status === 404) {
+      if (error?.code === 'not_found') {
+        return { kind: 'rejected', ...(error.message && { message: error.message }) };
+      }
       return { kind: 'unsupported' };
     }
     if (response.status === 409) {
@@ -75,7 +77,7 @@ export async function createSpot(attempt: SpotSaveAttempt): Promise<SpotCreation
       return { kind: 'too-large' };
     }
     if ([400, 401, 422].includes(response.status)) {
-      return { kind: 'rejected' };
+      return { kind: 'rejected', ...(error?.message && { message: error.message }) };
     }
   } catch {
     return { kind: 'unknown', attempt };
@@ -94,42 +96,6 @@ function classify(response: Response): Outcome {
     return 'attached';
   }
   return [400, 404, 413, 422].includes(response.status) ? 'rejected' : 'pending';
-}
-
-async function attachLink(spot: SpotDetail, url: string, signal?: AbortSignal): Promise<Outcome> {
-  try {
-    if (spot.links.some((link) => link.url === new URL(url).href)) {
-      return 'attached';
-    }
-    const { response } = await api.POST('/api/v1/spots/{id}/links', {
-      params: { path: { id: spot.id } },
-      body: { url, labels: defaultLabelsForUrl(url) },
-      ...(signal && { signal }),
-    });
-    // The server returns 409 when this normalized URL is already attached.
-    return response.status === 409 ? 'attached' : classify(response);
-  } catch {
-    return 'pending';
-  }
-}
-
-async function attachList(
-  spot: SpotDetail,
-  listId: string,
-  signal?: AbortSignal,
-): Promise<Outcome> {
-  if (spot.list_ids.includes(listId)) {
-    return 'attached';
-  }
-  try {
-    const { response } = await api.PUT('/api/v1/lists/{list_id}/spots/{spot_id}', {
-      params: { path: { list_id: listId, spot_id: spot.id } },
-      ...(signal && { signal }),
-    });
-    return classify(response);
-  } catch {
-    return 'pending';
-  }
 }
 
 async function attachGpx(
@@ -152,23 +118,12 @@ async function attachGpx(
 
 export async function attachToSpot(
   spot: SpotDetail,
-  { linkUrl, listId, gpx = null }: PendingAttachments,
+  { gpx = null }: PendingAttachments,
   signal?: AbortSignal,
 ): Promise<AttachmentResult> {
-  const [link, list, track] = await Promise.all([
-    linkUrl ? attachLink(spot, linkUrl, signal) : 'attached',
-    listId ? attachList(spot, listId, signal) : 'attached',
-    gpx ? attachGpx(spot, gpx, signal) : 'attached',
-  ]);
-  const matching = (outcome: Outcome): PendingAttachments => ({
-    linkUrl: link === outcome ? linkUrl : null,
-    listId: list === outcome ? listId : null,
-    gpx: track === outcome ? gpx : null,
-  });
-  const result = matching('pending');
-  return link === 'rejected' || list === 'rejected' || track === 'rejected'
-    ? { ...result, rejected: matching('rejected') }
-    : result;
+  const track: Outcome = gpx ? await attachGpx(spot, gpx, signal) : 'attached';
+  const result: AttachmentResult = { gpx: track === 'pending' ? gpx : null };
+  return track === 'rejected' ? { ...result, rejected: { gpx } } : result;
 }
 
 export async function retrySpotAttachments(
@@ -176,6 +131,5 @@ export async function retrySpotAttachments(
   pending: PendingAttachments,
   signal?: AbortSignal,
 ) {
-  // Read the saved spot before replaying a write whose response may have been lost.
   return attachToSpot(await readSpot(id, signal), pending, signal);
 }

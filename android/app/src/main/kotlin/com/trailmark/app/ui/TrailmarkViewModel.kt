@@ -79,8 +79,6 @@ data class DraftSave(
     val requestId: UUID,
     val server: HttpUrl,
     val payload: CreateSpotRequest,
-    val listIds: List<String>,
-    val link: CreateLinkRequest?,
     val gpx: DraftGpxSeed? = null,
 )
 
@@ -227,7 +225,6 @@ class TrailmarkViewModel(
     private var detailJob: Job? = null
     private var sharedGpxJob: Job? = null
     private var attachShareJob: Job? = null
-    private val pendingDraftMemberships = mutableSetOf<Pair<HttpUrl, String>>()
     private var noteSearchJob: Job? = null
     private var noteSearchRevision = 0L
 
@@ -437,7 +434,6 @@ class TrailmarkViewModel(
 
     private fun loadSpotDetail(spotId: String, fitTrack: Boolean = false) {
         if (_state.value.selectedSpotId != spotId) return
-        if ((settingsStore.current.value.parsedBaseUrl to spotId) in pendingDraftMemberships) return
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
             when (val res = api.getSpot(spotId)) {
@@ -561,15 +557,17 @@ class TrailmarkViewModel(
                     lat = sheet.draft.coords.lat,
                     lng = sheet.draft.coords.lng,
                     summary = summary.trim().takeIf { it.isNotEmpty() },
+                    listIds = listIds.toList(),
+                    links = listOfNotNull(
+                        initialLink?.let {
+                            CreateLinkRequest(
+                                url = it.url,
+                                title = it.title?.trim()?.takeIf { linkTitle -> linkTitle.isNotEmpty() },
+                                labels = it.labels.toList().takeIf { labels -> labels.isNotEmpty() },
+                            )
+                        },
+                    ),
                 ),
-                listIds = listIds.toList(),
-                link = initialLink?.let {
-                    CreateLinkRequest(
-                        url = it.url,
-                        title = it.title?.trim()?.takeIf { title -> title.isNotEmpty() },
-                        labels = it.labels.toList().takeIf { labels -> labels.isNotEmpty() },
-                    )
-                },
                 gpx = sheet.draft.initialGpx,
             )
         }
@@ -581,7 +579,7 @@ class TrailmarkViewModel(
                     if (activeDraftSave(save)) {
                         showNotice(created.message)
                         val rejected = when (created.statusCode) {
-                            400, 413, 422 -> true
+                            400, 404, 409, 413, 422 -> true
                             else -> false
                         }
                         if (sheet.pendingSave == null && rejected) {
@@ -621,84 +619,46 @@ class TrailmarkViewModel(
             return
         }
 
-        val pendingMembership = save.server to spot.id
-        val initialLoad = if (save.listIds.isEmpty()) {
-            DetailLoadState.Loaded(spot)
-        } else {
-            pendingDraftMemberships += pendingMembership
-            DetailLoadState.Loading
-        }
         detailJob?.cancel()
-        _state.update { it.copy(sheetState = SheetState.Detail(spot.id, initialLoad)) }
-        viewModelScope.launch {
-            val warnings = mutableListOf<String>()
-            if (save.listIds.isNotEmpty()) {
-                var listFailure: String? = null
-                val listIds = spot.listIds.toMutableSet()
-                for (listId in save.listIds) {
-                    when (val result = api.setListMembership(spot.id, listId, included = true, expectedBase = save.server)) {
-                        is ApiResult.Success -> listIds.add(listId)
-                        is ApiResult.Failure -> if (listFailure == null) listFailure = result.message
-                    }
-                }
-                listFailure?.let { warnings += "lists ($it)" }
-                val refreshed = api.getSpot(spot.id, expectedBase = save.server)
-                pendingDraftMemberships -= pendingMembership
-                if (settingsStore.current.value.parsedBaseUrl == save.server) {
-                    val detail = (refreshed as? ApiResult.Success)?.data ?: spot.copy(listIds = listIds.toList())
-                    _state.update { current ->
-                        if (current.selectedSpotId == spot.id) {
-                            current.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(detail)))
-                        } else {
-                            current
-                        }
-                    }
-                }
-            }
+        _state.update { it.copy(sheetState = SheetState.Detail(spot.id, DetailLoadState.Loaded(spot))) }
+        refreshAll(reloadActiveDetail = false)
+        val gpx = save.gpx
+        if (gpx == null) {
+            showNotice("Saved \"${spot.title}\"")
+            return
+        }
 
-            if (settingsStore.current.value.parsedBaseUrl == save.server) {
-                refreshAll(reloadActiveDetail = false)
-            }
-            if (save.link != null) {
-                val result = api.createLink(spot.id, save.link, expectedBase = save.server)
-                if (result is ApiResult.Failure) warnings += "link (${result.message})"
-                if (settingsStore.current.value.parsedBaseUrl == save.server && _state.value.selectedSpotId == spot.id) {
-                    loadSpotDetail(spot.id)
-                }
-            }
-            if (save.gpx != null) {
-                val trackName = save.payload.title.trim().ifEmpty { save.gpx.preview.name }
+        viewModelScope.launch {
+            val trackName = save.payload.title.trim().ifEmpty { gpx.preview.name }
+            when (
                 val result = api.uploadTrack(
                     spotId = spot.id,
-                    gpxBytes = save.gpx.bytes,
+                    gpxBytes = gpx.bytes,
                     name = trackName,
-                    filename = save.gpx.filename,
+                    filename = gpx.filename,
                     expectedBase = save.server,
                 )
-                when (result) {
-                    is ApiResult.Failure -> warnings += "GPX route (${result.message})"
-                    is ApiResult.Success -> {
-                        if (settingsStore.current.value.parsedBaseUrl == save.server) {
-                            _state.update { current ->
-                                if (current.selectedSpotId == spot.id) {
-                                    current.copy(
-                                        activeTrackId = result.data.id,
-                                        flyTo = flyToForTrackBBox(result.data.bbox, ++flySeq),
-                                    )
-                                } else {
-                                    current
-                                }
-                            }
-                            refreshAll(reloadActiveDetail = false)
-                            loadSpotDetail(spot.id)
-                        }
-                    }
+            ) {
+                is ApiResult.Failure -> {
+                    showNotice("Saved spot, but failed to attach GPX route (${result.message})")
                 }
-            }
-            if (warnings.isEmpty()) {
-                showNotice("Saved \"${spot.title}\"")
-            } else {
-                showNotice("Saved spot, but failed to attach ${warnings.joinToString(" and ")}")
+                is ApiResult.Success -> {
+                    if (settingsStore.current.value.parsedBaseUrl == save.server) {
+                        _state.update { current ->
+                            if (current.selectedSpotId == spot.id) {
+                                current.copy(
+                                    activeTrackId = result.data.id,
+                                    flyTo = flyToForTrackBBox(result.data.bbox, ++flySeq),
+                                )
+                            } else {
+                                current
+                            }
+                        }
+                        refreshAll(reloadActiveDetail = false)
+                        loadSpotDetail(spot.id)
+                    }
+                    showNotice("Saved \"${spot.title}\"")
+                }
             }
         }
     }

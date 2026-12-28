@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashSet};
 use std::str::FromStr;
 
 use rusqlite::types::Value;
@@ -11,8 +12,8 @@ use domain::{
     SpotDetail, SpotId, SpotSummary, UpdateSpotInput, build_fts_query,
 };
 
-use crate::link_repo::fetch_links_for_spot;
-use crate::list_repo::{fetch_list_ids_for_spot, fetch_list_ids_for_spots};
+use crate::link_repo::{fetch_links_for_spot, insert_link_in_tx};
+use crate::list_repo::{fetch_list_by_id, fetch_list_ids_for_spot, fetch_list_ids_for_spots};
 use crate::track_repo::{fetch_track_summaries_for_spots, fetch_tracks_for_spot};
 use crate::visit_repo::{fetch_visit_aggregates_for_spots, fetch_visits_for_spot};
 use crate::{Storage, StorageError, format_rfc3339, parse_rfc3339};
@@ -26,6 +27,17 @@ fn insert_spot(
     tx: &rusqlite::Transaction<'_>,
     input: CreateSpotInput,
 ) -> Result<SpotDetail, StorageError> {
+    let mut deduped_lists = Vec::new();
+    let mut seen_lists = HashSet::new();
+    for list_id in input.list_ids {
+        if seen_lists.insert(list_id) {
+            if fetch_list_by_id(tx, list_id)?.is_none() {
+                return Err(DomainError::NotFound(format!("list {list_id}")).into());
+            }
+            deduped_lists.push(list_id);
+        }
+    }
+
     let id = SpotId::new();
     let now = OffsetDateTime::now_utc();
     let now_str = format_rfc3339(now)?;
@@ -52,6 +64,15 @@ fn insert_spot(
             input.summary.as_deref().unwrap_or(""),
         ],
     )?;
+    for list_id in deduped_lists {
+        tx.execute(
+            "INSERT INTO spot_lists (spot_id, list_id) VALUES (?1, ?2)",
+            rusqlite::params![id.to_string(), list_id.to_string()],
+        )?;
+    }
+    for link in input.links {
+        insert_link_in_tx(tx, id, link, &now_str)?;
+    }
     let detail = fetch_spot_detail(tx, id)?
         .ok_or_else(|| StorageError::Internal("inserted spot missing".into()))?;
     Ok(detail)
@@ -61,12 +82,26 @@ fn insert_spot(
 fn creation_fingerprint(input: &CreateSpotInput) -> Result<[u8; 32], StorageError> {
     // SQLite round-trips both signs of zero as 0.0.
     let coordinate = |n: f64| if n == 0.0 { 0.0 } else { n };
+    let list_ids: Vec<String> = input
+        .list_ids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let links: Vec<(&str, Option<&str>, &[String])> = input
+        .links
+        .iter()
+        .map(|l| (l.url.as_str(), l.title.as_deref(), l.labels.as_slice()))
+        .collect();
     let payload = serde_json::to_vec(&(
         input.title.as_str(),
         &input.location_label,
         coordinate(input.coords.lat),
         coordinate(input.coords.lng),
         &input.summary,
+        &list_ids,
+        &links,
     ))
     .map_err(|e| StorageError::Internal(format!("serialize creation request: {e}")))?;
     Ok(Sha256::digest(payload).into())
@@ -431,6 +466,8 @@ mod tests {
                 location_label: Some("Aragón, Spain".into()),
                 coords: Coordinates::new(42.651, -0.055).unwrap(),
                 summary: Some("autumn beech forest".into()),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -441,6 +478,8 @@ mod tests {
                 location_label: Some("Veneto, Italy".into()),
                 coords: Coordinates::new(46.512, 12.222).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -485,6 +524,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(42.239, 1.703).unwrap(),
                 summary: Some("classic scramble".into()),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -524,6 +565,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(42.49, 0.2).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -597,6 +640,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(42.835, -0.71).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -709,6 +754,8 @@ mod tests {
                 location_label: Some("Huesca, Spain".into()),
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
                 summary: Some("Aragón classic".into()),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -781,6 +828,8 @@ mod tests {
                 location_label: Some("Huesca, Spain".into()),
                 coords: Coordinates::new(42.66, -0.35).unwrap(),
                 summary: Some("Aragón classic".into()),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -828,6 +877,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(42.631, 0.656).unwrap(),
                 summary: Some("glacier summit".into()),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -864,6 +915,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(lat, lng).unwrap(),
                 summary: summary.map(str::to_owned),
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap()
@@ -1204,6 +1257,8 @@ mod tests {
                 location_label: None,
                 coords: Coordinates::new(42.0, 1.0).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
@@ -1232,6 +1287,8 @@ mod tests {
                 location_label: Some("Occitanie, France".into()),
                 coords: Coordinates::new(42.6436, 2.4568).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();

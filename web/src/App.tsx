@@ -37,6 +37,7 @@ import {
   MAX_GPX_UPLOAD_BYTES,
   parseGpxPreview,
 } from './lib/gpx';
+import { defaultLabelsForUrl } from './lib/links';
 import { MAP_VIEWS } from './map/basemaps';
 import type { MapViewId } from './map/basemaps';
 import { MapCanvas } from './map/MapCanvas';
@@ -299,18 +300,10 @@ export function App() {
       if (controller.signal.aborted) {
         return;
       }
-      if (result.rejected?.linkUrl) {
-        notifyError('Spot saved. Link rejected. Add a different link in the spot details.');
-      }
-      if (result.rejected?.listId) {
-        notifyError(
-          'Spot saved. The list is unavailable. Choose another list in the spot details.',
-        );
-      }
       if (result.rejected?.gpx) {
         notifyError('Spot saved. GPX route was rejected. Attach it from the spot details.');
       }
-      if (result.linkUrl || result.listId || result.gpx) {
+      if (result.gpx) {
         setPendingAttachments((previous) => ({ ...previous, [id]: result }));
       } else {
         clearAttachments(id);
@@ -439,6 +432,7 @@ export function App() {
             name: draftTitle.trim() || draft.gpxPreview?.name || null,
           }
         : null;
+      const trimmedLinkUrl = draftLinkUrl.trim();
       const attempt =
         saveAttempt ??
         beginSpotSave(
@@ -448,12 +442,12 @@ export function App() {
             lat: draft.lat,
             lng: draft.lng,
             summary: draftSummary.trim() || null,
+            list_ids: draftAttachListId ? [draftAttachListId] : [],
+            links: trimmedLinkUrl
+              ? [{ url: trimmedLinkUrl, labels: defaultLabelsForUrl(trimmedLinkUrl) }]
+              : [],
           },
-          {
-            linkUrl: draftLinkUrl.trim() || null,
-            listId: draftAttachListId,
-            gpx: gpxAttachment,
-          },
+          { gpx: gpxAttachment },
         );
 
       const result = await createSpot(attempt);
@@ -476,7 +470,9 @@ export function App() {
           );
           return;
         case 'rejected':
-          notifyError('Could not save spot. Check your session, title and coordinates.');
+          notifyError(
+            result.message ?? 'Could not save spot. Check your session, title and coordinates.',
+          );
           return;
         case 'saved':
           break;
@@ -491,7 +487,7 @@ export function App() {
       void invalidateJournal(queryClient, spot.id).catch(() =>
         notifyError('Could not refresh the journal.'),
       );
-      if (attempt.attachments.linkUrl || attempt.attachments.listId || attempt.attachments.gpx) {
+      if (attempt.attachments.gpx) {
         void saveAttachments(spot, attempt.attachments);
       }
     } catch {
@@ -579,16 +575,6 @@ export function App() {
   const draftTargetList = lists.find((l) => l.id === draftAttachListId) ?? null;
 
   const pending = selectedId ? pendingAttachments[selectedId] : undefined;
-  const pendingSummary =
-    pending && pending !== 'saving'
-      ? [
-          pending.linkUrl ? 'Link' : null,
-          pending.listId ? 'list' : null,
-          pending.gpx ? 'GPX route' : null,
-        ]
-          .filter(Boolean)
-          .join(', ')
-      : '';
 
   return (
     <div
@@ -919,8 +905,7 @@ export function App() {
             )}
             {pending && pending !== 'saving' && (
               <div className="border-b border-[#E5E5E0] px-4 py-2 text-xs">
-                <p role="status">Spot saved. {pendingSummary} still pending.</p>
-                {pending.linkUrl && <p className="break-all">{pending.linkUrl}</p>}
+                <p role="status">Spot saved. GPX route still pending.</p>
                 {pending.gpx && <p className="truncate text-[#52525B]">{pending.gpx.filename}</p>}
                 <button
                   type="button"

@@ -163,3 +163,103 @@ async fn oversized_creation_rejects_before_reserving_the_request_id() {
         "#/components/schemas/ApiErrorBody"
     );
 }
+
+#[tokio::test]
+async fn composite_creation_commits_lists_and_links_atomically_and_replays() {
+    let api = app(Storage::open_in_memory().unwrap());
+    let (list_status, list) = send(
+        &api,
+        Method::POST,
+        "/api/v1/lists",
+        json!({"name":"Pyrenees"}),
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::CREATED);
+    let list_id = list["id"].as_str().unwrap();
+
+    let key = Uuid::now_v7();
+    let path = format!("/api/v1/spot-creations/{key}");
+    let payload = json!({
+        "title": "Puig Ou",
+        "lat": 42.24,
+        "lng": 1.70,
+        "list_ids": [list_id],
+        "links": [
+            { "url": "https://www.wikiloc.com/hiking-trails/puig-ou-1", "title": "Main loop", "labels": ["route"] }
+        ]
+    });
+
+    let (status, created) = send(&api, Method::PUT, &path, payload.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["list_ids"], json!([list_id]));
+    assert_eq!(created["links"].as_array().unwrap().len(), 1);
+    assert_eq!(created["links"][0]["kind"], "wikiloc");
+    assert_eq!(created["links"][0]["labels"], json!(["route"]));
+
+    let (status, replayed) = send(&api, Method::PUT, &path, payload).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replayed["id"], created["id"]);
+    assert_eq!(replayed["links"].as_array().unwrap().len(), 1);
+
+    let different = json!({
+        "title": "Puig Ou",
+        "lat": 42.24,
+        "lng": 1.70,
+        "list_ids": [],
+        "links": []
+    });
+    assert_eq!(
+        send(&api, Method::PUT, &path, different).await.0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn composite_creation_rolls_back_on_missing_list_or_invalid_link() {
+    let api = app(Storage::open_in_memory().unwrap());
+    let key = Uuid::now_v7();
+    let path = format!("/api/v1/spot-creations/{key}");
+
+    let missing_list = json!({
+        "title": "Ghost List Spot",
+        "lat": 42.24,
+        "lng": 1.70,
+        "list_ids": [Uuid::now_v7().to_string()]
+    });
+    assert_eq!(
+        send(&api, Method::PUT, &path, missing_list).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let bad_link = json!({
+        "title": "Bad Link Spot",
+        "lat": 42.24,
+        "lng": 1.70,
+        "links": [{ "url": "ftp://example.com/nope" }]
+    });
+    assert_eq!(
+        send(&api, Method::PUT, &path, bad_link).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let dup_links = json!({
+        "title": "Dup Link Spot",
+        "lat": 42.24,
+        "lng": 1.70,
+        "links": [
+            { "url": "https://example.com/trail" },
+            { "url": "https://example.com/trail" }
+        ]
+    });
+    assert_eq!(
+        send(&api, Method::PUT, &path, dup_links).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let (_, spots) = send(&api, Method::GET, "/api/v1/spots", Value::Null).await;
+    assert_eq!(spots["items"], json!([]));
+    assert_eq!(
+        send(&api, Method::PUT, &path, spot()).await.0,
+        StatusCode::CREATED
+    );
+}

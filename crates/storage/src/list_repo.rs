@@ -241,7 +241,10 @@ pub(crate) fn fetch_list_ids_for_spots(
     Ok(map)
 }
 
-fn fetch_list_by_id(conn: &Connection, id: ListId) -> Result<Option<List>, StorageError> {
+pub(crate) fn fetch_list_by_id(
+    conn: &Connection,
+    id: ListId,
+) -> Result<Option<List>, StorageError> {
     conn.query_row(
         "SELECT l.id, l.name, l.created_at, l.updated_at, COUNT(sl.spot_id) AS spot_count
          FROM lists l

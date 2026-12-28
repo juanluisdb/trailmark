@@ -342,6 +342,8 @@ mod tests {
                 location_label: Some("Saldes, Spain".into()),
                 coords: Coordinates::new(42.2400, 1.7030).unwrap(),
                 summary: None,
+                list_ids: vec![],
+                links: vec![],
             })
             .await
             .unwrap();
