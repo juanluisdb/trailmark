@@ -190,6 +190,90 @@
         ]
       }
     },
+    "/api/v1/gpx/preview": {
+      "post": {
+        "operationId": "preview_gpx",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw GPX XML payload (up to 10 MiB)",
+          "content": {
+            "application/gpx+xml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Parsed GPX preview without saving",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpxPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid GPX XML or coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "GPX exceeds 10 MiB limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/links/{link_id}": {
       "delete": {
         "operationId": "delete_link",
@@ -1882,7 +1966,12 @@
           "200": {
             "description": "Original GPX XML file",
             "content": {
-              "application/gpx+xml": {}
+              "application/gpx+xml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
             }
           },
           "400": {
@@ -2255,6 +2344,106 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "GpxPreview": {
+        "type": "object",
+        "required": [
+          "name",
+          "filename",
+          "distance_m",
+          "start_lat",
+          "start_lng",
+          "end_lat",
+          "end_lng",
+          "bbox",
+          "is_loop",
+          "point_count",
+          "preview_coords",
+          "waypoints"
+        ],
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/TrackBBox"
+          },
+          "distance_m": {
+            "type": "number",
+            "format": "double"
+          },
+          "elevation_gain_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "elevation_loss_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "end_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "end_lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "is_loop": {
+            "type": "boolean"
+          },
+          "max_ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "min_ele_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "preview_coords": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "start_lat": {
+            "type": "number",
+            "format": "double"
+          },
+          "start_lng": {
+            "type": "number",
+            "format": "double"
+          },
+          "waypoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackWaypoint"
+            }
           }
         }
       },

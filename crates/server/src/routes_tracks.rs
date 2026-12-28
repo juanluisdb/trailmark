@@ -8,11 +8,16 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use domain::{SpotId, SpotTrack, TrackId, TrackName, parse_gpx, sanitize_gpx_filename};
+use domain::{GpxPreview, SpotId, SpotTrack, TrackId, TrackName, parse_gpx, sanitize_gpx_filename};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiErrorBody};
 use crate::extract::{AppBytes, AppJson, AppQuery};
+
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+#[allow(dead_code)]
+struct GpxBinary(Vec<u8>);
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -24,6 +29,31 @@ pub struct UploadTrackQuery {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateTrackRequest {
     pub name: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/gpx/preview",
+    params(UploadTrackQuery),
+    request_body(content = String, content_type = "application/gpx+xml", description = "Raw GPX XML payload (up to 10 MiB)"),
+    security(("bearerAuth" = []), ("cookieAuth" = [])),
+    responses(
+        (status = 200, description = "Parsed GPX preview without saving", body = GpxPreview),
+        (status = 400, description = "Invalid GPX XML or coordinates", body = ApiErrorBody),
+        (status = 401, description = "Unauthorized", body = ApiErrorBody),
+        (status = 413, description = "GPX exceeds 10 MiB limit", body = ApiErrorBody)
+    )
+)]
+pub async fn preview_gpx(
+    AppQuery(query): AppQuery<UploadTrackQuery>,
+    AppBytes(body): AppBytes,
+) -> Result<Json<GpxPreview>, ApiError> {
+    let parsed = tokio::task::spawn_blocking(move || {
+        parse_gpx(&body, query.name.as_deref(), query.filename.as_deref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("GPX parse worker failed: {e}")))??;
+    Ok(Json(GpxPreview::from(parsed)))
 }
 
 #[utoipa::path(
@@ -111,7 +141,7 @@ pub async fn delete_track(
     params(("track_id" = TrackId, Path, description = "Track ID")),
     security(("bearerAuth" = []), ("cookieAuth" = [])),
     responses(
-        (status = 200, description = "Original GPX XML file", content_type = "application/gpx+xml"),
+        (status = 200, description = "Original GPX XML file", body = inline(GpxBinary), content_type = "application/gpx+xml"),
         (status = 400, description = "Validation error", body = ApiErrorBody),
         (status = 401, description = "Unauthorized", body = ApiErrorBody),
         (status = 404, description = "Track not found", body = ApiErrorBody)

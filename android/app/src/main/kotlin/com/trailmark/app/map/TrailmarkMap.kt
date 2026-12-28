@@ -77,6 +77,8 @@ private const val TRACK_WAYPOINTS_LAYER_ID = "trailmark-track-waypoints"
 private const val SPOTS_TRACK_RING_LAYER_ID = "trailmark-spots-track-ring"
 private const val SPOTS_LAYER_ID = "trailmark-spots-circle"
 private const val SELECTED_RING_LAYER_ID = "trailmark-selected-ring"
+private const val DRAFT_TRACK_CASING_LAYER_ID = "trailmark-draft-track-casing"
+private const val DRAFT_TRACK_LAYER_ID = "trailmark-draft-track"
 private const val DRAFT_LAYER_ID = "trailmark-draft-pin"
 private const val USER_LOC_LAYER_ID = "trailmark-user-loc"
 
@@ -107,6 +109,7 @@ fun TrailmarkMap(
     selectedSpotTracks: List<SpotTrack>,
     activeTrackId: String?,
     draftCoords: LatLng?,
+    draftTrackCoords: List<List<Double>>? = null,
     movingCoords: LatLng?,
     userLocation: LatLng?,
     flyTo: FlyToRequest?,
@@ -138,6 +141,9 @@ fun TrailmarkMap(
     }
     val draftGeoJson = remember(draftCoords, movingCoords) {
         buildSinglePointGeoJson(movingCoords ?: draftCoords)
+    }
+    val draftTrackGeoJson = remember(draftTrackCoords) {
+        buildLineGeoJson(draftTrackCoords)
     }
     val userLocGeoJson = remember(userLocation) {
         buildSinglePointGeoJson(userLocation)
@@ -200,6 +206,7 @@ fun TrailmarkMap(
         val endpointsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.endpoints))
         val waypointsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(activeTracksBundle.waypoints))
         val spotsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(spotsGeoJson))
+        val draftTrackSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(draftTrackGeoJson))
         val draftSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(draftGeoJson))
         val userLocSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(userLocGeoJson))
 
@@ -363,6 +370,21 @@ fun TrailmarkMap(
                         ClickResult.Pass
                     }
                 },
+            )
+
+            LineLayer(
+                id = DRAFT_TRACK_CASING_LAYER_ID,
+                source = draftTrackSource,
+                color = const(Color.White),
+                width = const(6.dp),
+                opacity = const(0.9f),
+            )
+            LineLayer(
+                id = DRAFT_TRACK_LAYER_ID,
+                source = draftTrackSource,
+                color = const(DraftAmber),
+                width = const(3.5.dp),
+                opacity = const(0.95f),
             )
 
             CircleLayer(
@@ -688,6 +710,45 @@ private fun buildSpotsGeoJson(spots: List<SpotSummary>, selectedSpotId: String?)
         )
     }
     return obj.toString()
+}
+
+private fun buildLineGeoJson(coords: List<List<Double>>?): String {
+    if (coords == null || coords.size < 2) return EMPTY_COLLECTION
+    return buildJsonObject {
+        put("type", "FeatureCollection")
+        put(
+            "features",
+            buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("type", "Feature")
+                        put(
+                            "geometry",
+                            buildJsonObject {
+                                put("type", "LineString")
+                                put(
+                                    "coordinates",
+                                    buildJsonArray {
+                                        for (pair in coords) {
+                                            if (pair.size >= 2) {
+                                                add(
+                                                    buildJsonArray {
+                                                        add(JsonPrimitive(pair[0]))
+                                                        add(JsonPrimitive(pair[1]))
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                        put("properties", JsonObject(emptyMap()))
+                    },
+                )
+            },
+        )
+    }.toString()
 }
 
 private fun buildSinglePointGeoJson(coords: LatLng?): String {

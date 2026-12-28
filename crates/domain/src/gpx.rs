@@ -95,6 +95,49 @@ pub struct SpotTrack {
     pub updated_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct GpxPreview {
+    pub name: String,
+    pub filename: String,
+    pub distance_m: f64,
+    pub elevation_gain_m: Option<f64>,
+    pub elevation_loss_m: Option<f64>,
+    pub min_ele_m: Option<f64>,
+    pub max_ele_m: Option<f64>,
+    pub start_lat: f64,
+    pub start_lng: f64,
+    pub end_lat: f64,
+    pub end_lng: f64,
+    pub bbox: TrackBBox,
+    pub is_loop: bool,
+    pub point_count: u32,
+    pub preview_coords: Vec<[f64; 2]>,
+    pub waypoints: Vec<TrackWaypoint>,
+}
+
+impl From<ParsedGpx> for GpxPreview {
+    fn from(parsed: ParsedGpx) -> Self {
+        Self {
+            name: parsed.name.as_str().to_string(),
+            filename: parsed.filename,
+            distance_m: parsed.distance_m,
+            elevation_gain_m: parsed.elevation_gain_m,
+            elevation_loss_m: parsed.elevation_loss_m,
+            min_ele_m: parsed.min_ele_m,
+            max_ele_m: parsed.max_ele_m,
+            start_lat: parsed.start_lat,
+            start_lng: parsed.start_lng,
+            end_lat: parsed.end_lat,
+            end_lng: parsed.end_lng,
+            bbox: parsed.bbox,
+            is_loop: parsed.is_loop,
+            point_count: parsed.point_count,
+            preview_coords: parsed.preview_coords,
+            waypoints: parsed.waypoints,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedGpx {
     pub name: TrackName,

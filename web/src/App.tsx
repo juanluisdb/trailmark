@@ -342,9 +342,12 @@ export function App() {
       try {
         const xmlText = await file.text();
         const preview = parseGpxPreview(xmlText, file.name);
-        const allSpots =
-          queryClient.getQueryData<Array<SpotSummary>>(spotsQuery('all', null, '').queryKey) ??
-          spots;
+        let allSpots: Array<SpotSummary>;
+        try {
+          allSpots = await queryClient.ensureQueryData(spotsQuery('all', null, ''));
+        } catch {
+          allSpots = spots;
+        }
         const nearbyMatches = findNearbySpots(preview.start, allSpots);
         abandonDraft();
         clearSpotSelection();

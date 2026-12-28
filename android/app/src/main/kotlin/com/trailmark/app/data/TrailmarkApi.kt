@@ -327,11 +327,30 @@ class TrailmarkApi(
         buildRequest = { it.delete() },
     )
 
+    suspend fun previewTrack(
+        gpxBytes: ByteArray,
+        name: String? = null,
+        filename: String? = null,
+    ): ApiResult<GpxPreview> = executeRequest(
+        buildUrl = { base ->
+            base.newBuilder()
+                .addPathSegments("api/v1/gpx/preview")
+                .apply {
+                    if (!name.isNullOrBlank()) addQueryParameter("name", name.trim())
+                    if (!filename.isNullOrBlank()) addQueryParameter("filename", filename.trim())
+                }
+                .build()
+        },
+        buildRequest = { it.post(gpxBytes.toRequestBody(gpxMediaType)) },
+        parse = { json.decodeFromString<GpxPreview>(it) },
+    )
+
     suspend fun uploadTrack(
         spotId: String,
         gpxBytes: ByteArray,
         name: String? = null,
         filename: String? = null,
+        expectedBase: HttpUrl? = null,
     ): ApiResult<SpotTrack> = executeRequest(
         buildUrl = { base ->
             base.newBuilder()
@@ -346,6 +365,7 @@ class TrailmarkApi(
         },
         buildRequest = { it.post(gpxBytes.toRequestBody(gpxMediaType)) },
         parse = { json.decodeFromString<SpotTrack>(it) },
+        expectedBase = expectedBase,
     )
 
     suspend fun renameTrack(trackId: String, name: String): ApiResult<SpotTrack> = executeRequest(

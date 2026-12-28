@@ -187,3 +187,25 @@ test('marks a spot visited in one tap with Been here', async ({ page, request })
   const afterUndo: SpotDetail = await afterUndoResp.json();
   expect(afterUndo.visits).toHaveLength(0);
 });
+
+test('nearby spot suggestion ignores active sidebar filter', async ({ page, request }) => {
+  const createResp = await request.post('/api/v1/spots', {
+    data: { title: 'Pedraforca Summit', lat: 42.2389, lng: 1.7031 },
+  });
+  expect(createResp.status()).toBe(201);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Visited', exact: true }).click();
+  await expect(page.getByText('No matching spots')).toBeVisible();
+
+  const fileChooserPromise = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import GPX file' }).click();
+  const fileChooser = await fileChooserPromise;
+  await fileChooser.setFiles({
+    name: 'pedraforca.gpx',
+    mimeType: 'application/gpx+xml',
+    buffer: Buffer.from(SYNTHETIC_LOOP_GPX, 'utf8'),
+  });
+
+  await expect(page.getByRole('button', { name: /Pedraforca Summit/ })).toBeVisible();
+});

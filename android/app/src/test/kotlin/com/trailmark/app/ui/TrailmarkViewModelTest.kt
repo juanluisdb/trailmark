@@ -777,6 +777,97 @@ class TrailmarkViewModelTest {
         }
     }
 
+    @Test
+    fun sharedGpx_previewsOpensDraftAndAttachesOrCreatesSpot() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val uploadedTo = mutableListOf<String>()
+            val previewJson = """{"name":"Puig Ou","filename":"Puig_Ou.gpx","distance_m":6200.0,"elevation_gain_m":410.0,"elevation_loss_m":410.0,"min_ele_m":800.0,"max_ele_m":1210.0,"start_lat":42.24,"start_lng":1.70,"end_lat":42.24,"end_lng":1.70,"bbox":{"min_lat":42.23,"max_lat":42.25,"min_lng":1.69,"max_lng":1.71},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.24],[1.71,42.25]],"waypoints":[]}"""
+            val trackJson = """{"id":"t_puig","spot_id":"s1","name":"Puig Ou","filename":"Puig_Ou.gpx","distance_m":6200.0,"elevation_gain_m":410.0,"elevation_loss_m":410.0,"min_ele_m":800.0,"max_ele_m":1210.0,"start_lat":42.24,"start_lng":1.70,"end_lat":42.24,"end_lng":1.70,"bbox":{"min_lat":42.23,"max_lat":42.25,"min_lng":1.69,"max_lng":1.71},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.24],[1.71,42.25]],"detail_points":[{"lat":42.24,"lng":1.70,"ele_m":800.0,"dist_m":0.0},{"lat":42.25,"lng":1.71,"ele_m":1210.0,"dist_m":6200.0}],"waypoints":[],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}"""
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/gpx/preview") == true && request.method == "POST" ->
+                        json(previewJson)
+                    request.path?.startsWith("/api/v1/spots/s1/tracks") == true && request.method == "POST" -> {
+                        uploadedTo += "s1"
+                        MockResponse().setResponseCode(201).setBody(trackJson)
+                    }
+                    request.path == "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Puig Ou","lat":42.24,"lng":1.70,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[$trackJson]}""",
+                    )
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Puig Ou","lat":42.24,"lng":1.70,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.handleSharedGpx("Puig_Ou.gpx", "<gpx/>".toByteArray())
+
+            val draftState = vm.state.first { (it.sheetState as? SheetState.Draft)?.draft?.initialGpx != null }
+            val draft = (draftState.sheetState as SheetState.Draft).draft
+            assertEquals("Puig Ou", draft.title)
+            assertEquals(2, draftState.draftTrackCoords?.size)
+
+            assertTrue(vm.attachDraftToExistingSpot("s1"))
+            val attached = vm.state.first { it.activeTrackId == "t_puig" }
+            assertEquals("s1", attached.selectedSpotId)
+            assertEquals(listOf("s1"), uploadedTo)
+        }
+    }
+
+    @Test
+    fun tappingExistingPinWhilePlacingGenericShare_attachesLinkToSpot() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val createdLinks = mutableListOf<String>()
+            server.dispatcher = responding { request ->
+                when {
+                    request.path == "/api/v1/spots/s1/links" && request.method == "POST" -> {
+                        createdLinks += request.body.readUtf8()
+                        MockResponse().setResponseCode(201).setBody(
+                            """{"id":"l1","spot_id":"s1","url":"https://loc.wiki/t/300183030","kind":"wikiloc","title":null,"labels":["route"],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}""",
+                        )
+                    }
+                    request.path == "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Puig Ou","lat":42.24,"lng":1.70,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
+                    )
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Puig Ou","lat":42.24,"lng":1.70,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+            vm.handleSharedLink(
+                SharedLinkPayload(
+                    url = "https://loc.wiki/t/300183030",
+                    suggestedTitle = null,
+                    sharedSnippet = "¡Mira esta ruta de @Wikiloc! (Puig Ou)",
+                    isGoogleMaps = false,
+                ),
+            )
+            assertEquals("¡Mira esta ruta de @Wikiloc! (Puig Ou)", vm.state.value.pendingShareLink?.sharedSnippet)
+
+            val focusBefore = vm.state.value.focusSearchSeq
+            vm.startNewSpotForPendingShare(title = null, labels = listOf("route"))
+            assertEquals(focusBefore + 1, vm.state.value.focusSearchSeq)
+            assertTrue(vm.state.value.awaitingMapPickForShare != null)
+
+            // Tapping an existing pin attaches the link directly to that spot
+            vm.selectSpot("s1", flyToSpot = false)
+            val afterAttach = vm.state.first { it.selectedSpotId == "s1" && it.awaitingMapPickForShare == null }
+            assertEquals("Link attached", afterAttach.snackbar?.message)
+            assertEquals(1, createdLinks.size)
+            assertEquals(
+                Json.parseToJsonElement("""{"url":"https://loc.wiki/t/300183030","labels":["route"]}"""),
+                Json.parseToJsonElement(createdLinks.single()),
+            )
+        }
+    }
+
     private fun model(server: MockWebServer, listener: EventListener = EventListener.NONE): TrailmarkViewModel {
         val settings = FakeSettingsRepo(CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))))
         val client = OkHttpClient.Builder()

@@ -163,7 +163,9 @@ fn router_parts() -> (Router<AppState>, Router<AppState>, utoipa::openapi::OpenA
         .routes(routes!(geocode::reverse_geocode))
         .routes(routes!(tiles::get_tile));
 
-    let track_upload_api = OpenApiRouter::new().routes(routes!(routes_tracks::create_track));
+    let track_upload_api = OpenApiRouter::new()
+        .routes(routes!(routes_tracks::preview_gpx))
+        .routes(routes!(routes_tracks::create_track));
 
     let (public_router, mut openapi) = public_api.split_for_parts();
     let (protected_router, protected_doc) = protected_api.split_for_parts();

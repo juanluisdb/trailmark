@@ -888,6 +888,7 @@ async fn openapi_spec_exposes_security_schemes_and_all_v0_routes() {
         "/api/v1/spots/{id}/tracks",
         "/api/v1/tracks/{track_id}",
         "/api/v1/tracks/{track_id}/gpx",
+        "/api/v1/gpx/preview",
         "/api/v1/resolve-url",
         "/api/v1/geocode",
         "/api/v1/reverse-geocode",
@@ -898,4 +899,8 @@ async fn openapi_spec_exposes_security_schemes_and_all_v0_routes() {
             "missing OpenAPI path {path}"
         );
     }
+    let dl_schema = &json["paths"]["/api/v1/tracks/{track_id}/gpx"]["get"]["responses"]["200"]["content"]
+        ["application/gpx+xml"]["schema"];
+    assert_eq!(dl_schema["type"], "string");
+    assert_eq!(dl_schema["format"], "binary");
 }

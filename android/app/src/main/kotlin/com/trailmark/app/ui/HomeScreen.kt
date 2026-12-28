@@ -1,10 +1,7 @@
 package com.trailmark.app.ui
 
 import android.Manifest
-import android.content.ContentResolver
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -67,6 +64,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -76,7 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.trailmark.app.data.GeocodeResult
+import com.trailmark.app.domain.GpxReadResult
 import com.trailmark.app.domain.ShareIntentParser
+import com.trailmark.app.domain.readBoundedGpx
 import com.trailmark.app.map.MapViewMode
 import com.trailmark.app.map.TrailmarkMap
 import com.trailmark.app.ui.theme.BorderLight
@@ -91,7 +92,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.compose.map.MapRuntime
-import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,7 +132,7 @@ fun HomeScreen(
         val resolver = context.contentResolver
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                readBoundedGpx(resolver, uri, maxBytes = 10 * 1024 * 1024)
+                readBoundedGpx(resolver, uri)
             }
             when (loaded) {
                 is GpxReadResult.Ok -> viewModel.uploadTrack(spotId, loaded.bytes, loaded.displayName)
@@ -189,10 +189,14 @@ fun HomeScreen(
                         DraftSpotSheetContent(
                             draft = sheet.draft,
                             lists = state.lists,
+                            spots = state.spots,
                             pendingSave = sheet.pendingSave,
                             saving = sheet.isSaving,
                             onSave = { title, loc, summary, listIds, link ->
                                 viewModel.createSpotFromDraft(title, loc, summary, listIds, link)
+                            },
+                            onAttachToSpot = { spotId ->
+                                viewModel.attachDraftToExistingSpot(spotId)
                             },
                             onCancel = { viewModel.dismissDraft() },
                         )
@@ -316,10 +320,11 @@ fun HomeScreen(
                 selectedSpotTracks = state.selectedSpotTracks,
                 activeTrackId = state.resolvedActiveTrackId,
                 draftCoords = state.draftCoords,
+                draftTrackCoords = state.draftTrackCoords,
                 movingCoords = state.movingPinCoords,
                 userLocation = state.userLocation,
                 flyTo = state.flyTo,
-                contentPadding = PaddingValues(top = 136.dp, bottom = 180.dp),
+                contentPadding = PaddingValues(top = 136.dp, bottom = 204.dp),
                 onSelectSpot = { id -> viewModel.selectSpot(id, flyToSpot = false) },
                 onSelectTrack = viewModel::selectTrack,
                 onTapTrackMarker = { label -> viewModel.notify(label) },
@@ -340,6 +345,7 @@ fun HomeScreen(
                     query = state.mapSearchQuery,
                     results = state.mapSearchResults,
                     isSearching = state.isMapSearching,
+                    focusTrigger = state.focusSearchSeq,
                     onQueryChange = viewModel::onMapSearchQueryChanged,
                     onSubmit = {
                         focusManager.clearFocus()
@@ -432,7 +438,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Tap the map or search above to place your shared link",
+                                text = "Search above, tap the map, or tap a spot pin to attach",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ForestGreen,
                                 fontWeight = FontWeight.Medium,
@@ -473,7 +479,7 @@ fun HomeScreen(
                     contentColor = SlateInk,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 196.dp),
+                        .padding(end = 16.dp, bottom = 220.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.GpsFixed,
@@ -558,12 +564,19 @@ private fun MapSearchBar(
     query: String,
     results: List<GeocodeResult>,
     isSearching: Boolean,
+    focusTrigger: Int,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onPickResult: (GeocodeResult) -> Unit,
     onClear: () -> Unit,
 ) {
     val isMapsLink = remember(query) { ShareIntentParser.isGoogleMapsUrl(query) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusTrigger) {
+        if (focusTrigger > 0) {
+            focusRequester.requestFocus()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
@@ -602,7 +615,9 @@ private fun MapSearchBar(
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = SlateInk),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
                     )
                 }
                 if (isSearching) {
@@ -718,58 +733,4 @@ private fun ConnectionAlertBanner(
             }
         }
     }
-}
-
-private sealed interface GpxReadResult {
-    data class Ok(val displayName: String, val bytes: ByteArray) : GpxReadResult
-    data object TooLarge : GpxReadResult
-    data object Failed : GpxReadResult
-}
-
-private fun readBoundedGpx(
-    resolver: ContentResolver,
-    uri: Uri,
-    maxBytes: Int,
-): GpxReadResult {
-    var displayName = "track.gpx"
-    var reportedSize: Long? = null
-    runCatching {
-        resolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                    cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-                }
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                    reportedSize = cursor.getLong(sizeIdx)
-                }
-            }
-        }
-    }
-    if (reportedSize != null && reportedSize > maxBytes.toLong()) {
-        return GpxReadResult.TooLarge
-    }
-    return runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val n = stream.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) return@use GpxReadResult.TooLarge
-                out.write(buf, 0, n)
-            }
-            val bytes = out.toByteArray()
-            if (bytes.isEmpty()) GpxReadResult.Failed else GpxReadResult.Ok(displayName, bytes)
-        } ?: GpxReadResult.Failed
-    }.getOrElse { GpxReadResult.Failed }
 }
