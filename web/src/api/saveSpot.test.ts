@@ -206,26 +206,45 @@ describe('pending spot save persistence', () => {
 
   it('clears corrupt or schema-invalid persisted payloads and returns null', () => {
     const storage = createMemoryStorage();
-    storage.setItem('trailmark.pendingSpotSave.v1', '{not-json');
-    expect(loadPendingSpotSave(storage)).toBeNull();
-    expect(storage.length).toBe(0);
-
-    storage.setItem(
-      'trailmark.pendingSpotSave.v1',
+    const invalidPayloads = [
+      '{not-json',
+      JSON.stringify({
+        version: 2,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 1, lng: 2 },
+      }),
       JSON.stringify({ version: 1, requestId: 'not-a-uuid', body: { title: 'X', lat: 1, lng: 2 } }),
-    );
-    expect(loadPendingSpotSave(storage)).toBeNull();
-    expect(storage.length).toBe(0);
-
-    storage.setItem(
-      'trailmark.pendingSpotSave.v1',
       JSON.stringify({
         version: 1,
         requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
         body: { title: '', lat: 42, lng: 2 },
       }),
-    );
-    expect(loadPendingSpotSave(storage)).toBeNull();
-    expect(storage.length).toBe(0);
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: '42', lng: 2 },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2, list_ids: [123] },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2, links: [{ url: 42 }] },
+      }),
+      JSON.stringify({
+        version: 1,
+        requestId: '6f932cec-31ea-4dc9-b558-f550b9a404a7',
+        body: { title: 'X', lat: 42, lng: 2 },
+        hadGpx: 'yes',
+      }),
+    ];
+    for (const raw of invalidPayloads) {
+      storage.setItem('trailmark.pendingSpotSave.v1', raw);
+      expect(loadPendingSpotSave(storage)).toBeNull();
+      expect(storage.length).toBe(0);
+    }
   });
 });

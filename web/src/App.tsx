@@ -522,11 +522,14 @@ export function App() {
       abandonDraft();
       queryClient.setQueryData(spotQuery(spot.id).queryKey, spot);
       setSelectedId(spot.id);
+      const gpxNeedsReattach = Boolean(attempt.hadGpxBeforeReload && !attempt.attachments.gpx);
       if (droppedFields) {
         notifyError(
-          'Spot saved, but this server version ignored initial lists or links. Add them in spot details or update the server.',
+          gpxNeedsReattach
+            ? 'Spot saved, but this server version ignored initial lists or links. Re-attach your GPX file from spot details.'
+            : 'Spot saved, but this server version ignored initial lists or links. Add them in spot details or update the server.',
         );
-      } else if (attempt.hadGpxBeforeReload && !attempt.attachments.gpx) {
+      } else if (gpxNeedsReattach) {
         toast.success(`Saved "${spot.title}". Re-attach your GPX file from spot details.`);
       } else {
         toast.success(`Saved "${spot.title}"`);

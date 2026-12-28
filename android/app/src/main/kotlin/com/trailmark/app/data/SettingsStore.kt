@@ -51,7 +51,11 @@ internal fun decodePersistedDraftSave(raw: String): PersistedDraftSave? {
     return if (valid) parsed else null
 }
 
-class SettingsStore(private val context: Context) : SettingsRepository {
+class SettingsStore internal constructor(
+    private val dataStore: DataStore<Preferences>,
+) : SettingsRepository {
+    constructor(context: Context) : this(context.trailmarkDataStore)
+
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val apiTokenKey = stringPreferencesKey("api_token")
     private val pendingDraftSaveKey = stringPreferencesKey("pending_draft_save")
@@ -61,7 +65,7 @@ class SettingsStore(private val context: Context) : SettingsRepository {
 
     private val loaded = CompletableDeferred<ServerConfig>()
 
-    override val configFlow: Flow<ServerConfig> = context.trailmarkDataStore.data
+    override val configFlow: Flow<ServerConfig> = dataStore.data
         .catch { err ->
             if (err is IOException) emit(emptyPreferences()) else throw err
         }
@@ -85,7 +89,7 @@ class SettingsStore(private val context: Context) : SettingsRepository {
     override suspend fun update(serverUrl: String, apiToken: String) {
         val cleanedUrl = serverUrl.trim().trimEnd('/').ifEmpty { ServerConfig.DEFAULT_SERVER_URL }
         val cleanedToken = apiToken.trim()
-        context.trailmarkDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[serverUrlKey] = cleanedUrl
             prefs[apiTokenKey] = cleanedToken
         }
@@ -95,7 +99,7 @@ class SettingsStore(private val context: Context) : SettingsRepository {
     }
 
     override suspend fun loadPendingDraftSave(): PersistedDraftSave? {
-        val raw = context.trailmarkDataStore.data
+        val raw = dataStore.data
             .catch { err ->
                 if (err is IOException) emit(emptyPreferences()) else throw err
             }
@@ -103,7 +107,11 @@ class SettingsStore(private val context: Context) : SettingsRepository {
             ?: return null
         val parsed = decodePersistedDraftSave(raw)
         if (parsed == null) {
-            clearPendingDraftSave()
+            dataStore.edit { prefs ->
+                if (prefs[pendingDraftSaveKey] == raw) {
+                    prefs.remove(pendingDraftSaveKey)
+                }
+            }
             return null
         }
         return parsed
@@ -111,13 +119,13 @@ class SettingsStore(private val context: Context) : SettingsRepository {
 
     override suspend fun savePendingDraftSave(pending: PersistedDraftSave) {
         val encoded = encodePersistedDraftSave(pending)
-        context.trailmarkDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[pendingDraftSaveKey] = encoded
         }
     }
 
     override suspend fun clearPendingDraftSave(requestId: String?) {
-        context.trailmarkDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             if (requestId == null) {
                 prefs.remove(pendingDraftSaveKey)
                 return@edit

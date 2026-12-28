@@ -239,6 +239,24 @@ test('retrying a committed save after a full page reload recovers one spot with 
   await expect(page.getByRole('form', { name: 'Save new spot' })).toHaveCount(0);
 });
 
+test('discarding an unconfirmed draft clears recovery state across page reload', async ({
+  page,
+}) => {
+  await page.route(creationPath, async (route) => {
+    await route.abort();
+  });
+
+  await page.goto('/');
+  const draft = await dropPin(page, 'Discarded Ridge');
+  await draft.getByRole('button', { name: 'Save spot', exact: true }).click();
+  await expect(draft.getByRole('button', { name: 'Discard draft' })).toBeVisible();
+  await draft.getByRole('button', { name: 'Discard draft' }).click();
+  await expect(draft).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole('form', { name: 'Save new spot' })).toHaveCount(0);
+});
+
 test('saves a spot with list and link atomically in one PUT without extra attachment calls', async ({
   page,
   request,

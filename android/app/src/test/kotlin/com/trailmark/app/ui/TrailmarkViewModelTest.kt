@@ -584,6 +584,50 @@ class TrailmarkViewModelTest {
     }
 
     @Test
+    fun activePendingDraft_blocksNavigationAndShareOverwritesUntilDismissed() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            server.dispatcher = responding { request ->
+                if (request.path?.startsWith("/api/v1/spot-creations/") == true) {
+                    MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                } else {
+                    incidentalResponse(request)
+                }
+            }
+            val settings = FakeSettingsRepo(
+                CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))),
+            )
+            val api = TrailmarkApi(OkHttpClient.Builder().retryOnConnectionFailure(false).build()) {
+                settings.awaitLoaded()
+            }
+            val vm = model(api, settings)
+            vm.state.first { !it.isLoading }
+            vm.onMapPick(MapPickEvent(rawCoords = LatLng(42.4, 2.8), snappedPlace = null))
+            assertFalse(vm.createSpotFromDraft("Protected Spot", null, "", emptySet(), null))
+            val pending = (vm.state.value.sheetState as SheetState.Draft).pendingSave!!
+
+            vm.selectSpot("other-spot")
+            vm.pickGeocodeResult(
+                com.trailmark.app.data.GeocodeResult(title = "Other", lat = 41.0, lng = 2.0),
+            )
+            vm.handleSharedGeo(
+                com.trailmark.app.domain.SharedGeoPayload(LatLng(41.5, 2.5), "Shared Geo"),
+            )
+            vm.handleSharedLink(
+                SharedLinkPayload(
+                    url = "https://loc.wiki/t/999",
+                    suggestedTitle = null,
+                    isGoogleMaps = false,
+                ),
+            )
+            vm.startNewSpotForPendingShare(title = "New Share", labels = listOf("route"))
+
+            val stillDraft = vm.state.value.sheetState as SheetState.Draft
+            assertEquals(pending.requestId, stillDraft.pendingSave?.requestId)
+            assertEquals(pending.requestId.toString(), settings.loadPendingDraftSave()?.requestId)
+        }
+    }
+
+    @Test
     fun retryDraft_refusesToSendAnUnconfirmedSaveToADifferentServer() = runTest(testDispatcher) {
         MockWebServer().use { original ->
             MockWebServer().use { replacement ->

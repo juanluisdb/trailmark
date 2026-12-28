@@ -229,6 +229,7 @@ class TrailmarkViewModel(
     private var detailJob: Job? = null
     private var sharedGpxJob: Job? = null
     private var attachShareJob: Job? = null
+    private var resolveMapsJob: Job? = null
     private var noteSearchJob: Job? = null
     private var noteSearchRevision = 0L
 
@@ -261,20 +262,8 @@ class TrailmarkViewModel(
         } catch (_: IOException) {
             return
         } ?: return
-        val requestId = runCatching { UUID.fromString(persisted.requestId) }.getOrNull() ?: run {
-            try {
-                settingsStore.clearPendingDraftSave(persisted.requestId)
-            } catch (_: IOException) {
-            }
-            return
-        }
-        val server = persisted.serverUrl.toHttpUrlOrNull() ?: run {
-            try {
-                settingsStore.clearPendingDraftSave(persisted.requestId)
-            } catch (_: IOException) {
-            }
-            return
-        }
+        val requestId = runCatching { UUID.fromString(persisted.requestId) }.getOrNull() ?: return
+        val server = persisted.serverUrl.toHttpUrlOrNull() ?: return
         val payload = persisted.payload
         val recoveredSave = DraftSave(
             requestId = requestId,
@@ -297,7 +286,8 @@ class TrailmarkViewModel(
             if (current.sheetState !is SheetState.SpotList ||
                 current.pendingShareLink != null ||
                 current.awaitingMapPickForShare != null ||
-                sharedGpxJob?.isActive == true
+                sharedGpxJob?.isActive == true ||
+                resolveMapsJob?.isActive == true
             ) {
                 current
             } else {
@@ -310,6 +300,11 @@ class TrailmarkViewModel(
                 )
             }
         }
+    }
+
+    private fun hasProtectedDraftSave(): Boolean {
+        val draft = _state.value.sheetState as? SheetState.Draft ?: return false
+        return draft.isSaving || draft.pendingSave != null
     }
 
     fun refreshAll(reloadActiveDetail: Boolean = true) {
@@ -459,6 +454,7 @@ class TrailmarkViewModel(
     }
 
     fun selectSpot(spotId: String, flyToSpot: Boolean = true) {
+        if (hasProtectedDraftSave()) return
         val awaiting = _state.value.awaitingMapPickForShare
         if (awaiting != null) {
             attachAwaitingShareToSpot(spotId, awaiting)
@@ -545,7 +541,7 @@ class TrailmarkViewModel(
     }
 
     fun onMapPick(event: MapPickEvent) {
-        if ((_state.value.sheetState as? SheetState.Draft)?.pendingSave != null) return
+        if (hasProtectedDraftSave()) return
         val shareSeed = _state.value.awaitingMapPickForShare
         val coords = event.snappedPlace?.coords ?: event.rawCoords
         val snappedTitle = event.snappedPlace?.title.orEmpty()
@@ -677,9 +673,10 @@ class TrailmarkViewModel(
                                 settingsStore.clearPendingDraftSave(save.requestId.toString())
                             } catch (_: IOException) {
                             }
-                            _state.update {
-                                val active = it.sheetState as SheetState.Draft
-                                it.copy(sheetState = active.copy(pendingSave = null))
+                            _state.update { current ->
+                                val active = current.sheetState as? SheetState.Draft ?: return@update current
+                                if (active.pendingSave?.requestId != save.requestId) return@update current
+                                current.copy(sheetState = active.copy(pendingSave = null))
                             }
                         }
                     }
@@ -727,8 +724,12 @@ class TrailmarkViewModel(
         val gpx = save.gpx
         if (gpx == null) {
             val message = when {
-                droppedInitialFields -> "Saved spot, but this server version ignored initial lists or links"
-                save.hadGpxBeforeRestart -> "Saved \"${spot.title}\". Re-attach your GPX file from spot details."
+                droppedInitialFields && save.hadGpxBeforeRestart ->
+                    "Saved spot, but this server version ignored initial lists or links. Re-attach your GPX file from spot details."
+                droppedInitialFields ->
+                    "Saved spot, but this server version ignored initial lists or links"
+                save.hadGpxBeforeRestart ->
+                    "Saved \"${spot.title}\". Re-attach your GPX file from spot details."
                 else -> "Saved \"${spot.title}\""
             }
             showNotice(message)
@@ -1291,6 +1292,7 @@ class TrailmarkViewModel(
     }
 
     fun pickGeocodeResult(result: GeocodeResult) {
+        if (hasProtectedDraftSave()) return
         val shareSeed = _state.value.awaitingMapPickForShare
         val coords = LatLng(result.lat, result.lng)
         detailJob?.cancel()
@@ -1369,8 +1371,7 @@ class TrailmarkViewModel(
                 is ApiResult.Failure -> showNotice(res.message)
                 is ApiResult.Success -> {
                     if (settingsStore.current.value.parsedBaseUrl != server) return@launch
-                    val existingDraft = _state.value.sheetState as? SheetState.Draft
-                    if (existingDraft != null && (existingDraft.isSaving || existingDraft.pendingSave != null)) {
+                    if (hasProtectedDraftSave()) {
                         showNotice("Finish or cancel the active save before importing a GPX route")
                         return@launch
                     }
@@ -1415,6 +1416,10 @@ class TrailmarkViewModel(
     }
 
     fun handleSharedGeo(payload: SharedGeoPayload) {
+        if (hasProtectedDraftSave()) {
+            showNotice("Finish or cancel the active save before opening a shared place")
+            return
+        }
         detailJob?.cancel()
         _state.update {
             it.copy(
@@ -1517,6 +1522,10 @@ class TrailmarkViewModel(
     }
 
     fun startNewSpotForPendingShare(title: String?, labels: List<String>) {
+        if (hasProtectedDraftSave()) {
+            showNotice("Finish or cancel the active save before placing a shared link")
+            return
+        }
         val pending = _state.value.pendingShareLink ?: return
         detailJob?.cancel()
         _state.update {
@@ -1544,8 +1553,13 @@ class TrailmarkViewModel(
     }
 
     private fun resolveGoogleMapsLink(url: String, fallbackTitle: String?) {
+        if (hasProtectedDraftSave()) {
+            showNotice("Finish or cancel the active save before opening a shared place")
+            return
+        }
         val normalizedUrl = ShareIntentParser.normalizeGoogleMapsUrl(url)
-        viewModelScope.launch {
+        resolveMapsJob?.cancel()
+        resolveMapsJob = viewModelScope.launch {
             showNotice("Resolving Google Maps link…")
             when (val res = api.resolveUrl(normalizedUrl)) {
                 is ApiResult.Failure -> {
@@ -1561,6 +1575,10 @@ class TrailmarkViewModel(
                     }
                 }
                 is ApiResult.Success -> {
+                    if (hasProtectedDraftSave()) {
+                        showNotice("Finish or cancel the active save before opening a shared place")
+                        return@launch
+                    }
                     val data = res.data
                     val coords = LatLng(data.lat, data.lng)
                     detailJob?.cancel()
