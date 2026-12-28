@@ -45,4 +45,4 @@ The server serves the built app at http://127.0.0.1:8080. For Docker, set a priv
 DB_PATH=./data/hiking.db mise exec -- cargo run --locked --bin hiking -- backup ./backups/hiking-backup.db
 ```
 
-Upgrade the server before installing the updated clients. Older clients can still POST spots. New drafts use a request UUID so retrying the same save after a connection loss recovers the existing spot. The clients retain the pending request in memory for the active draft. If you close the app or discard the draft, check the journal before starting another save.
+Back up the database before upgrading, and update the server and Android app together when the API contract changes. New drafts use a request UUID so retrying the same save after a connection loss recovers the existing spot. The clients retain the pending request in memory for the active draft. If you close the app or discard the draft, check the journal before starting another save.

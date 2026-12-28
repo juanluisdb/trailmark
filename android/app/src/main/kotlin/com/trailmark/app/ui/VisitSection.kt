@@ -113,9 +113,11 @@ fun VisitSection(
         }
 
         if (showAddForm) {
+            val today = remember(spotId, showAddForm) { LocalDate.now().toString() }
             VisitEditorCard(
+                editorKey = "add:$spotId",
                 tracks = tracks,
-                initialDate = LocalDate.now().toString(),
+                initialDate = today,
                 initialTrackId = defaultTrackId,
                 initialRating = null,
                 initialNotes = "",
@@ -140,6 +142,7 @@ fun VisitSection(
         visits.forEach { visit ->
             if (editingVisitId == visit.id) {
                 VisitEditorCard(
+                    editorKey = "edit:${visit.id}",
                     tracks = tracks,
                     initialDate = visit.visitedOn.orEmpty(),
                     initialTrackId = visit.trackId,
@@ -283,6 +286,7 @@ fun VisitSection(
 
 @Composable
 private fun VisitEditorCard(
+    editorKey: String,
     tracks: List<SpotTrack>,
     initialDate: String,
     initialTrackId: String?,
@@ -293,11 +297,11 @@ private fun VisitEditorCard(
     onCancel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var date by remember(initialDate) { mutableStateOf(initialDate) }
-    var trackId by remember(initialTrackId) { mutableStateOf(initialTrackId) }
-    var rating by remember(initialRating) { mutableStateOf(initialRating) }
-    var notes by remember(initialNotes) { mutableStateOf(initialNotes) }
-    var submitting by remember { mutableStateOf(false) }
+    var date by remember(editorKey) { mutableStateOf(initialDate) }
+    var trackId by remember(editorKey) { mutableStateOf(initialTrackId) }
+    var rating by remember(editorKey) { mutableStateOf(initialRating) }
+    var notes by remember(editorKey) { mutableStateOf(initialNotes) }
+    var submitting by remember(editorKey) { mutableStateOf(false) }
 
     val dateValid = remember(date) {
         val trimmed = date.trim()

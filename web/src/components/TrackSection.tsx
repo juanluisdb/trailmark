@@ -120,6 +120,7 @@ export function TrackSection({
       } catch {
         // Best-effort undo buffer.
       }
+      const linkedVisitIds = visits.filter((v) => v.track_id === track.id).map((v) => v.id);
 
       const { error } = await api.DELETE('/api/v1/tracks/{track_id}', {
         params: { path: { track_id: track.id } },
@@ -146,6 +147,19 @@ export function TrackSection({
                   if (!response.ok && response.status !== 409) {
                     onError('Could not restore GPX track.');
                     return;
+                  }
+                  if (data && linkedVisitIds.length > 0) {
+                    const relinkResults = await Promise.all(
+                      linkedVisitIds.map((visitId) =>
+                        api.PATCH('/api/v1/visits/{visit_id}', {
+                          params: { path: { visit_id: visitId } },
+                          body: { track_id: data.id },
+                        }),
+                      ),
+                    );
+                    if (relinkResults.some((res) => Boolean(res.error))) {
+                      onError('Restored GPX track, but some visit links could not be restored.');
+                    }
                   }
                   await onChanged();
                   if (data) {

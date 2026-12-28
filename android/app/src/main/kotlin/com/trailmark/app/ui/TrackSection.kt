@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -95,6 +96,7 @@ fun TrackSection(
     var editingId by remember(spotId) { mutableStateOf<String?>(null) }
     var editName by remember(spotId) { mutableStateOf("") }
     var savingName by remember(spotId) { mutableStateOf(false) }
+    var pendingDeleteTrack by remember(spotId) { mutableStateOf<SpotTrack?>(null) }
 
     val activeTrack = tracks.firstOrNull { it.id == activeTrackId } ?: tracks.firstOrNull()
     val visitCountByTrack = remember(visits) {
@@ -306,7 +308,7 @@ fun TrackSection(
                             )
                         }
                         IconButton(
-                            onClick = { onDeleteTrack(activeTrack) },
+                            onClick = { pendingDeleteTrack = activeTrack },
                             modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
@@ -347,6 +349,31 @@ fun TrackSection(
 
             ElevationProfileCanvas(points = activeTrack.detailPoints)
         }
+    }
+
+    pendingDeleteTrack?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTrack = null },
+            title = { Text("Remove GPX route?") },
+            text = {
+                Text("\"${target.name}\" will be deleted and unlinked from any visits that referenced it.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteTrack = null
+                        onDeleteTrack(target)
+                    },
+                ) {
+                    Text("Remove", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTrack = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -428,8 +455,10 @@ private fun ElevationProfileCanvas(points: List<TrackPoint>) {
                 val eleSpan = max(maxEle - minEle, 20.0)
                 val linePath = Path()
                 val fillPath = Path()
+                var lastX = 0f
                 elePoints.forEachIndexed { idx, pt ->
                     val x = ((pt.distM / maxDist) * size.width).toFloat()
+                    lastX = x
                     val y = ((1.0 - (pt.eleM!! - minEle) / eleSpan) * (size.height - 6.dp.toPx())).toFloat() + 3.dp.toPx()
                     if (idx == 0) {
                         linePath.moveTo(x, y)
@@ -440,7 +469,7 @@ private fun ElevationProfileCanvas(points: List<TrackPoint>) {
                         fillPath.lineTo(x, y)
                     }
                 }
-                fillPath.lineTo(size.width, size.height)
+                fillPath.lineTo(lastX, size.height)
                 fillPath.close()
 
                 drawLine(

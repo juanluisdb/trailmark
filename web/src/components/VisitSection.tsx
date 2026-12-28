@@ -52,6 +52,7 @@ function VisitForm({
   const dateId = useId();
   const notesId = useId();
   const singleTrack = tracks.length === 1 ? (tracks[0] ?? null) : null;
+  const resolvedTrackId = trackId && tracks.some((t) => t.id === trackId) ? trackId : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,7 +63,7 @@ function VisitForm({
     try {
       await onSubmit({
         visited_on: visitedOn.trim() || null,
-        track_id: trackId,
+        track_id: resolvedTrackId,
         rating,
         notes: notes.trim(),
       });

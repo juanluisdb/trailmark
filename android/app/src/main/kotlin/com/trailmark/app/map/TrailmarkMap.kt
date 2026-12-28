@@ -113,6 +113,7 @@ fun TrailmarkMap(
     contentPadding: PaddingValues,
     onSelectSpot: (String) -> Unit,
     onSelectTrack: (String) -> Unit,
+    onTapTrackMarker: (String) -> Unit,
     onPickMap: (MapPickEvent) -> Unit,
     onMovePinCoords: (LatLng) -> Unit,
     modifier: Modifier = Modifier,
@@ -121,6 +122,7 @@ fun TrailmarkMap(
     val isMovingPin = movingCoords != null
     val currentOnSelectSpot by rememberUpdatedState(onSelectSpot)
     val currentOnSelectTrack by rememberUpdatedState(onSelectTrack)
+    val currentOnTapTrackMarker by rememberUpdatedState(onTapTrackMarker)
     val currentOnPickMap by rememberUpdatedState(onPickMap)
     val currentOnMovePinCoords by rememberUpdatedState(onMovePinCoords)
     val currentIsMovingPin by rememberUpdatedState(isMovingPin)
@@ -278,6 +280,15 @@ fun TrailmarkMap(
                 ),
                 strokeColor = const(Color.White),
                 strokeWidth = const(2.dp),
+                onClick = { features ->
+                    val role = (features.firstOrNull()?.properties?.get("role") as? JsonPrimitive)?.contentOrNull
+                    if (!currentIsMovingPin) {
+                        currentOnTapTrackMarker(if (role == "start") "Route start" else "Route finish")
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
             )
 
             CircleLayer(
@@ -287,6 +298,15 @@ fun TrailmarkMap(
                 color = const(DraftAmber),
                 strokeColor = const(Color.White),
                 strokeWidth = const(1.8.dp),
+                onClick = { features ->
+                    val name = (features.firstOrNull()?.properties?.get("name") as? JsonPrimitive)?.contentOrNull
+                    if (!currentIsMovingPin) {
+                        currentOnTapTrackMarker(name?.takeIf { it.isNotBlank() } ?: "Waypoint")
+                        ClickResult.Consume
+                    } else {
+                        ClickResult.Pass
+                    }
+                },
             )
 
             CircleLayer(

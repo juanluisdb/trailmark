@@ -1,7 +1,9 @@
 package com.trailmark.app.ui
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,8 +87,11 @@ import com.trailmark.app.ui.theme.ForestGreenSoft
 import com.trailmark.app.ui.theme.SlateInk
 import com.trailmark.app.ui.theme.SlateMuted
 import com.trailmark.app.ui.theme.SlateSubtle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.compose.map.MapRuntime
+import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,19 +130,15 @@ fun HomeScreen(
         val spotId = state.selectedSpotId ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
-        val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            } ?: "track.gpx"
-        val bytes = runCatching {
-            resolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull()
-        if (bytes == null || bytes.isEmpty()) {
-            viewModel.notify("Could not read GPX file")
-        } else if (bytes.size > 10 * 1024 * 1024) {
-            viewModel.notify("GPX file exceeds the 10 MB limit")
-        } else {
-            viewModel.uploadTrack(spotId, bytes, displayName)
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                readBoundedGpx(resolver, uri, maxBytes = 10 * 1024 * 1024)
+            }
+            when (loaded) {
+                is GpxReadResult.Ok -> viewModel.uploadTrack(spotId, loaded.bytes, loaded.displayName)
+                GpxReadResult.TooLarge -> viewModel.notify("GPX file exceeds the 10 MB limit")
+                GpxReadResult.Failed -> viewModel.notify("Could not read GPX file")
+            }
         }
     }
 
@@ -212,7 +213,7 @@ fun HomeScreen(
                                         viewModel.updateSpotMeta(load.detail.id, title, loc, summary)
                                     },
                                     onStartMovePin = { viewModel.startMovePin(load.detail) },
-                                    onDeleteSpot = { viewModel.deleteSpotWithUndo(load.detail) },
+                                    onDeleteSpot = { viewModel.deleteSpot(load.detail) },
                                     onSetListMembership = { listId, included -> viewModel.setListMembership(load.detail.id, listId, included) },
                                     onSelectTrack = viewModel::selectTrack,
                                     onPickGpxFile = { gpxFileLauncher.launch(arrayOf("*/*")) },
@@ -321,6 +322,7 @@ fun HomeScreen(
                 contentPadding = PaddingValues(top = 136.dp, bottom = 180.dp),
                 onSelectSpot = { id -> viewModel.selectSpot(id, flyToSpot = false) },
                 onSelectTrack = viewModel::selectTrack,
+                onTapTrackMarker = { label -> viewModel.notify(label) },
                 onPickMap = viewModel::onMapPick,
                 onMovePinCoords = viewModel::onMovePinCoords,
             )
@@ -716,4 +718,58 @@ private fun ConnectionAlertBanner(
             }
         }
     }
+}
+
+private sealed interface GpxReadResult {
+    data class Ok(val displayName: String, val bytes: ByteArray) : GpxReadResult
+    data object TooLarge : GpxReadResult
+    data object Failed : GpxReadResult
+}
+
+private fun readBoundedGpx(
+    resolver: ContentResolver,
+    uri: Uri,
+    maxBytes: Int,
+): GpxReadResult {
+    var displayName = "track.gpx"
+    var reportedSize: Long? = null
+    runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    reportedSize = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+    }
+    if (reportedSize != null && reportedSize > maxBytes.toLong()) {
+        return GpxReadResult.TooLarge
+    }
+    return runCatching {
+        resolver.openInputStream(uri)?.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return@use GpxReadResult.TooLarge
+                out.write(buf, 0, n)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) GpxReadResult.Failed else GpxReadResult.Ok(displayName, bytes)
+        } ?: GpxReadResult.Failed
+    }.getOrElse { GpxReadResult.Failed }
 }

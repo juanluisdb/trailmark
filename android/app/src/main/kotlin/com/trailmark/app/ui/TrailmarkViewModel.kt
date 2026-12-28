@@ -415,6 +415,7 @@ class TrailmarkViewModel(
     }
 
     private fun loadSpotDetail(spotId: String, fitTrack: Boolean = false) {
+        if (_state.value.selectedSpotId != spotId) return
         if ((settingsStore.current.value.parsedBaseUrl to spotId) in pendingDraftMemberships) return
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -740,73 +741,14 @@ class TrailmarkViewModel(
         }
     }
 
-    fun deleteSpotWithUndo(detail: SpotDetail) {
+    fun deleteSpot(detail: SpotDetail) {
         viewModelScope.launch {
             when (val res = api.deleteSpot(detail.id)) {
                 is ApiResult.Failure -> showNotice(res.message)
                 is ApiResult.Success -> {
                     clearSelection()
                     refreshAll(reloadActiveDetail = false)
-                    showNotice(
-                        message = "Deleted \"${detail.title}\"",
-                        actionLabel = "Undo",
-                    ) {
-                        restoreDeletedSpot(detail)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun restoreDeletedSpot(detail: SpotDetail) {
-        viewModelScope.launch {
-            val recreated = api.createSpot(
-                CreateSpotRequest(
-                    title = detail.title,
-                    locationLabel = detail.locationLabel,
-                    lat = detail.lat,
-                    lng = detail.lng,
-                    summary = detail.summary,
-                ),
-            )
-            when (recreated) {
-                is ApiResult.Failure -> showNotice(recreated.message)
-                is ApiResult.Success -> {
-                    val newId = recreated.data.id
-                    var failedItems = 0
-                    if (detail.listIds.isNotEmpty()) {
-                        if (api.setSpotLists(newId, detail.listIds) is ApiResult.Failure) failedItems++
-                    }
-                    for (link in detail.links) {
-                        val r = api.createLink(
-                            newId,
-                            CreateLinkRequest(
-                                url = link.url,
-                                title = link.title,
-                                labels = link.labels.takeIf { it.isNotEmpty() },
-                            ),
-                        )
-                        if (r is ApiResult.Failure) failedItems++
-                    }
-                    for (visit in detail.visits) {
-                        val r = api.createVisit(
-                            newId,
-                            CreateVisitRequest(
-                                visitedOn = visit.visitedOn,
-                                rating = visit.rating,
-                                notes = visit.notes,
-                            ),
-                        )
-                        if (r is ApiResult.Failure) failedItems++
-                    }
-                    _state.update {
-                        it.copy(sheetState = SheetState.Detail(newId, DetailLoadState.Loading))
-                    }
-                    refreshAll(reloadActiveDetail = false)
-                    loadSpotDetail(newId)
-                    if (failedItems > 0) {
-                        showNotice("Restored spot, but $failedItems related item(s) could not be restored")
-                    }
+                    showNotice("Deleted \"${detail.title}\"")
                 }
             }
         }
@@ -951,9 +893,13 @@ class TrailmarkViewModel(
                 loadSpotDetail(spotId)
                 showNotice("Marked \"$title\" visited", actionLabel = "Undo") {
                     viewModelScope.launch {
-                        api.deleteVisit(created.id)
-                        refreshAll(reloadActiveDetail = false)
-                        loadSpotDetail(spotId)
+                        when (val delRes = api.deleteVisit(created.id)) {
+                            is ApiResult.Failure -> showNotice(delRes.message)
+                            is ApiResult.Success -> {
+                                refreshAll(reloadActiveDetail = false)
+                                loadSpotDetail(spotId)
+                            }
+                        }
                     }
                 }
                 true
@@ -1046,11 +992,15 @@ class TrailmarkViewModel(
                     is ApiResult.Failure -> showNotice(res.message)
                     is ApiResult.Success -> {
                         val track = res.data
-                        _state.update {
-                            it.copy(
-                                activeTrackId = track.id,
-                                flyTo = flyToForTrackBBox(track.bbox, ++flySeq),
-                            )
+                        _state.update { current ->
+                            if (current.selectedSpotId == spotId) {
+                                current.copy(
+                                    activeTrackId = track.id,
+                                    flyTo = flyToForTrackBBox(track.bbox, ++flySeq),
+                                )
+                            } else {
+                                current
+                            }
                         }
                         refreshAll(reloadActiveDetail = false)
                         loadSpotDetail(spotId)

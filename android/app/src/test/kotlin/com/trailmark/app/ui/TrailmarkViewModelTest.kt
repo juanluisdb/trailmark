@@ -709,6 +709,74 @@ class TrailmarkViewModelTest {
         }
     }
 
+    @Test
+    fun uploadTrack_completingAfterSpotSwitchDoesNotCancelOrHijackSelectedSpot() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            val uploadStarted = CompletableDeferred<Unit>()
+            val releaseUpload = CountDownLatch(1)
+            val detailBStarted = CompletableDeferred<Unit>()
+            val releaseDetailB = CountDownLatch(1)
+            val track1 = """{"id":"t1","spot_id":"s1","name":"Loop","filename":"loop.gpx","distance_m":9400.0,"elevation_gain_m":910.0,"elevation_loss_m":910.0,"min_ele_m":1550.0,"max_ele_m":2460.0,"start_lat":42.23,"start_lng":1.70,"end_lat":42.23,"end_lng":1.70,"bbox":{"min_lat":42.22,"max_lat":42.25,"min_lng":1.69,"max_lng":1.72},"is_loop":true,"point_count":2,"preview_coords":[[1.70,42.23],[1.71,42.24]],"detail_points":[{"lat":42.23,"lng":1.70,"ele_m":1550.0,"dist_m":0.0},{"lat":42.24,"lng":1.71,"ele_m":2460.0,"dist_m":9400.0}],"waypoints":[],"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}"""
+
+            server.dispatcher = responding { request ->
+                when {
+                    request.path?.startsWith("/api/v1/spots/s1/tracks") == true && request.method == "POST" -> {
+                        uploadStarted.complete(Unit)
+                        check(releaseUpload.await(10, TimeUnit.SECONDS))
+                        MockResponse().setResponseCode(201).setBody(track1)
+                    }
+                    request.path == "/api/v1/spots/s1" -> json(
+                        """{"id":"s1","title":"Spot A","lat":42.24,"lng":1.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
+                    )
+                    request.path == "/api/v1/spots/s2" -> {
+                        detailBStarted.complete(Unit)
+                        check(releaseDetailB.await(10, TimeUnit.SECONDS))
+                        json(
+                            """{"id":"s2","title":"Spot B","lat":42.10,"lng":2.7,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z","list_ids":[],"links":[],"visits":[],"tracks":[]}""",
+                        )
+                    }
+                    request.path == "/api/v1/spots" -> json(
+                        """{"items":[{"id":"s1","title":"Spot A","lat":42.24,"lng":1.7,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"},{"id":"s2","title":"Spot B","lat":42.10,"lng":2.7,"list_ids":[],"visit_count":0,"track_count":0,"created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}],"next_cursor":null}""",
+                    )
+                    else -> incidentalResponse(request)
+                }
+            }
+
+            try {
+                val vm = model(server)
+                vm.state.first { !it.isLoading }
+                vm.selectSpot("s1", flyToSpot = false)
+                vm.state.first { (it.sheetState as? SheetState.Detail)?.loadState is DetailLoadState.Loaded }
+
+                vm.uploadTrack("s1", "<gpx/>".toByteArray(), "loop.gpx")
+                uploadStarted.await()
+
+                // Switch to s2 while s1's upload is still in flight
+                vm.selectSpot("s2", flyToSpot = false)
+                detailBStarted.await()
+                val flyBeforeUploadFinish = vm.state.value.flyTo
+
+                // Release s1's upload before s2's detail finishes
+                releaseUpload.countDown()
+                vm.state.first { !it.isUploadingTrack }
+
+                // s1's upload must NOT hijack activeTrackId, flyTo, or cancel s2's fetch
+                assertEquals(null, vm.state.value.activeTrackId)
+                assertEquals(flyBeforeUploadFinish, vm.state.value.flyTo)
+
+                releaseDetailB.countDown()
+                val loadedB = vm.state.first { state ->
+                    val detail = state.sheetState as? SheetState.Detail
+                    detail?.spotId == "s2" && detail.loadState is DetailLoadState.Loaded
+                }
+                assertEquals("Spot B", ((loadedB.sheetState as SheetState.Detail).loadState as DetailLoadState.Loaded).detail.title)
+            } finally {
+                releaseUpload.countDown()
+                releaseDetailB.countDown()
+            }
+        }
+    }
+
     private fun model(server: MockWebServer, listener: EventListener = EventListener.NONE): TrailmarkViewModel {
         val settings = FakeSettingsRepo(CompletableDeferred(ServerConfig(server.url("/").toString().trimEnd('/'))))
         val client = OkHttpClient.Builder()

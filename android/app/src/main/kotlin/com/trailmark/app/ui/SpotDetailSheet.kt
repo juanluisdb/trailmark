@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -118,6 +119,7 @@ fun SpotDetailSheetContent(
     var savingMeta by remember(detail.id) { mutableStateOf(false) }
     var markingVisited by remember(detail.id) { mutableStateOf(false) }
     var showAddVisitForm by remember(detail.id) { mutableStateOf(false) }
+    var confirmDeleteSpot by remember(detail.id) { mutableStateOf(false) }
 
     val coordsText = remember(detail.lat, detail.lng) {
         String.format(Locale.US, "%.5f, %.5f", detail.lat, detail.lng)
@@ -125,6 +127,12 @@ fun SpotDetailSheetContent(
     val scrollState = rememberScrollState()
     LaunchedEffect(detail.id) {
         scrollState.scrollTo(0)
+    }
+    val openLogVisit: () -> Unit = {
+        showAddVisitForm = true
+        scope.launch {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     Column(
@@ -398,7 +406,7 @@ fun SpotDetailSheetContent(
                             Spacer(modifier = Modifier.size(4.dp))
                             Text(if (markingVisited) "Saving…" else "Been here")
                         }
-                        Button(onClick = { showAddVisitForm = true }) {
+                        Button(onClick = openLogVisit) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
                                 contentDescription = null,
@@ -462,7 +470,7 @@ fun SpotDetailSheetContent(
                             }
                         }
                     }
-                    TextButton(onClick = { showAddVisitForm = true }) {
+                    TextButton(onClick = openLogVisit) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = null,
@@ -537,7 +545,7 @@ fun SpotDetailSheetContent(
         HorizontalDivider(color = BorderLight)
 
         TextButton(
-            onClick = onDeleteSpot,
+            onClick = { confirmDeleteSpot = true },
             modifier = Modifier.align(Alignment.Start),
         ) {
             Icon(
@@ -549,5 +557,30 @@ fun SpotDetailSheetContent(
             Spacer(modifier = Modifier.size(6.dp))
             Text("Delete spot", color = DangerRed)
         }
+    }
+
+    if (confirmDeleteSpot) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSpot = false },
+            title = { Text("Delete \"${detail.title}\"?") },
+            text = {
+                Text("This permanently deletes this spot along with its GPX routes, links, and visit journal.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteSpot = false
+                        onDeleteSpot()
+                    },
+                ) {
+                    Text("Delete", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteSpot = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }

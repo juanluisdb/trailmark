@@ -474,21 +474,45 @@ mod tests {
                 )
                 .unwrap();
             }
+
+            conn.execute_batch(
+                "INSERT INTO spots (id, title, lat, lng, status, created_at, updated_at) VALUES
+                    ('01950000-0000-7000-8000-000000000001', 'Want Spot', 42.1, 2.1, 'want_to_go', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z'),
+                    ('01950000-0000-7000-8000-000000000002', 'Done No Visits', 42.2, 2.2, 'done', '2026-12-20T00:00:00Z', '2026-12-21T00:00:00Z'),
+                    ('01950000-0000-7000-8000-000000000003', 'Done With Visit', 42.3, 2.3, 'done', '2026-12-20T00:00:00Z', '2026-12-22T00:00:00Z');
+                 INSERT INTO visits (id, spot_id, visited_on, rating, notes, created_at, updated_at) VALUES
+                    ('01950000-0000-7000-8000-000000000010', '01950000-0000-7000-8000-000000000003', '2026-12-22', 5, 'Great ridge', '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z');",
+            )
+            .unwrap();
         }
 
         let storage = Storage::open_file(&db_path).unwrap();
-        let spot = storage
-            .create_spot(CreateSpotInput {
-                title: SpotTitle::parse("Legacy Spot").unwrap(),
-                location_label: None,
-                coords: Coordinates::new(42.1, 2.7).unwrap(),
-                summary: None,
-            })
-            .await
-            .unwrap();
+
+        let want_id: domain::SpotId = "01950000-0000-7000-8000-000000000001".parse().unwrap();
+        let done_backfill_id: domain::SpotId =
+            "01950000-0000-7000-8000-000000000002".parse().unwrap();
+        let done_existing_id: domain::SpotId =
+            "01950000-0000-7000-8000-000000000003".parse().unwrap();
+
+        assert!(storage.get_spot(want_id).await.unwrap().visits.is_empty());
+
+        let backfilled = storage.get_spot(done_backfill_id).await.unwrap();
+        assert_eq!(backfilled.visits.len(), 1);
+        assert_eq!(backfilled.visits[0].visited_on, None);
+        assert_eq!(backfilled.visits[0].track_id, None);
+
+        let preserved = storage.get_spot(done_existing_id).await.unwrap();
+        assert_eq!(preserved.visits.len(), 1);
+        assert_eq!(
+            preserved.visits[0].visited_on.as_deref(),
+            Some("2026-12-22")
+        );
+        assert_eq!(preserved.visits[0].notes, "Great ridge");
+        assert_eq!(preserved.visits[0].track_id, None);
+
         let parsed = parse_gpx(SAMPLE_GPX.as_bytes(), None, Some("a.gpx")).unwrap();
-        let track = storage.create_track(spot.spot.id, parsed).await.unwrap();
-        assert_eq!(track.spot_id, spot.spot.id);
+        let track = storage.create_track(want_id, parsed).await.unwrap();
+        assert_eq!(track.spot_id, want_id);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

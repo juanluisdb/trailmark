@@ -382,6 +382,95 @@ async fn visit_lifecycle_persists_changes_and_supports_dateless_visits() {
     .await;
     assert_eq!(quick["visited_on"], serde_json::Value::Null);
     assert_eq!(quick["track_id"], serde_json::Value::Null);
+
+    // Link visit to a GPX track on the same spot, reject invalid/cross-spot track_id, and clear via PATCH.
+    let gpx = r#"<?xml version="1.0"?><gpx version="1.1"><trk><name>Loop</name><trkseg><trkpt lat="42.65" lon="-0.05"><ele>1300</ele></trkpt><trkpt lat="42.66" lon="-0.04"><ele>1450</ele></trkpt></trkseg></trk></gpx>"#;
+    let upload_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("{detail_path}/tracks?filename=loop.gpx"))
+        .header("content-type", "application/gpx+xml")
+        .body(Body::from(gpx))
+        .unwrap();
+    let track = json_response(
+        app.clone().oneshot(upload_req).await.unwrap(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let track_id = track["id"].as_str().unwrap();
+
+    let other_spot = json_response(
+        request(
+            &app,
+            Method::POST,
+            "/api/v1/spots",
+            Some(r#"{"title":"Other","lat":42.2,"lng":1.7}"#),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let other_upload_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!(
+            "/api/v1/spots/{}/tracks?filename=other.gpx",
+            other_spot["id"].as_str().unwrap()
+        ))
+        .header("content-type", "application/gpx+xml")
+        .body(Body::from(gpx))
+        .unwrap();
+    let other_track = json_response(
+        app.clone().oneshot(other_upload_req).await.unwrap(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let other_track_id = other_track["id"].as_str().unwrap();
+
+    let invalid_tid = request(
+        &app,
+        Method::POST,
+        format!("{detail_path}/visits"),
+        Some(r#"{"track_id":"not-a-uuid"}"#),
+    )
+    .await;
+    assert_eq!(invalid_tid.status(), StatusCode::BAD_REQUEST);
+
+    let cross_spot = request(
+        &app,
+        Method::POST,
+        format!("{detail_path}/visits"),
+        Some(&format!(r#"{{"track_id":"{other_track_id}"}}"#)),
+    )
+    .await;
+    assert_eq!(cross_spot.status(), StatusCode::BAD_REQUEST);
+
+    let linked = json_response(
+        request(
+            &app,
+            Method::POST,
+            format!("{detail_path}/visits"),
+            Some(&format!(
+                r#"{{"visited_on":"2026-10-20","track_id":"{track_id}","notes":"Loop done"}}"#
+            )),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(linked["track_id"], track_id);
+
+    let cleared = json_response(
+        request(
+            &app,
+            Method::PATCH,
+            format!("/api/v1/visits/{}", linked["id"].as_str().unwrap()),
+            Some(r#"{"visited_on":"","track_id":null}"#),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(cleared["visited_on"], serde_json::Value::Null);
+    assert_eq!(cleared["track_id"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -734,15 +823,29 @@ async fn malformed_id_operations_return_documented_json_validation_errors() {
             Some(r#"{"notes":"Clear at the summit"}"#),
         ),
         (Method::DELETE, "/api/v1/visits/{visit_id}", None),
+        (
+            Method::PATCH,
+            "/api/v1/tracks/{track_id}",
+            Some(r#"{"name":"Ridge"}"#),
+        ),
+        (Method::DELETE, "/api/v1/tracks/{track_id}", None),
+        (Method::GET, "/api/v1/tracks/{track_id}/gpx", None),
     ];
 
     let mut undocumented = Vec::new();
     for (method, path, body) in cases {
-        let uri = ["{id}", "{list_id}", "{spot_id}", "{link_id}", "{visit_id}"]
-            .into_iter()
-            .fold(path.to_owned(), |uri, param| {
-                uri.replace(param, "invalid-id")
-            });
+        let uri = [
+            "{id}",
+            "{list_id}",
+            "{spot_id}",
+            "{link_id}",
+            "{visit_id}",
+            "{track_id}",
+        ]
+        .into_iter()
+        .fold(path.to_owned(), |uri, param| {
+            uri.replace(param, "invalid-id")
+        });
         let operation = format!("{method} {path}");
         let response = request(&app, method.clone(), uri, body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{operation}");
@@ -782,6 +885,9 @@ async fn openapi_spec_exposes_security_schemes_and_all_v0_routes() {
         "/api/v1/lists/{list_id}/spots/{spot_id}",
         "/api/v1/spots/{id}/visits",
         "/api/v1/visits/{visit_id}",
+        "/api/v1/spots/{id}/tracks",
+        "/api/v1/tracks/{track_id}",
+        "/api/v1/tracks/{track_id}/gpx",
         "/api/v1/resolve-url",
         "/api/v1/geocode",
         "/api/v1/reverse-geocode",

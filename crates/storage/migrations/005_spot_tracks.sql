@@ -30,9 +30,6 @@ CREATE TABLE spot_tracks (
 
 CREATE INDEX idx_spot_tracks_spot_id ON spot_tracks(spot_id, created_at, id);
 
-DROP INDEX IF EXISTS idx_spots_status;
-ALTER TABLE spots DROP COLUMN status;
-
 ALTER TABLE visits RENAME TO visits_old;
 DROP INDEX IF EXISTS idx_visits_spot_id_visited_on;
 
@@ -51,7 +48,31 @@ INSERT INTO visits (id, spot_id, track_id, visited_on, rating, notes, created_at
 SELECT id, spot_id, NULL, visited_on, rating, notes, created_at, updated_at
 FROM visits_old;
 
+INSERT INTO visits (id, spot_id, track_id, visited_on, rating, notes, created_at, updated_at)
+SELECT
+    lower(
+        hex(randomblob(4)) || '-' ||
+        hex(randomblob(2)) || '-4' ||
+        substr(hex(randomblob(2)), 2) || '-' ||
+        substr('89ab', abs(random()) % 4 + 1, 1) ||
+        substr(hex(randomblob(2)), 2) || '-' ||
+        hex(randomblob(6))
+    ),
+    s.id,
+    NULL,
+    NULL,
+    NULL,
+    '',
+    s.updated_at,
+    s.updated_at
+FROM spots s
+WHERE s.status = 'done'
+  AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.spot_id = s.id);
+
 DROP TABLE visits_old;
+
+DROP INDEX IF EXISTS idx_spots_status;
+ALTER TABLE spots DROP COLUMN status;
 
 CREATE INDEX idx_visits_spot_id_visited_on ON visits(spot_id, visited_on DESC, created_at DESC);
 CREATE INDEX idx_visits_track_id ON visits(track_id);
