@@ -89,6 +89,8 @@ fun SettingsSheet(
     var checkResult by remember { mutableStateOf<ConnectionCheckResult?>(null) }
 
     val cleartextWarning = remember(serverUrl) { ServerConfig.isCleartextPublicHost(serverUrl) }
+    val halfConfiguredCfAccess =
+        cfAccessClientId.isNotBlank() != cfAccessClientSecret.isNotBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -162,6 +164,10 @@ fun SettingsSheet(
                 },
                 label = { Text("API Token (optional)") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
                 visualTransformation = if (showToken) {
                     VisualTransformation.None
                 } else {
@@ -209,6 +215,10 @@ fun SettingsSheet(
                 },
                 label = { Text("Service Token Client Secret") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
                 visualTransformation = if (showCfSecret) {
                     VisualTransformation.None
                 } else {
@@ -228,6 +238,14 @@ fun SettingsSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (halfConfiguredCfAccess) {
+                Text(
+                    text = "Enter both Client ID and Client Secret to send Cloudflare Access headers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DraftAmber,
+                )
+            }
 
             checkResult?.let { result ->
                 val (bg, fg, icon, text) = when (result) {

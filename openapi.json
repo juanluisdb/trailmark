@@ -2217,7 +2217,8 @@
         "type": "object",
         "required": [
           "auth_required",
-          "authenticated"
+          "authenticated",
+          "token_auth"
         ],
         "properties": {
           "auth_required": {
@@ -2231,6 +2232,9 @@
               "string",
               "null"
             ]
+          },
+          "token_auth": {
+            "type": "boolean"
           }
         }
       },

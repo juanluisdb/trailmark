@@ -149,16 +149,22 @@ impl CloudflareAccessVerifier {
     pub async fn verify_jwt(&self, token: &str) -> bool {
         let header = match decode_header(token) {
             Ok(h) => h,
-            Err(_) => return false,
+            Err(err) => {
+                tracing::warn!(reason = ?err.kind(), "rejected Cloudflare Access JWT header");
+                return false;
+            }
         };
         if header.alg != Algorithm::RS256 {
+            tracing::warn!(alg = ?header.alg, "rejected Cloudflare Access JWT with non-RS256 algorithm");
             return false;
         }
         let Some(kid) = header.kid.as_deref().filter(|k| !k.is_empty()) else {
+            tracing::warn!("rejected Cloudflare Access JWT missing kid");
             return false;
         };
 
         let Some(decoding_key) = self.resolve_key(kid).await else {
+            tracing::warn!("rejected Cloudflare Access JWT with unknown signing key");
             return false;
         };
 
@@ -167,15 +173,19 @@ impl CloudflareAccessVerifier {
         validation.set_issuer(&[self.config.issuer.as_str()]);
         validation.leeway = 60;
         validation.validate_exp = true;
+        validation.validate_nbf = true;
         validation.set_required_spec_claims(&["exp", "aud", "iss"]);
 
         #[derive(Deserialize)]
-        struct AccessClaims {
-            #[allow(dead_code)]
-            exp: u64,
-        }
+        struct AccessClaims {}
 
-        decode::<AccessClaims>(token, &decoding_key, &validation).is_ok()
+        match decode::<AccessClaims>(token, &decoding_key, &validation) {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::warn!(reason = ?err.kind(), "rejected Cloudflare Access JWT claims or signature");
+                false
+            }
+        }
     }
 
     async fn resolve_key(&self, kid: &str) -> Option<DecodingKey> {

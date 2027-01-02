@@ -37,10 +37,6 @@ data class ServerConfig(
         return authHeadersForUrl(parsed)
     }
 
-    fun authHeaderForUrl(rawUrl: String): String? = authHeadersForUrl(rawUrl)["Authorization"]
-
-    fun authHeaderForUrl(url: HttpUrl): String? = authHeadersForUrl(url)["Authorization"]
-
     companion object {
         const val DEFAULT_SERVER_URL = "http://127.0.0.1:8080"
         const val CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id"

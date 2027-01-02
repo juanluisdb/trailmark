@@ -78,11 +78,25 @@ class SettingsStore internal constructor(
             if (err is IOException) emit(emptyPreferences()) else throw err
         }
         .map { prefs ->
+            val rawApiToken = prefs[apiTokenKey].orEmpty()
+            val rawCfSecret = prefs[cfAccessClientSecretKey].orEmpty()
+            val needsTokenMigration = rawApiToken.isNotEmpty() && !AesGcmSecretCipher.isEncrypted(rawApiToken)
+            val needsCfSecretMigration = rawCfSecret.isNotEmpty() && !AesGcmSecretCipher.isEncrypted(rawCfSecret)
+            if (needsTokenMigration || needsCfSecretMigration) {
+                dataStore.edit { mutable ->
+                    if (needsTokenMigration && mutable[apiTokenKey] == rawApiToken) {
+                        mutable[apiTokenKey] = cipher.encrypt(rawApiToken)
+                    }
+                    if (needsCfSecretMigration && mutable[cfAccessClientSecretKey] == rawCfSecret) {
+                        mutable[cfAccessClientSecretKey] = cipher.encrypt(rawCfSecret)
+                    }
+                }
+            }
             val config = ServerConfig(
                 serverUrl = prefs[serverUrlKey] ?: ServerConfig.DEFAULT_SERVER_URL,
-                apiToken = cipher.decrypt(prefs[apiTokenKey].orEmpty()),
+                apiToken = cipher.decrypt(rawApiToken),
                 cfAccessClientId = prefs[cfAccessClientIdKey].orEmpty(),
-                cfAccessClientSecret = cipher.decrypt(prefs[cfAccessClientSecretKey].orEmpty()),
+                cfAccessClientSecret = cipher.decrypt(rawCfSecret),
             )
             _current.value = config
             loaded.complete(config)

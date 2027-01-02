@@ -2,6 +2,7 @@ package com.trailmark.app.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -16,6 +17,7 @@ interface SecretCipher {
 
 class AesGcmSecretCipher(
     private val keyProvider: () -> SecretKey,
+    private val onDecryptError: ((Throwable) -> Unit)? = null,
 ) : SecretCipher {
 
     override fun encrypt(plaintext: String): String {
@@ -32,7 +34,6 @@ class AesGcmSecretCipher(
 
     override fun decrypt(stored: String): String {
         if (stored.isEmpty()) return ""
-        // Legacy plaintext values stored before encryption upgrade read cleanly until next save.
         if (!stored.startsWith(PREFIX)) return stored
         return runCatching {
             val payload = Base64.getDecoder().decode(stored.removePrefix(PREFIX))
@@ -42,6 +43,8 @@ class AesGcmSecretCipher(
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, keyProvider(), GCMParameterSpec(TAG_BITS, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.onFailure { err ->
+            onDecryptError?.invoke(err)
         }.getOrDefault("")
     }
 
@@ -50,15 +53,22 @@ class AesGcmSecretCipher(
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_BYTES = 12
         private const val TAG_BITS = 128
+
+        fun isEncrypted(value: String): Boolean = value.startsWith(PREFIX)
     }
 }
 
 object AndroidKeystoreSecretCipher {
+    private const val TAG = "SecretCipher"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "trailmark_settings_v1"
 
-    fun create(): SecretCipher = AesGcmSecretCipher(::getOrCreateKey)
+    fun create(): SecretCipher = AesGcmSecretCipher(
+        keyProvider = ::getOrCreateKey,
+        onDecryptError = { err -> Log.w(TAG, "Failed to decrypt stored credential", err) },
+    )
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey

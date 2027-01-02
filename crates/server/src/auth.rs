@@ -173,10 +173,24 @@ fn prune_attempts(attempts: &mut VecDeque<Instant>) {
     }
 }
 
+fn is_local_proxy_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return mapped.is_loopback() || mapped.is_private();
+            }
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
+    }
+}
+
 fn extract_client_key(auth: &AuthConfig, headers: &HeaderMap, peer_ip: Option<IpAddr>) -> String {
-    // Only trust CF-Connecting-IP when Cloudflare Access is active on this server;
-    // direct deployments cannot be bypassed by spoofing the header.
+    // Trust CF-Connecting-IP only when Cloudflare Access is enabled and the socket peer
+    // is a local tunnel/proxy (loopback or private bridge). Deployments with CF_ACCESS_*
+    // should still block direct LAN access to the origin port.
     if auth.has_cf_access()
+        && peer_ip.is_none_or(is_local_proxy_ip)
         && let Some(cf_ip) = headers
             .get("cf-connecting-ip")
             .and_then(|v| v.to_str().ok())
@@ -302,6 +316,7 @@ pub async fn require_auth(
 pub struct AuthStatusResponse {
     pub auth_required: bool,
     pub authenticated: bool,
+    pub token_auth: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logout_url: Option<String>,
 }
@@ -338,10 +353,12 @@ pub async fn auth_status(
     PeerIp(peer_ip): PeerIp,
     headers: HeaderMap,
 ) -> Result<Json<AuthStatusResponse>, ApiError> {
+    let token_auth = state.auth.has_token_auth();
     if !state.auth.is_enabled() {
         return Ok(Json(AuthStatusResponse {
             auth_required: false,
             authenticated: true,
+            token_auth: false,
             logout_url: None,
         }));
     }
@@ -350,17 +367,19 @@ pub async fn auth_status(
         return Ok(Json(AuthStatusResponse {
             auth_required: true,
             authenticated: true,
+            token_auth,
             logout_url: Some(CF_ACCESS_LOGOUT_URL.to_string()),
         }));
     }
 
-    if state.auth.has_token_auth() {
+    if token_auth {
         if let Some(cookie_token) = extract_session_cookie(&headers)
             && state.auth.verify_session_cookie(cookie_token)
         {
             return Ok(Json(AuthStatusResponse {
                 auth_required: true,
                 authenticated: true,
+                token_auth: true,
                 logout_url: None,
             }));
         }
@@ -374,6 +393,7 @@ pub async fn auth_status(
                 return Ok(Json(AuthStatusResponse {
                     auth_required: true,
                     authenticated: true,
+                    token_auth: true,
                     logout_url: None,
                 }));
             }
@@ -384,6 +404,7 @@ pub async fn auth_status(
     Ok(Json(AuthStatusResponse {
         auth_required: true,
         authenticated: false,
+        token_auth,
         logout_url: None,
     }))
 }

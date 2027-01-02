@@ -60,11 +60,11 @@ class ScopedAuthInterceptorTest {
         )
         assertEquals(
             "Bearer secret-xyz",
-            config.authHeaderForUrl("http://192.168.1.10:8080/api/v1/tiles/topo/10/510/380"),
+            config.authHeadersForUrl("http://192.168.1.10:8080/api/v1/tiles/topo/10/510/380")["Authorization"],
         )
-        assertNull(config.authHeaderForUrl("http://192.168.1.10.evil.com:8080/api/v1/tiles/topo/10/510/380"))
-        assertNull(config.authHeaderForUrl("http://192.168.1.10:9090/api/v1/tiles/topo/10/510/380"))
-        assertNull(config.authHeaderForUrl("https://192.168.1.10:8080/api/v1/tiles/topo/10/510/380"))
+        assertTrue(config.authHeadersForUrl("http://192.168.1.10.evil.com:8080/api/v1/tiles/topo/10/510/380").isEmpty())
+        assertTrue(config.authHeadersForUrl("http://192.168.1.10:9090/api/v1/tiles/topo/10/510/380").isEmpty())
+        assertTrue(config.authHeadersForUrl("https://192.168.1.10:8080/api/v1/tiles/topo/10/510/380").isEmpty())
     }
 
     @Test

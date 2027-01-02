@@ -982,6 +982,8 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
         iss: &'a str,
         sub: &'a str,
         exp: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nbf: Option<u64>,
     }
 
     let now = SystemTime::now()
@@ -991,20 +993,25 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
     let (enc_k1, jwk_k1) = make_keypair("kid-1");
     let (enc_k2, jwk_k2) = make_keypair("kid-2");
 
+    let sign_with_nbf =
+        |key: &EncodingKey, kid: Option<&str>, aud: &str, iss: &str, exp: u64, nbf: Option<u64>| {
+            let mut header = Header::new(Algorithm::RS256);
+            header.kid = kid.map(str::to_string);
+            encode(
+                &header,
+                &TestClaims {
+                    aud: vec![aud],
+                    iss,
+                    sub: "hiker@example.test",
+                    exp,
+                    nbf,
+                },
+                key,
+            )
+            .unwrap()
+        };
     let sign = |key: &EncodingKey, kid: &str, aud: &str, iss: &str, exp: u64| {
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(kid.to_string());
-        encode(
-            &header,
-            &TestClaims {
-                aud: vec![aud],
-                iss,
-                sub: "hiker@example.test",
-                exp,
-            },
-            key,
-        )
-        .unwrap()
+        sign_with_nbf(key, Some(kid), aud, iss, exp, None)
     };
 
     let jwks_hits = Arc::new(AtomicUsize::new(0));
@@ -1083,6 +1090,7 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
             .unwrap();
     assert_eq!(status_body["auth_required"], true);
     assert_eq!(status_body["authenticated"], true);
+    assert_eq!(status_body["token_auth"], false);
     assert_eq!(status_body["logout_url"], "/cdn-cgi/access/logout");
 
     // Token login endpoint refuses when API_TOKEN is unset and Access is enabled
@@ -1098,8 +1106,17 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
         .unwrap();
     assert_eq!(session_resp.status(), StatusCode::UNAUTHORIZED);
 
-    // Expired, wrong aud, wrong iss, and HS256 downgrade all fail with 401
+    // Expired, future nbf, missing kid, wrong aud, wrong iss, tampered sig, and HS256 downgrade all fail with 401
     let expired = sign(&enc_k1, "kid-1", "aud-trailmark-test", iss, now - 120);
+    let future_nbf = sign_with_nbf(
+        &enc_k1,
+        Some("kid-1"),
+        "aud-trailmark-test",
+        iss,
+        now + 600,
+        Some(now + 300),
+    );
+    let missing_kid = sign_with_nbf(&enc_k1, None, "aud-trailmark-test", iss, now + 300, None);
     let wrong_aud = sign(&enc_k1, "kid-1", "aud-other-app", iss, now + 300);
     let wrong_iss = sign(
         &enc_k1,
@@ -1108,6 +1125,9 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
         "https://evil.cloudflareaccess.com",
         now + 300,
     );
+    let mut tampered = valid_jwt.clone();
+    let last_char = tampered.pop().unwrap();
+    tampered.push(if last_char == 'A' { 'B' } else { 'A' });
     let mut hs_header = Header::new(Algorithm::HS256);
     hs_header.kid = Some("kid-1".into());
     let hs_downgrade = encode(
@@ -1117,12 +1137,21 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
             iss,
             sub: "attacker",
             exp: now + 300,
+            nbf: None,
         },
         &EncodingKey::from_secret(b"not-an-rsa-key").unwrap(),
     )
     .unwrap();
 
-    for bad in [&expired, &wrong_aud, &wrong_iss, &hs_downgrade] {
+    for bad in [
+        &expired,
+        &future_nbf,
+        &missing_kid,
+        &wrong_aud,
+        &wrong_iss,
+        &tampered,
+        &hs_downgrade,
+    ] {
         let r = app
             .clone()
             .oneshot(
@@ -1271,6 +1300,87 @@ async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per
         .await
         .unwrap();
     assert_eq!(spoof_still_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // ConnectInfo peer IP isolates rate limits even without CF headers, and a public peer_ip
+    // cannot spoof CF-Connecting-IP even when Cloudflare Access is enabled.
+    let peer_app = build_app(
+        AppState::new(
+            Storage::open_in_memory().unwrap(),
+            AuthConfig::from_token(Some("peer-token".into()), false),
+            None,
+        ),
+        None,
+        None,
+    );
+    let peer_a: std::net::SocketAddr = "203.0.113.10:50000".parse().unwrap();
+    let peer_b: std::net::SocketAddr = "203.0.113.11:50001".parse().unwrap();
+    for _ in 0..10 {
+        let mut req = Request::post("/api/v1/auth/session")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"token":"wrong"}"#))
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(peer_a));
+        assert_eq!(
+            peer_app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let mut peer_a_req = Request::get("/api/v1/spots")
+        .header("authorization", "Bearer peer-token")
+        .body(Body::empty())
+        .unwrap();
+    peer_a_req
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer_a));
+    assert_eq!(
+        peer_app.clone().oneshot(peer_a_req).await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let mut peer_b_req = Request::get("/api/v1/spots")
+        .header("authorization", "Bearer peer-token")
+        .body(Body::empty())
+        .unwrap();
+    peer_b_req
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer_b));
+    assert_eq!(
+        peer_app.clone().oneshot(peer_b_req).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    // Public peer_ip hitting a CF-Access-enabled server cannot spoof CF-Connecting-IP
+    let public_peer: std::net::SocketAddr = "203.0.113.55:44321".parse().unwrap();
+    for i in 0..10 {
+        let mut req = Request::post("/api/v1/auth/session")
+            .header("content-type", "application/json")
+            .header("cf-connecting-ip", format!("198.51.100.{}", 100 + i))
+            .body(Body::from(r#"{"token":"wrong"}"#))
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(public_peer));
+        assert_eq!(
+            rotating_app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let mut public_check = Request::post("/api/v1/auth/session")
+        .header("content-type", "application/json")
+        .header("cf-connecting-ip", "198.51.100.200")
+        .body(Body::from(r#"{"token":"local-token"}"#))
+        .unwrap();
+    public_check
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(public_peer));
+    assert_eq!(
+        rotating_app
+            .clone()
+            .oneshot(public_check)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
 
     server.abort();
 }

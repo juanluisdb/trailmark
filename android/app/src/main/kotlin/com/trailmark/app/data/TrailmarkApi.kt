@@ -485,7 +485,22 @@ class TrailmarkApi(
             }
         }.build()
         try {
-            awaitResponse(request, if (expectedBase == null) httpClient else pinnedClient).use { resp ->
+            // Always disable redirects so custom CF-Access-Client-* headers never leak cross-origin
+            // and Cloudflare Access 302 login bounces surface as actionable auth errors.
+            awaitResponse(request, pinnedClient).use { resp ->
+                if (resp.code in 300..399) {
+                    val location = resp.header("Location").orEmpty()
+                    val isCfAccess = location.contains("cloudflareaccess.com", ignoreCase = true)
+                    return@withContext ApiResult.Failure(
+                        message = if (isCfAccess) {
+                            "Blocked by Cloudflare Access — check Client ID and Client Secret"
+                        } else {
+                            "Unexpected server redirect (HTTP ${resp.code})"
+                        },
+                        statusCode = resp.code,
+                        isUnauthorized = isCfAccess,
+                    )
+                }
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext parseFailure(resp.code, body)

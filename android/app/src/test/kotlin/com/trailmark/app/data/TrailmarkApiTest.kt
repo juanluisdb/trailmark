@@ -85,6 +85,44 @@ class TrailmarkApiTest {
     }
 
     @Test
+    fun apiCalls_doNotFollowCloudflareAccessRedirectsOrLeakServiceToken() = runTest {
+        val origin = MockWebServer()
+        val redirectTarget = MockWebServer()
+        origin.start()
+        redirectTarget.start()
+        try {
+            val baseUrl = origin.url("/").toString().trimEnd('/')
+            val config = ServerConfig(
+                serverUrl = baseUrl,
+                cfAccessClientId = "cf-id-synthetic.access",
+                cfAccessClientSecret = "cf-secret-synthetic",
+            )
+            // Even when caller passes a default redirect-following OkHttpClient, TrailmarkApi must not follow.
+            val client = OkHttpClient.Builder()
+                .addInterceptor(ScopedAuthInterceptor { config })
+                .build()
+            val api = TrailmarkApi(client, configProvider = { config })
+
+            origin.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", "${redirectTarget.url("/cdn-cgi/access/login")}?from=cloudflareaccess.com"),
+            )
+            val result = api.listSpots()
+            assertTrue(result is ApiResult.Failure)
+            val failure = result as ApiResult.Failure
+            assertEquals(302, failure.statusCode)
+            assertTrue(failure.isUnauthorized)
+            assertTrue(failure.message.contains("Cloudflare Access"))
+            // Critical: redirect target received zero requests, so CF-Access-Client-Secret was never leaked.
+            assertEquals(0, redirectTarget.requestCount)
+        } finally {
+            origin.shutdown()
+            redirectTarget.shutdown()
+        }
+    }
+
+    @Test
     fun patchRequests_serializeExplicitNullsAndOmitMissingFields() = runTest {
         val server = MockWebServer()
         server.start()
