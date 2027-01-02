@@ -90,8 +90,13 @@ class TrailmarkViewModelTest {
             return _current.value
         }
 
-        override suspend fun update(serverUrl: String, apiToken: String) {
-            _current.value = ServerConfig(serverUrl, apiToken)
+        override suspend fun update(
+            serverUrl: String,
+            apiToken: String,
+            cfAccessClientId: String,
+            cfAccessClientSecret: String,
+        ) {
+            _current.value = ServerConfig(serverUrl, apiToken, cfAccessClientId, cfAccessClientSecret)
         }
 
         override suspend fun loadPendingDraftSave(): PersistedDraftSave? = persistedDraft
@@ -1214,6 +1219,35 @@ class TrailmarkViewModelTest {
             val searchState = vm.state.first { it.mapSearchResults.isNotEmpty() }
             assertEquals("Cedar Pass", searchState.mapSearchQuery)
             assertEquals(listOf("Cedar Pass"), geocodeQueries)
+        }
+    }
+
+    @Test
+    fun saveServerSettings_updatesTileCacheKeyWhenCloudflareAccessChanges() = runTest(testDispatcher) {
+        MockWebServer().use { server ->
+            server.dispatcher = responding { request -> incidentalResponse(request) }
+            val vm = model(server)
+            vm.state.first { !it.isLoading }
+
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val beforeKey = vm.state.value.tileReloadKey
+            vm.saveServerSettings(
+                serverUrl = baseUrl,
+                apiToken = "",
+                cfAccessClientId = "cf-id-1.access",
+                cfAccessClientSecret = "cf-secret-1",
+            )
+            val afterFirst = vm.state.first { it.serverConfig.cfAccessClientId == "cf-id-1.access" }
+            assertTrue(afterFirst.tileReloadKey != beforeKey)
+
+            vm.saveServerSettings(
+                serverUrl = baseUrl,
+                apiToken = "",
+                cfAccessClientId = "cf-id-1.access",
+                cfAccessClientSecret = "cf-secret-2",
+            )
+            val afterRotated = vm.state.first { it.serverConfig.cfAccessClientSecret == "cf-secret-2" }
+            assertTrue(afterRotated.tileReloadKey != afterFirst.tileReloadKey)
         }
     }
 

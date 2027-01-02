@@ -647,7 +647,9 @@ fun HomeScreen(
             currentConfig = state.serverConfig,
             onTestConnection = viewModel::testConnection,
             onDismiss = viewModel::closeSettings,
-            onSave = { url, token -> viewModel.saveServerSettings(url, token) },
+            onSave = { url, token, cfId, cfSecret ->
+                viewModel.saveServerSettings(url, token, cfId, cfSecret)
+            },
         )
     }
 

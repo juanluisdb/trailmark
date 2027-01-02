@@ -6,6 +6,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 data class ServerConfig(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val apiToken: String = "",
+    val cfAccessClientId: String = "",
+    val cfAccessClientSecret: String = "",
 ) {
     val normalizedBaseUrl: String
         get() = serverUrl.trim().trimEnd('/')
@@ -25,20 +27,39 @@ data class ServerConfig(
         return matchesConfiguredOrigin(parsed)
     }
 
-    fun authHeaderForUrl(rawUrl: String): String? {
-        val token = apiToken.trim()
-        if (token.isEmpty()) return null
-        return if (matchesConfiguredOrigin(rawUrl)) "Bearer $token" else null
+    fun authHeadersForUrl(url: HttpUrl): Map<String, String> {
+        if (!matchesConfiguredOrigin(url)) return emptyMap()
+        return buildAuthHeaders(apiToken, cfAccessClientId, cfAccessClientSecret)
     }
 
-    fun authHeaderForUrl(url: HttpUrl): String? {
-        val token = apiToken.trim()
-        if (token.isEmpty()) return null
-        return if (matchesConfiguredOrigin(url)) "Bearer $token" else null
+    fun authHeadersForUrl(rawUrl: String): Map<String, String> {
+        val parsed = rawUrl.toHttpUrlOrNull() ?: return emptyMap()
+        return authHeadersForUrl(parsed)
     }
 
     companion object {
         const val DEFAULT_SERVER_URL = "http://127.0.0.1:8080"
+        const val CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id"
+        const val CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret"
+
+        fun buildAuthHeaders(
+            apiToken: String,
+            cfAccessClientId: String,
+            cfAccessClientSecret: String,
+        ): Map<String, String> {
+            val headers = LinkedHashMap<String, String>(3)
+            val token = apiToken.trim()
+            if (token.isNotEmpty()) {
+                headers["Authorization"] = "Bearer $token"
+            }
+            val clientId = cfAccessClientId.trim()
+            val clientSecret = cfAccessClientSecret.trim()
+            if (clientId.isNotEmpty() && clientSecret.isNotEmpty()) {
+                headers[CF_ACCESS_CLIENT_ID_HEADER] = clientId
+                headers[CF_ACCESS_CLIENT_SECRET_HEADER] = clientSecret
+            }
+            return headers
+        }
 
         fun isCleartextPublicHost(rawUrl: String): Boolean {
             val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false

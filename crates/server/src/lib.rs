@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub mod auth;
+pub mod cf_access;
 pub mod error;
 pub mod extract;
 pub mod geocode;
@@ -215,17 +216,6 @@ pub fn build_app(
 
     let authed_routes = protected_router
         .route(
-            "/api/{*rest}",
-            axum::routing::any(|| async { ApiError::not_found("endpoint not found") }),
-        )
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_auth,
-        ));
-
-    let mut app = public_router
-        .merge(authed_routes)
-        .route(
             "/openapi.json",
             get(move || {
                 let spec = openapi_json.clone();
@@ -238,6 +228,17 @@ pub fn build_app(
                 }
             }),
         )
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(|| async { ApiError::not_found("endpoint not found") }),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    let mut app = public_router
+        .merge(authed_routes)
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(TraceLayer::new_for_http());

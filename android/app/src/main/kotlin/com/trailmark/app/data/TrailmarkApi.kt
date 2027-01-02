@@ -57,7 +57,12 @@ class TrailmarkApi(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val gpxMediaType = "application/gpx+xml; charset=utf-8".toMediaType()
 
-    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult =
+    suspend fun testConnection(
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String = "",
+        cfAccessClientSecret: String = "",
+    ): ConnectionCheckResult =
         withContext(Dispatchers.IO) {
             val base = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()
                 ?: return@withContext ConnectionCheckResult.Unreachable("Invalid server URL")
@@ -68,12 +73,25 @@ class TrailmarkApi(
                 .url(url)
                 .tag(SkipScopedAuth::class.java, SkipScopedAuth)
                 .get()
-            val cleanedToken = apiToken.trim()
-            if (cleanedToken.isNotEmpty()) {
-                reqBuilder.header("Authorization", "Bearer $cleanedToken")
-            }
+            ServerConfig.buildAuthHeaders(apiToken, cfAccessClientId, cfAccessClientSecret)
+                .forEach { (name, value) -> reqBuilder.header(name, value) }
             try {
-                awaitResponse(reqBuilder.build()).use { resp ->
+                // Disable redirects so a Cloudflare Access 302 login bounce is detected cleanly.
+                awaitResponse(reqBuilder.build(), pinnedClient).use { resp ->
+                    if (resp.code in 300..399) {
+                        val location = resp.header("Location").orEmpty()
+                        val msg = if (location.contains("cloudflareaccess.com", ignoreCase = true)) {
+                            "Blocked by Cloudflare Access — enter valid Client ID and Client Secret"
+                        } else {
+                            "Server redirected (HTTP ${resp.code}); check URL or Cloudflare Access settings"
+                        }
+                        return@withContext ConnectionCheckResult.Unreachable(msg)
+                    }
+                    if (resp.code == 403) {
+                        return@withContext ConnectionCheckResult.Unreachable(
+                            "Access denied (HTTP 403) — check Cloudflare Access credentials",
+                        )
+                    }
                     if (resp.code == 429) {
                         return@withContext ConnectionCheckResult.Unreachable(
                             "Too many failed attempts; wait a minute and retry",
@@ -463,11 +481,26 @@ class TrailmarkApi(
         val request = buildRequest(Request.Builder().url(url)).apply {
             if (expectedBase != null) {
                 tag(SkipScopedAuth::class.java, SkipScopedAuth)
-                config.authHeaderForUrl(url)?.let { header("Authorization", it) }
+                config.authHeadersForUrl(url).forEach { (name, value) -> header(name, value) }
             }
         }.build()
         try {
-            awaitResponse(request, if (expectedBase == null) httpClient else pinnedClient).use { resp ->
+            // Always disable redirects so custom CF-Access-Client-* headers never leak cross-origin
+            // and Cloudflare Access 302 login bounces surface as actionable auth errors.
+            awaitResponse(request, pinnedClient).use { resp ->
+                if (resp.code in 300..399) {
+                    val location = resp.header("Location").orEmpty()
+                    val isCfAccess = location.contains("cloudflareaccess.com", ignoreCase = true)
+                    return@withContext ApiResult.Failure(
+                        message = if (isCfAccess) {
+                            "Blocked by Cloudflare Access — check Client ID and Client Secret"
+                        } else {
+                            "Unexpected server redirect (HTTP ${resp.code})"
+                        },
+                        statusCode = resp.code,
+                        isUnauthorized = isCfAccess,
+                    )
+                }
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     return@withContext parseFailure(resp.code, body)

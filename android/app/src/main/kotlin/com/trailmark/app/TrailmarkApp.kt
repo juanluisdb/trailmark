@@ -43,10 +43,8 @@ class TrailmarkApp : Application() {
 
         mapRuntime = createMapRuntime {
             requestInterceptor = object : MapRequestInterceptor {
-                override fun headers(request: MapResourceRequest): Map<String, String> {
-                    val header = settingsStore.current.value.authHeaderForUrl(request.url)
-                    return if (header != null) mapOf("Authorization" to header) else emptyMap()
-                }
+                override fun headers(request: MapResourceRequest): Map<String, String> =
+                    settingsStore.current.value.authHeadersForUrl(request.url)
             }
         }
 

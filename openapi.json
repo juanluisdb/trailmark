@@ -2217,13 +2217,23 @@
         "type": "object",
         "required": [
           "auth_required",
-          "authenticated"
+          "authenticated",
+          "token_auth"
         ],
         "properties": {
           "auth_required": {
             "type": "boolean"
           },
           "authenticated": {
+            "type": "boolean"
+          },
+          "logout_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_auth": {
             "type": "boolean"
           }
         }

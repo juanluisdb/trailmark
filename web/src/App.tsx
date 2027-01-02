@@ -78,6 +78,9 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [tokenAuth, setTokenAuth] = useState(false);
+  const [logoutUrl, setLogoutUrl] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
   const [authError, setAuthError] = useState(false);
   const queryClient = useQueryClient();
@@ -190,6 +193,8 @@ export function App() {
       setAuthError(false);
       setAuthRequired(data.auth_required);
       setAuthenticated(data.authenticated);
+      setTokenAuth(data.token_auth);
+      setLogoutUrl(data.logout_url ?? null);
       setAuthChecked(true);
     });
   }, []);
@@ -676,7 +681,6 @@ export function App() {
       request.abort();
     }
     attachmentRequests.current.clear();
-    setAuthenticated(false);
     queryClient.clear();
     setSelectedId(null);
     setHoveredSpotId(null);
@@ -689,7 +693,21 @@ export function App() {
     setDebouncedQuery('');
     setVisitFilter('all');
     setListFilter(null);
+    if (logoutUrl) {
+      setSigningOut(true);
+      window.location.assign(logoutUrl);
+      return;
+    }
+    setAuthenticated(false);
   };
+
+  if (signingOut) {
+    return (
+      <main className="flex h-full w-full items-center justify-center bg-canvas text-xs text-muted">
+        Signing out…
+      </main>
+    );
+  }
 
   if (authError || !authChecked) {
     return (
@@ -709,6 +727,22 @@ export function App() {
   }
 
   if (authRequired && !authenticated) {
+    if (!tokenAuth) {
+      return (
+        <main className="flex h-full w-full items-center justify-center bg-canvas p-4 text-xs text-muted">
+          <div className="text-center">
+            <p role="alert">Sign in via Cloudflare Access to continue.</p>
+            <button
+              type="button"
+              className="mt-2 underline"
+              onClick={() => window.location.reload()}
+            >
+              Reload
+            </button>
+          </div>
+        </main>
+      );
+    }
     return <AuthGate onAuthenticated={() => checkAuth()} />;
   }
 

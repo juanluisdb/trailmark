@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use server::auth::{AuthConfig, validate_bind_security};
+use server::cf_access::{CloudflareAccessConfig, CloudflareAccessVerifier};
 use server::resolve_url::GoogleMapsResolver;
 use server::{AppState, build_app, build_openapi, parse_cors_origin};
 use storage::Storage;
@@ -45,13 +46,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "127.0.0.1:8080".into())
         .parse()?;
     let api_token = non_empty_env("API_TOKEN");
+    let cf_access = CloudflareAccessConfig::parse(
+        non_empty_env("CF_ACCESS_TEAM_DOMAIN"),
+        non_empty_env("CF_ACCESS_AUD"),
+    )?
+    .map(CloudflareAccessVerifier::new);
     let cookie_secure =
         non_empty_env("COOKIE_SECURE").is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
     let allow_unauthenticated = non_empty_env("ALLOW_UNAUTHENTICATED")
         .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
 
-    let auth = AuthConfig::from_token(api_token, cookie_secure);
+    let auth = AuthConfig::from_token(api_token, cookie_secure).with_cf_access(cf_access);
     let auth_enabled = auth.is_enabled();
+    let token_auth_enabled = auth.has_token_auth();
+    let cf_access_enabled = auth.has_cf_access();
     validate_bind_security(bind, auth_enabled, allow_unauthenticated)?;
 
     let cors_origin = parse_cors_origin(non_empty_env("CORS_ORIGIN"))?;
@@ -67,8 +75,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(storage, auth, photon_url).with_google_maps(google_maps_resolver);
     let app = build_app(state, web_dir, cors_origin);
 
-    let auth_mode = if auth_enabled {
-        "enabled"
+    let auth_mode = if cf_access_enabled && token_auth_enabled {
+        "cloudflare-access+token"
+    } else if cf_access_enabled {
+        "cloudflare-access"
+    } else if token_auth_enabled {
+        "token"
     } else if bind.ip().is_loopback() {
         "loopback-open"
     } else {
@@ -87,9 +99,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         google_maps_resolver = google_maps_enabled,
         "starting trailmark server"
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

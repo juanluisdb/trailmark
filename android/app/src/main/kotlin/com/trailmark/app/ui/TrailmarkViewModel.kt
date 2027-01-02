@@ -200,7 +200,12 @@ data class TrailmarkUiState(
         get() = (sheetState as? SheetState.MovePin)?.coords
 
     val tileReloadKey: String
-        get() = "${serverConfig.normalizedBaseUrl}|${serverConfig.apiToken.hashCode()}"
+        get() = listOf(
+            serverConfig.normalizedBaseUrl,
+            serverConfig.apiToken.hashCode(),
+            serverConfig.cfAccessClientId.hashCode(),
+            serverConfig.cfAccessClientSecret.hashCode(),
+        ).joinToString("|")
 }
 
 fun filterSpots(
@@ -479,14 +484,32 @@ class TrailmarkViewModel(
 
     fun notify(message: String) = showNotice(message)
 
-    suspend fun testConnection(serverUrl: String, apiToken: String): ConnectionCheckResult =
-        api.testConnection(serverUrl, apiToken)
+    suspend fun testConnection(
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String = "",
+        cfAccessClientSecret: String = "",
+    ): ConnectionCheckResult =
+        api.testConnection(serverUrl, apiToken, cfAccessClientId, cfAccessClientSecret)
 
-    suspend fun saveServerSettings(serverUrl: String, apiToken: String) {
+    suspend fun saveServerSettings(
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String = "",
+        cfAccessClientSecret: String = "",
+    ) {
         val normalizedUrl = serverUrl.trim().trimEnd('/').ifEmpty { ServerConfig.DEFAULT_SERVER_URL }
         val normalizedToken = apiToken.trim()
-        val unchanged = _state.value.serverConfig == ServerConfig(normalizedUrl, normalizedToken)
-        settingsStore.update(normalizedUrl, normalizedToken)
+        val normalizedCfId = cfAccessClientId.trim()
+        val normalizedCfSecret = cfAccessClientSecret.trim()
+        val next = ServerConfig(
+            serverUrl = normalizedUrl,
+            apiToken = normalizedToken,
+            cfAccessClientId = normalizedCfId,
+            cfAccessClientSecret = normalizedCfSecret,
+        )
+        val unchanged = _state.value.serverConfig == next
+        settingsStore.update(normalizedUrl, normalizedToken, normalizedCfId, normalizedCfSecret)
         if (unchanged) {
             refreshAll()
         }
