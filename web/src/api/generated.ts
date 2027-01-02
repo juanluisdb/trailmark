@@ -384,6 +384,7 @@ export interface components {
         AuthStatusResponse: {
             auth_required: boolean;
             authenticated: boolean;
+            logout_url?: string | null;
         };
         CreateLinkRequest: {
             labels?: string[];

@@ -80,4 +80,49 @@ class ScopedAuthInterceptorTest {
         assertTrue(ServerConfig.isCleartextPublicHost("http://trailmark.example.com"))
         assertTrue(ServerConfig.isCleartextPublicHost("http://203.0.113.5:8080"))
     }
+
+    @Test
+    fun scopedAuth_attachesCloudflareAccessHeadersOnlyForConfiguredOrigin() {
+        val trailmarkServer = MockWebServer()
+        val thirdPartyServer = MockWebServer()
+        trailmarkServer.start()
+        thirdPartyServer.start()
+        try {
+            trailmarkServer.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+            thirdPartyServer.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+
+            val config = ServerConfig(
+                serverUrl = trailmarkServer.url("/").toString().trimEnd('/'),
+                apiToken = "",
+                cfAccessClientId = "cf-id-synthetic.access",
+                cfAccessClientSecret = "cf-secret-synthetic",
+            )
+            val client = OkHttpClient.Builder()
+                .addInterceptor(ScopedAuthInterceptor { config })
+                .build()
+
+            client.newCall(
+                Request.Builder()
+                    .url(trailmarkServer.url("/api/v1/spots"))
+                    .build(),
+            ).execute().close()
+
+            client.newCall(
+                Request.Builder()
+                    .url(thirdPartyServer.url("/tiles/1/2/3"))
+                    .build(),
+            ).execute().close()
+
+            val authedReq = trailmarkServer.takeRequest()
+            val thirdPartyReq = thirdPartyServer.takeRequest()
+            assertNull(authedReq.getHeader("Authorization"))
+            assertEquals("cf-id-synthetic.access", authedReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_ID_HEADER))
+            assertEquals("cf-secret-synthetic", authedReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_SECRET_HEADER))
+            assertNull(thirdPartyReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_ID_HEADER))
+            assertNull(thirdPartyReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_SECRET_HEADER))
+        } finally {
+            trailmarkServer.shutdown()
+            thirdPartyServer.shutdown()
+        }
+    }
 }

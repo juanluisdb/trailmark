@@ -2225,6 +2225,12 @@
           },
           "authenticated": {
             "type": "boolean"
+          },
+          "logout_url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

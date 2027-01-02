@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,16 +62,29 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsSheet(
     currentConfig: ServerConfig,
-    onTestConnection: suspend (serverUrl: String, apiToken: String) -> ConnectionCheckResult,
+    onTestConnection: suspend (
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String,
+        cfAccessClientSecret: String,
+    ) -> ConnectionCheckResult,
     onDismiss: () -> Unit,
-    onSave: suspend (serverUrl: String, apiToken: String) -> Unit,
+    onSave: suspend (
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String,
+        cfAccessClientSecret: String,
+    ) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
     var serverUrl by remember(currentConfig) { mutableStateOf(currentConfig.serverUrl) }
     var apiToken by remember(currentConfig) { mutableStateOf(currentConfig.apiToken) }
+    var cfAccessClientId by remember(currentConfig) { mutableStateOf(currentConfig.cfAccessClientId) }
+    var cfAccessClientSecret by remember(currentConfig) { mutableStateOf(currentConfig.cfAccessClientSecret) }
     var showToken by remember { mutableStateOf(false) }
+    var showCfSecret by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var checkResult by remember { mutableStateOf<ConnectionCheckResult?>(null) }
 
@@ -82,6 +98,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
@@ -94,7 +111,7 @@ fun SettingsSheet(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Connect via adb reverse (http://127.0.0.1:8080), your Mac's LAN/Tailscale IP, or an HTTPS URL.",
+                text = "Connect via adb reverse (http://127.0.0.1:8080), your LAN/Tailscale IP, or an HTTPS URL.",
                 style = MaterialTheme.typography.bodySmall,
                 color = SlateMuted,
             )
@@ -106,7 +123,7 @@ fun SettingsSheet(
                     checkResult = null
                 },
                 label = { Text("Server URL") },
-                placeholder = { Text("http://127.0.0.1:8080") },
+                placeholder = { Text("https://trailmark.example.com") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(),
@@ -129,7 +146,7 @@ fun SettingsSheet(
                             tint = DraftAmber,
                         )
                         Text(
-                            text = "Plain HTTP on a public host sends your token unencrypted. Use HTTPS or Tailscale outside your LAN.",
+                            text = "Plain HTTP on a public host sends credentials unencrypted. Use HTTPS or Tailscale outside your LAN.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF92400E),
                         )
@@ -143,7 +160,7 @@ fun SettingsSheet(
                     apiToken = it
                     checkResult = null
                 },
-                label = { Text("API Token (optional on localhost)") },
+                label = { Text("API Token (optional)") },
                 singleLine = true,
                 visualTransformation = if (showToken) {
                     VisualTransformation.None
@@ -159,6 +176,53 @@ fun SettingsSheet(
                                 Icons.Outlined.Visibility
                             },
                             contentDescription = if (showToken) "Hide token" else "Show token",
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            HorizontalDivider()
+
+            Text(
+                text = "Cloudflare Access (optional)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+            )
+
+            OutlinedTextField(
+                value = cfAccessClientId,
+                onValueChange = {
+                    cfAccessClientId = it
+                    checkResult = null
+                },
+                label = { Text("Service Token Client ID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = cfAccessClientSecret,
+                onValueChange = {
+                    cfAccessClientSecret = it
+                    checkResult = null
+                },
+                label = { Text("Service Token Client Secret") },
+                singleLine = true,
+                visualTransformation = if (showCfSecret) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(onClick = { showCfSecret = !showCfSecret }) {
+                        Icon(
+                            imageVector = if (showCfSecret) {
+                                Icons.Outlined.VisibilityOff
+                            } else {
+                                Icons.Outlined.Visibility
+                            },
+                            contentDescription = if (showCfSecret) "Hide secret" else "Show secret",
                         )
                     }
                 },
@@ -183,7 +247,7 @@ fun SettingsSheet(
                         DangerRedSoft,
                         DangerRed,
                         Icons.Outlined.ErrorOutline,
-                        "Server reachable, but API token is missing or invalid",
+                        "Server reachable, but credentials are missing or invalid",
                     )
                     is ConnectionCheckResult.Unreachable -> Quad(
                         DangerRedSoft,
@@ -223,7 +287,12 @@ fun SettingsSheet(
                         testing = true
                         scope.launch {
                             try {
-                                checkResult = onTestConnection(serverUrl, apiToken)
+                                checkResult = onTestConnection(
+                                    serverUrl,
+                                    apiToken,
+                                    cfAccessClientId,
+                                    cfAccessClientSecret,
+                                )
                             } finally {
                                 testing = false
                             }
@@ -241,7 +310,12 @@ fun SettingsSheet(
                 Button(
                     onClick = {
                         scope.launch {
-                            onSave(serverUrl, apiToken)
+                            onSave(
+                                serverUrl,
+                                apiToken,
+                                cfAccessClientId,
+                                cfAccessClientSecret,
+                            )
                             onDismiss()
                         }
                     },

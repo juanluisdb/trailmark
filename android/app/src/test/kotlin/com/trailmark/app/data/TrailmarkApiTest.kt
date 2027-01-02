@@ -55,6 +55,30 @@ class TrailmarkApiTest {
                 ConnectionCheckResult.Unauthorized,
                 api.testConnection(baseUrl, "wrong-token"),
             )
+            server.takeRequest()
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"auth_required":true,"authenticated":true}"""),
+            )
+            assertEquals(
+                ConnectionCheckResult.ConnectedAuthenticated,
+                api.testConnection(baseUrl, "", "cf-id-1", "cf-secret-1"),
+            )
+            val cfReq = server.takeRequest()
+            assertNull(cfReq.getHeader("Authorization"))
+            assertEquals("cf-id-1", cfReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_ID_HEADER))
+            assertEquals("cf-secret-1", cfReq.getHeader(ServerConfig.CF_ACCESS_CLIENT_SECRET_HEADER))
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", "https://myteam.cloudflareaccess.com/cdn-cgi/access/login"),
+            )
+            val blocked = api.testConnection(baseUrl, "", "cf-id-bad", "cf-secret-bad")
+            assertTrue(blocked is ConnectionCheckResult.Unreachable)
+            assertTrue((blocked as ConnectionCheckResult.Unreachable).reason.contains("Cloudflare Access"))
         } finally {
             server.shutdown()
         }

@@ -13,13 +13,12 @@ class ScopedAuthInterceptor(
         if (original.tag(SkipScopedAuth::class.java) != null) {
             return chain.proceed(original)
         }
-        val header = configProvider().authHeaderForUrl(original.url)
-        if (header == null) {
+        val headers = configProvider().authHeadersForUrl(original.url)
+        if (headers.isEmpty()) {
             return chain.proceed(original)
         }
-        val authed = original.newBuilder()
-            .header("Authorization", header)
-            .build()
-        return chain.proceed(authed)
+        val builder = original.newBuilder()
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        return chain.proceed(builder.build())
     }
 }

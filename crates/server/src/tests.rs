@@ -746,6 +746,29 @@ async fn auth_gate_requires_credentials_on_unknown_api_routes() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+
+    // /openapi.json is also gated behind auth when auth is enabled
+    assert_eq!(
+        app.clone()
+            .oneshot(Request::get("/openapi.json").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(
+                Request::get("/openapi.json")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -777,6 +800,7 @@ async fn session_login_encodes_special_characters_and_authenticates_cookie() {
     assert!(!set_cookie.contains("secret;with"));
     assert!(set_cookie.contains("HttpOnly"));
     assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("Max-Age=2592000"));
 
     let cookie_pair = set_cookie.split(';').next().unwrap();
     assert_eq!(
@@ -904,6 +928,351 @@ async fn disabled_auth_session_does_not_reflect_cookie() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
     assert!(resp.headers().get("set-cookie").is_none());
+}
+
+#[tokio::test]
+async fn cloudflare_access_jwt_verifies_claims_handles_rotation_and_isolates_per_ip_limits() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+    use rand_core::UnwrapErr;
+    use rsa::PrivateKey;
+    use rsa::pkcs8::EncodePrivateKey;
+    use rsa::traits::PublicKeyParts;
+    use serde::Serialize;
+
+    use crate::cf_access::{CloudflareAccessConfig, CloudflareAccessVerifier};
+
+    fn trim_be(bytes: &[u8]) -> &[u8] {
+        let first_nz = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+        if first_nz == bytes.len() {
+            &[0]
+        } else {
+            &bytes[first_nz..]
+        }
+    }
+
+    fn make_keypair(kid: &str) -> (EncodingKey, serde_json::Value) {
+        let mut rng = UnwrapErr(getrandom::SysRng);
+        let priv_key = PrivateKey::new(&mut rng, 2048).unwrap();
+        let pub_key = priv_key.to_public_key();
+        let pem = priv_key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF).unwrap();
+        let enc = EncodingKey::from_rsa_pem(pem.as_bytes()).unwrap();
+        let n_bytes = pub_key.n().to_be_bytes();
+        let e_bytes = pub_key.e().to_be_bytes();
+        let jwk = serde_json::json!({
+            "kty": "RSA",
+            "kid": kid,
+            "alg": "RS256",
+            "use": "sig",
+            "n": Base64UrlUnpadded::encode_string(trim_be(&n_bytes)),
+            "e": Base64UrlUnpadded::encode_string(trim_be(&e_bytes)),
+        });
+        (enc, jwk)
+    }
+
+    #[derive(Serialize)]
+    struct TestClaims<'a> {
+        aud: Vec<&'a str>,
+        iss: &'a str,
+        sub: &'a str,
+        exp: u64,
+    }
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let (enc_k1, jwk_k1) = make_keypair("kid-1");
+    let (enc_k2, jwk_k2) = make_keypair("kid-2");
+
+    let sign = |key: &EncodingKey, kid: &str, aud: &str, iss: &str, exp: u64| {
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(kid.to_string());
+        encode(
+            &header,
+            &TestClaims {
+                aud: vec![aud],
+                iss,
+                sub: "hiker@example.test",
+                exp,
+            },
+            key,
+        )
+        .unwrap()
+    };
+
+    let jwks_hits = Arc::new(AtomicUsize::new(0));
+    let active_jwks = Arc::new(tokio::sync::RwLock::new(serde_json::json!({
+        "keys": [jwk_k1]
+    })));
+    let hits_route = jwks_hits.clone();
+    let jwks_route = active_jwks.clone();
+
+    let mock_cf = Router::new().route(
+        "/cdn-cgi/access/certs",
+        get(move || {
+            let hits = hits_route.clone();
+            let jwks = jwks_route.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                Json(jwks.read().await.clone())
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let jwks_url = format!(
+        "http://{}/cdn-cgi/access/certs",
+        listener.local_addr().unwrap()
+    );
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock_cf).await.unwrap();
+    });
+
+    let cf_cfg = CloudflareAccessConfig::parse(
+        Some("trailmark-test.cloudflareaccess.com".into()),
+        Some("aud-trailmark-test".into()),
+    )
+    .unwrap()
+    .unwrap()
+    .with_jwks_url(jwks_url.clone());
+
+    let verifier = CloudflareAccessVerifier::new(cf_cfg.clone());
+    let auth = AuthConfig::from_token(None, true).with_cf_access(Some(verifier));
+    let app = build_app(
+        AppState::new(Storage::open_in_memory().unwrap(), auth, None),
+        None,
+        None,
+    );
+
+    let iss = "https://trailmark-test.cloudflareaccess.com";
+    let valid_jwt = sign(&enc_k1, "kid-1", "aud-trailmark-test", iss, now + 300);
+
+    // Valid RS256 JWT authenticates protected routes and advertises Access logout URL
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/spots")
+                .header("cf-access-jwt-assertion", &valid_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(jwks_hits.load(Ordering::SeqCst), 1);
+
+    let status_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/auth/status")
+                .header("cf-access-jwt-assertion", &valid_jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status_resp.status(), StatusCode::OK);
+    let status_body: serde_json::Value =
+        serde_json::from_slice(&status_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(status_body["auth_required"], true);
+    assert_eq!(status_body["authenticated"], true);
+    assert_eq!(status_body["logout_url"], "/cdn-cgi/access/logout");
+
+    // Token login endpoint refuses when API_TOKEN is unset and Access is enabled
+    let session_resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"token":"anything"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(session_resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Expired, wrong aud, wrong iss, and HS256 downgrade all fail with 401
+    let expired = sign(&enc_k1, "kid-1", "aud-trailmark-test", iss, now - 120);
+    let wrong_aud = sign(&enc_k1, "kid-1", "aud-other-app", iss, now + 300);
+    let wrong_iss = sign(
+        &enc_k1,
+        "kid-1",
+        "aud-trailmark-test",
+        "https://evil.cloudflareaccess.com",
+        now + 300,
+    );
+    let mut hs_header = Header::new(Algorithm::HS256);
+    hs_header.kid = Some("kid-1".into());
+    let hs_downgrade = encode(
+        &hs_header,
+        &TestClaims {
+            aud: vec!["aud-trailmark-test"],
+            iss,
+            sub: "attacker",
+            exp: now + 300,
+        },
+        &EncodingKey::from_secret(b"not-an-rsa-key").unwrap(),
+    )
+    .unwrap();
+
+    for bad in [&expired, &wrong_aud, &wrong_iss, &hs_downgrade] {
+        let r = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("cf-access-jwt-assertion", bad)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // Unknown kid spam obeys cooldown and does not re-fetch JWKS
+    let unknown_kid = sign(&enc_k2, "kid-unknown", "aud-trailmark-test", iss, now + 300);
+    for _ in 0..3 {
+        let r = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("cf-access-jwt-assertion", &unknown_kid)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(jwks_hits.load(Ordering::SeqCst), 1);
+
+    // Key rotation: when cooldown allows, unknown kid refreshes JWKS and succeeds
+    let rotating_verifier =
+        CloudflareAccessVerifier::new(cf_cfg).with_refresh_cooldown(Duration::ZERO);
+    let rotating_auth = AuthConfig::from_token(Some("local-token".into()), true)
+        .with_cf_access(Some(rotating_verifier));
+    let rotating_app = build_app(
+        AppState::new(Storage::open_in_memory().unwrap(), rotating_auth, None),
+        None,
+        None,
+    );
+    assert_eq!(
+        rotating_app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("cf-access-jwt-assertion", &valid_jwt)
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    *active_jwks.write().await = serde_json::json!({ "keys": [jwk_k2] });
+    let rotated_jwt = sign(&enc_k2, "kid-2", "aud-trailmark-test", iss, now + 300);
+    assert_eq!(
+        rotating_app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/spots")
+                    .header("cf-access-jwt-assertion", &rotated_jwt)
+                    .body(Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    // Per-IP rate limit: 10 bad token logins from IP A lock out IP A, not IP B
+    for _ in 0..10 {
+        let r = rotating_app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/session")
+                    .header("content-type", "application/json")
+                    .header("cf-connecting-ip", "198.51.100.1")
+                    .body(Body::from(r#"{"token":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+    let ip_a_limited = rotating_app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .header("cf-connecting-ip", "198.51.100.1")
+                .body(Body::from(r#"{"token":"local-token"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ip_a_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    let ip_b_ok = rotating_app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .header("cf-connecting-ip", "198.51.100.2")
+                .body(Body::from(r#"{"token":"local-token"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ip_b_ok.status(), StatusCode::NO_CONTENT);
+
+    // Without Cloudflare Access enabled, spoofing CF-Connecting-IP does NOT bypass rate limits
+    let direct_app = build_app(
+        AppState::new(
+            Storage::open_in_memory().unwrap(),
+            AuthConfig::from_token(Some("direct-token".into()), false),
+            None,
+        ),
+        None,
+        None,
+    );
+    for i in 0..10 {
+        let r = direct_app
+            .clone()
+            .oneshot(
+                Request::post("/api/v1/auth/session")
+                    .header("content-type", "application/json")
+                    .header("cf-connecting-ip", format!("198.51.100.{}", i + 10))
+                    .body(Body::from(r#"{"token":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+    let spoof_still_limited = direct_app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/session")
+                .header("content-type", "application/json")
+                .header("cf-connecting-ip", "198.51.100.99")
+                .body(Body::from(r#"{"token":"direct-token"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(spoof_still_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    server.abort();
 }
 
 #[test]

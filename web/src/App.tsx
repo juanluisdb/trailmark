@@ -78,6 +78,7 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [logoutUrl, setLogoutUrl] = useState<string | null>(null);
 
   const [authError, setAuthError] = useState(false);
   const queryClient = useQueryClient();
@@ -190,6 +191,7 @@ export function App() {
       setAuthError(false);
       setAuthRequired(data.auth_required);
       setAuthenticated(data.authenticated);
+      setLogoutUrl(data.logout_url ?? null);
       setAuthChecked(true);
     });
   }, []);
@@ -689,6 +691,9 @@ export function App() {
     setDebouncedQuery('');
     setVisitFilter('all');
     setListFilter(null);
+    if (logoutUrl) {
+      window.location.assign(logoutUrl);
+    }
   };
 
   if (authError || !authChecked) {

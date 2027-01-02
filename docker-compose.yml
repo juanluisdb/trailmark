@@ -2,12 +2,17 @@ services:
   hiking:
     build: .
     ports:
-      - "8080:8080"
+      # Bind loopback only so Docker does not bypass host firewalls (ufw/nftables).
+      - "127.0.0.1:8080:8080"
     environment:
       BIND: "0.0.0.0:8080"
       DB_PATH: "/data/hiking.db"
-      # Set API_TOKEN for remote hosting, or ALLOW_UNAUTHENTICATED=true for trusted LAN-only use.
+      # Set API_TOKEN and/or CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD for remote hosting,
+      # or ALLOW_UNAUTHENTICATED=true for trusted loopback/LAN-only use.
       API_TOKEN: "${API_TOKEN:-}"
+      CF_ACCESS_TEAM_DOMAIN: "${CF_ACCESS_TEAM_DOMAIN:-}"
+      CF_ACCESS_AUD: "${CF_ACCESS_AUD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       ALLOW_UNAUTHENTICATED: "${ALLOW_UNAUTHENTICATED:-false}"
       # Optional: resolves Google Maps POI share links that omit coordinates (Maps Tools + Places API New).
       GOOGLE_MAPS_API_KEY: "${GOOGLE_MAPS_API_KEY:-}"

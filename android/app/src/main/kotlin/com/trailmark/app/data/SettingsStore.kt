@@ -29,7 +29,12 @@ interface SettingsRepository {
     val current: StateFlow<ServerConfig>
     val configFlow: Flow<ServerConfig>
     suspend fun awaitLoaded(): ServerConfig
-    suspend fun update(serverUrl: String, apiToken: String)
+    suspend fun update(
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String = "",
+        cfAccessClientSecret: String = "",
+    )
     suspend fun loadPendingDraftSave(): PersistedDraftSave?
     suspend fun savePendingDraftSave(pending: PersistedDraftSave)
     suspend fun clearPendingDraftSave(requestId: String? = null)
@@ -53,11 +58,14 @@ internal fun decodePersistedDraftSave(raw: String): PersistedDraftSave? {
 
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
+    private val cipher: SecretCipher = AndroidKeystoreSecretCipher.create(),
 ) : SettingsRepository {
     constructor(context: Context) : this(context.trailmarkDataStore)
 
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val apiTokenKey = stringPreferencesKey("api_token")
+    private val cfAccessClientIdKey = stringPreferencesKey("cf_access_client_id")
+    private val cfAccessClientSecretKey = stringPreferencesKey("cf_access_client_secret")
     private val pendingDraftSaveKey = stringPreferencesKey("pending_draft_save")
 
     private val _current = MutableStateFlow(ServerConfig())
@@ -72,7 +80,9 @@ class SettingsStore internal constructor(
         .map { prefs ->
             val config = ServerConfig(
                 serverUrl = prefs[serverUrlKey] ?: ServerConfig.DEFAULT_SERVER_URL,
-                apiToken = prefs[apiTokenKey] ?: "",
+                apiToken = cipher.decrypt(prefs[apiTokenKey].orEmpty()),
+                cfAccessClientId = prefs[cfAccessClientIdKey].orEmpty(),
+                cfAccessClientSecret = cipher.decrypt(prefs[cfAccessClientSecretKey].orEmpty()),
             )
             _current.value = config
             loaded.complete(config)
@@ -86,14 +96,28 @@ class SettingsStore internal constructor(
         return _current.value
     }
 
-    override suspend fun update(serverUrl: String, apiToken: String) {
+    override suspend fun update(
+        serverUrl: String,
+        apiToken: String,
+        cfAccessClientId: String,
+        cfAccessClientSecret: String,
+    ) {
         val cleanedUrl = serverUrl.trim().trimEnd('/').ifEmpty { ServerConfig.DEFAULT_SERVER_URL }
         val cleanedToken = apiToken.trim()
+        val cleanedClientId = cfAccessClientId.trim()
+        val cleanedClientSecret = cfAccessClientSecret.trim()
         dataStore.edit { prefs ->
             prefs[serverUrlKey] = cleanedUrl
-            prefs[apiTokenKey] = cleanedToken
+            prefs[apiTokenKey] = cipher.encrypt(cleanedToken)
+            prefs[cfAccessClientIdKey] = cleanedClientId
+            prefs[cfAccessClientSecretKey] = cipher.encrypt(cleanedClientSecret)
         }
-        val config = ServerConfig(serverUrl = cleanedUrl, apiToken = cleanedToken)
+        val config = ServerConfig(
+            serverUrl = cleanedUrl,
+            apiToken = cleanedToken,
+            cfAccessClientId = cleanedClientId,
+            cfAccessClientSecret = cleanedClientSecret,
+        )
         _current.value = config
         loaded.complete(config)
     }
